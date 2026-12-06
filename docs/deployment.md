@@ -36,6 +36,8 @@ Vercel **Production** needs these variables:
 | `CONVEX_DEPLOY_KEY`            | Sensitive deployment-scoped production key; needs deployment and environment-read access |
 | `PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk Production publishable key (`pk_live_…`)                                           |
 | `CLERK_SECRET_KEY`             | Secret for the configured Clerk Production instance (`sk_live_…`), stored as Sensitive   |
+| `CLERK_JWT_KEY`                | PEM public verification key matching the Clerk Production instance JWKS                  |
+| `BUYER_LINK_INGEST_SECRET`     | Sensitive random secret matching Convex's `BUYER_LINK_INGEST_SECRET`                     |
 
 The release command injects `PUBLIC_CONVEX_URL` into the website build from the
 selected Convex deployment. An existing saved value is overridden during builds.
@@ -47,7 +49,8 @@ copy it directly into Vercel. The CLI alternative is
 its output is a secret and must not be saved in Git or shared in logs.
 
 Convex Production requires `CLERK_SECRET_KEY`, `CLERK_JWT_ISSUER_DOMAIN`,
-`CLERK_WEBHOOK_SIGNING_SECRET` and `APP_URL` for identity, webhook and link configuration.
+`CLERK_WEBHOOK_SIGNING_SECRET`, `APP_URL`, and `BUYER_LINK_INGEST_SECRET` for identity,
+webhook, link, and buyer-ingress configuration.
 Email activation additionally configures `LOOPS_API_KEY`, `LOOPS_INVITATION_ID`,
 `LOOPS_APPROVAL_ID` and `LOOPS_DECISION_ID`; see [email delivery](email-delivery.md).
 The Clerk secret belongs to the same production instance as Vercel's key; the two
@@ -61,10 +64,12 @@ must have no leading or trailing whitespace; their raw values are never trimmed.
 
 During setup, verify the enabled Clerk `user.deleted` webhook destination is
 `https://befitting-lyrebird-846.convex.site/clerk/webhook`, and store its signing
-secret in Convex. Use Clerk's `convex` JWT template with audience `convex` and
-standard RS256 signing. The checker also requires `email` to be
-`{{user.primary_email_address}}` and `email_verified` to be
-`{{user.email_verified}}`, as documented in [Clerk authentication](clerk-auth.md).
+secret in Convex. Enable Clerk's native Convex integration on the instance and map
+`email` (`{{user.primary_email_address}}`), `email_verified` (`{{user.email_verified}}`),
+and `name` (`{{user.full_name}}`) onto default session tokens, as documented in
+[Clerk authentication](clerk-auth.md). Clerk's Backend API does not expose default
+session-token claim mappings, so `preflight` verifies `CLERK_JWT_KEY` against the
+instance's live JWKS instead of checking a legacy `convex` JWT template.
 
 ## What happens on a release
 
@@ -72,8 +77,8 @@ Vercel runs the `buildCommand` in `vercel.json`:
 
 1. Convex selects the production backend and supplies its URL to the build command.
 2. `scripts/ops/check-deployment.mjs preflight` checks production keys, instance,
-   domain, Convex environment, JWT template including required identity claims,
-   and OpenID issuer. It does not call the existing webhook endpoint.
+   domain, Convex environment, matching `BUYER_LINK_INGEST_SECRET`, OpenID discovery,
+   and `CLERK_JWT_KEY` against live Clerk JWKS. It does not call the existing webhook endpoint.
 3. `npm run build` runs the existing Svelte/type checks and builds the website.
 4. Convex type-checks and deploys the backend, recording the Git commit SHA.
 5. `scripts/ops/check-deployment.mjs smoke` checks the newly deployed webhook endpoint.

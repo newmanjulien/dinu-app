@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createPublicKey, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parsePublishableKey } from '@clerk/shared/keys';
 import { Webhook } from 'svix';
@@ -11,7 +11,19 @@ const instanceId = 'ins_3LFqe1zQR22UO50Z6le0kuij55b';
 const convexUrl = `https://${deployment}.convex.cloud`;
 const webhookUrl = `https://${deployment}.convex.site/clerk/webhook`;
 const issuer = `https://${clerkHost}`;
+const jwksUrl = `${issuer}/.well-known/jwks.json`;
 const appHost = new URL(appUrl).hostname;
+const networkErrorCodes = new Set([
+	'ECONNRESET',
+	'ECONNREFUSED',
+	'ENOTFOUND',
+	'EAI_AGAIN',
+	'ETIMEDOUT',
+	'UND_ERR_CONNECT_TIMEOUT',
+	'UND_ERR_HEADERS_TIMEOUT',
+	'UND_ERR_BODY_TIMEOUT',
+	'UND_ERR_SOCKET'
+]);
 const phase = process.argv[2];
 const phaseTimeoutMs = 60_000;
 const deadline = Date.now() + phaseTimeoutMs;
@@ -79,29 +91,19 @@ async function request(check, url, { expectedStatus = 200, json = true, ...init 
 			if (!(error instanceof CheckError)) {
 				// Aborting response-body reads can produce AbortError rather than TimeoutError.
 				const timeout = signal.aborted || (error instanceof Error && error.name === 'TimeoutError');
-				const network = [
-					'ECONNRESET',
-					'ECONNREFUSED',
-					'ENOTFOUND',
-					'EAI_AGAIN',
-					'ETIMEDOUT',
-					'UND_ERR_CONNECT_TIMEOUT',
-					'UND_ERR_HEADERS_TIMEOUT',
-					'UND_ERR_BODY_TIMEOUT',
-					'UND_ERR_SOCKET'
-				].includes(
+				const errorCode =
 					error instanceof Error &&
-						error.cause &&
-						typeof error.cause === 'object' &&
-						'code' in error.cause &&
-						typeof error.cause.code === 'string'
+					error.cause &&
+					typeof error.cause === 'object' &&
+					'code' in error.cause &&
+					typeof error.cause.code === 'string'
 						? error.cause.code
-						: ''
-				);
+						: '';
+				const network = networkErrorCodes.has(errorCode);
 				let reason = 'request failed';
 				if (phaseSignal.aborted) reason = 'phase deadline reached or checks cancelled';
 				else if (timeout) reason = 'request timed out';
-				else if (network) reason = 'network request failed';
+				else if (network) reason = `network request failed (${errorCode})`;
 				else if (error instanceof SyntaxError) reason = 'invalid JSON response';
 				failure = new CheckError(check, reason, timeout || network);
 			}
@@ -138,7 +140,7 @@ async function readConvexEnvironment(deployKey) {
 
 /** @param {string} check @param {string} path @param {string} secretKey */
 function clerkRequest(check, path, secretKey) {
-	return request(check, `https://api.accounts.clerk.com/v1/${path}`, {
+	return request(check, `https://api.clerk.com/v1/${path}`, {
 		headers: { Authorization: `Bearer ${secretKey}` }
 	});
 }
@@ -165,6 +167,27 @@ function webhookSigner(environment) {
 	}
 }
 
+/** @param {string} raw */
+function parseJwtPublicKey(raw) {
+	try {
+		return createPublicKey(raw.replace(/\\n/g, '\n')).export({ type: 'spki', format: 'der' });
+	} catch {
+		throw new CheckError('Vercel CLERK_JWT_KEY', 'invalid PEM public key');
+	}
+}
+
+/** @param {unknown} value */
+function parseJwkPublicKey(value) {
+	try {
+		return createPublicKey({
+			key: /** @type {import('node:crypto').JsonWebKey} */ (object(value)),
+			format: 'jwk'
+		}).export({ type: 'spki', format: 'der' });
+	} catch {
+		return null;
+	}
+}
+
 /** @param {string} deployKey */
 async function preflight(deployKey) {
 	requireValue(
@@ -174,6 +197,8 @@ async function preflight(deployKey) {
 	);
 	const secretKey = envValue(process.env, 'CLERK_SECRET_KEY', 'Vercel');
 	const publishableKey = envValue(process.env, 'PUBLIC_CLERK_PUBLISHABLE_KEY', 'Vercel');
+	const jwtPublicKey = parseJwtPublicKey(envValue(process.env, 'CLERK_JWT_KEY', 'Vercel'));
+	const buyerIngestSecret = envValue(process.env, 'BUYER_LINK_INGEST_SECRET', 'Vercel');
 	requireValue(
 		publishableKey.startsWith('pk_live_') &&
 			parsePublishableKey(publishableKey)?.frontendApi === clerkHost,
@@ -194,6 +219,11 @@ async function preflight(deployKey) {
 				'Convex application URL',
 				'must match the production website origin'
 			);
+			requireValue(
+				envValue(environment, 'BUYER_LINK_INGEST_SECRET', 'Convex') === buyerIngestSecret,
+				'Buyer link ingest secret',
+				'Vercel and Convex values must match'
+			);
 			webhookSigner(environment);
 			// Different active keys are valid; identical keys need only one instance lookup.
 			if (backendSecret !== secretKey) await checkInstance(backendSecret, 'Convex');
@@ -210,38 +240,23 @@ async function preflight(deployKey) {
 				'website domain and frontend API must match the production target'
 			);
 		}),
-		clerkRequest(
-			'Clerk convex JWT template',
-			'jwt_templates?limit=100&paginated=true',
-			secretKey
-		).then((templates) => {
-			const template = Array.isArray(templates?.data)
-				? templates.data.map(object).find((item) => item.name === 'convex')
-				: undefined;
-			requireValue(
-				template &&
-					object(template.claims).aud === 'convex' &&
-					template.custom_signing_key === false &&
-					template.signing_algorithm === 'RS256',
-				'Clerk convex JWT template',
-				'requires audience convex and standard RS256 signing'
-			);
-			requireValue(
-				object(template.claims).email === '{{user.primary_email_address}}' &&
-					object(template.claims).email_verified === '{{user.email_verified}}',
-				'Clerk convex JWT identity claims',
-				'requires the documented email and email_verified shortcodes'
-			);
-		}),
 		request('Clerk OpenID discovery', `${issuer}/.well-known/openid-configuration`).then(
 			(discovery) => {
 				requireValue(
-					discovery?.issuer === issuer,
+					discovery?.issuer === issuer && discovery?.jwks_uri === jwksUrl,
 					'Clerk OpenID discovery',
-					'issuer must match the production target'
+					'issuer and JWKS URI must match the production target'
 				);
 			}
-		)
+		),
+		request('Clerk JWKS public key', jwksUrl).then((jwks) => {
+			requireValue(
+				Array.isArray(jwks?.keys) &&
+					jwks.keys.some((key) => parseJwkPublicKey(key)?.equals(jwtPublicKey)),
+				'Vercel CLERK_JWT_KEY',
+				'must match a signing key published by the production Clerk instance'
+			);
+		})
 	]);
 }
 

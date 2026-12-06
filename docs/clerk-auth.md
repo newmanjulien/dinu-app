@@ -29,12 +29,11 @@ Copy `.env.example` to `.env.local`, keeping the existing Convex deployment valu
 Set `PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from this application.
 Only the publishable key belongs in browser code.
 
-Create Clerk's **convex** JWT template. Preserve its Convex defaults, including
-`aud: "convex"`, and include these identity claims:
+Enable Clerk's native **Convex** integration so default session tokens include
+`aud: "convex"`, and customize the default session token claims to include:
 
 ```json
 {
-	"aud": "convex",
 	"email": "{{user.primary_email_address}}",
 	"email_verified": "{{user.email_verified}}",
 	"name": "{{user.full_name}}"
@@ -43,7 +42,7 @@ Create Clerk's **convex** JWT template. Preserve its Convex defaults, including
 
 Clerk resolves the verification shortcode to a boolean. Dinu requires
 `emailVerified === true`; an absent or false claim blocks profile initialization
-and business operations. The issuer is the template's `iss` URL, including `https://`.
+and business operations. The issuer is the instance's Frontend API URL (`iss`), including `https://`.
 
 Configure the matching **Convex development deployment** with these backend values
 before pushing the authentication config:
@@ -66,15 +65,15 @@ delivery is acknowledged only after the permanent deletion marker commits.
 
 For local development, run `npx convex dev` against the confirmed development
 target, then `npm run dev`.
-The browser uses Convex's authenticated Svelte integration with Clerk's `convex`
-token. Each Clerk session gets a fresh Convex client; local snapshot caches are
+The browser uses Convex's authenticated Svelte integration with Clerk's default
+session token. Each Clerk session gets a fresh Convex client; local snapshot caches are
 scoped to profile and membership and cleared on logout, deletion, account changes,
 or membership changes. Server
 snapshot reads forward an authenticated token and return `private, no-store`.
 
 Set `CLERK_JWT_KEY` on the SvelteKit server to the matching Clerk application's PEM JWT public key (Clerk Dashboard → API keys → Show JWT public key). It may contain real newlines or literal `\n` separators. This public verification material is server configuration; it is not a replacement for `CLERK_SECRET_KEY` or the publishable key. Refresh it when rotating the application's signing key. Development uses the key published by the configured Clerk development instance; use the matching production key when configuring production.
 
-The workspace server hook normalizes literal backslash-n separators before passing a configured key to `withClerkHandler`, matching the existing buyer credential adapter. A matching local key lets the SDK verify session signatures without fetching JWKS; it does not eliminate handshake or `convex` token issuance requests. When no key is configured, the workspace handler retains the SDK's existing verification path. P05's handler runtime behavior and deployed network effect await V01/manual acceptance.
+The workspace server hook normalizes literal backslash-n separators before passing a configured key to `withClerkHandler`, matching the existing buyer credential adapter. A matching local key lets the SDK verify session signatures without fetching JWKS. When no key is configured, the workspace handler retains the SDK's existing verification path, while buyer credential resolution fails closed to `unknown`.
 
 ## Create account CAPTCHA
 
