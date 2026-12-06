@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" fill="none">
+  <defs>
+    <pattern id="grid5" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" stroke="#202124" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow5" cx="65%" cy="75%" r="65%">
+      <stop offset="0%" stop-color="#078647" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#3f8ef7" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#fafafa" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="s5" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#202124" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+  <rect width="1440" height="900" fill="#fafafa"/>
+  <rect width="1440" height="900" fill="url(#grid5)"/>
+  <rect width="1440" height="900" fill="url(#glow5)"/>
+
+  <!-- Step 1: Buyer ask -->
+  <g filter="url(#s5)">
+    <rect x="136" y="180" width="520" height="224" rx="22" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+  <rect x="168" y="214" width="136" height="24" rx="12" fill="#f1f3f4"/>
+  <text x="236" y="230" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="#5f6368">BUYER REQUEST</text>
+  <text x="168" y="274" font-family="Inter, system-ui, sans-serif" font-size="20" font-weight="600" fill="#202124">“Can we extend renewal notice?”</text>
+  <rect x="168" y="302" width="440" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="168" y="324" width="380" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="168" y="346" width="290" height="10" rx="5" fill="#e8eaed"/>
+
+  <!-- Arrow down-right -->
+  <path d="M656 292 C720 292, 720 450, 784 450" stroke="#3f8ef7" stroke-width="2.5" fill="none"/>
+
+  <!-- Step 2: Playbook Response -->
+  <g filter="url(#s5)">
+    <rect x="784" y="220" width="520" height="460" rx="24" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+  <rect x="820" y="256" width="160" height="24" rx="12" fill="#eef4fe"/>
+  <text x="900" y="272" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="#3f8ef7">GUIDED RESPONSE</text>
+  <text x="820" y="316" font-family="Inter, system-ui, sans-serif" font-size="20" font-weight="600" fill="#202124">Auto-Renewal &amp; Notice</text>
+
+  <!-- Diff box -->
+  <rect x="820" y="344" width="448" height="122" rx="14" fill="#fafafa" stroke="#e8eaed"/>
+  <text x="844" y="374" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#9aa0a6">BEFORE</text>
+  <text x="844" y="396" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#5f6368">Sixty (60) days prior written notice.</text>
+  <line x1="844" y1="412" x2="1244" y2="412" stroke="#e8eaed"/>
+  <text x="844" y="434" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#078647">PREFERRED CONCESSION</text>
+  <text x="844" y="454" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="500" fill="#202124">Thirty (30) days prior written notice.</text>
+
+  <!-- Status pills -->
+  <rect x="820" y="492" width="448" height="64" rx="14" fill="#edf9f2" stroke="#078647" stroke-opacity="0.3"/>
+  <circle cx="854" cy="524" r="12" fill="#078647"/>
+  <path d="M849 524 L852.5 527.5 L859.5 520.5" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="880" y="529" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#078647">Applied cleanly · Pre-approved by Legal</text>
+
+  <rect x="820" y="576" width="448" height="68" rx="14" fill="#f8f9fa" stroke="#e8eaed"/>
+  <text x="844" y="604" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#5f6368">NEXT ESCALATION IF NEEDED</text>
+  <text x="844" y="628" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#3c4043">Remove auto-renewal → Request admin approval</text>
+
+  <!-- Bottom left summary card -->
+  <g filter="url(#s5)">
+    <rect x="136" y="468" width="520" height="212" rx="22" fill="#202124"/>
+  </g>
+  <text x="172" y="514" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#9aa0a6">TALK TRACK</text>
+  <text x="172" y="556" font-family="Georgia, serif" font-size="22" fill="#ffffff">“We can move to a 30-day window</text>
+  <text x="172" y="588" font-family="Georgia, serif" font-size="22" fill="#ffffff">right now—already approved so</text>
+  <text x="172" y="620" font-family="Georgia, serif" font-size="22" fill="#ffffff">we don’t lose a week in legal.”</text>
+</svg>

@@ -1,12 +1,18 @@
-import type { ValidationSourceFacts, ValidationContainer } from './validation-source';
+import type { ValidationSourceFacts, ValidationContainer } from './source/validation-source';
 import { PlaybookValidationError } from '../playbook/validation-error';
 import {
 	isTextTarget,
+	type BoundarySourceTarget,
 	type SourcePoint,
 	type SourceRange,
 	type SourceTarget
-} from './source-model';
-import { pointPosition, resolvePoint, type SourceIndex, type SourceUnit } from './source-index';
+} from './source/source-model';
+import {
+	pointPosition,
+	resolvePoint,
+	type SourceIndex,
+	type SourceUnit
+} from './source/source-index';
 
 export const comparePoints = (
 	index: ValidationSourceFacts,
@@ -31,6 +37,24 @@ export function structuralBoundary(index: ValidationSourceFacts, target: SourceT
 	return target.kind === 'boundary'
 		? index.structuralBoundaries.get(target.afterBlockKey)
 		: undefined;
+}
+
+export function boundaryBreakGroup(
+	index: ValidationSourceFacts,
+	target: BoundarySourceTarget
+): number {
+	const boundary = structuralBoundary(index, target);
+	if (!boundary)
+		throw new PlaybookValidationError(`Invalid structural boundary: ${target.afterBlockKey}`);
+	return boundary.breakGroup;
+}
+
+export function shareSourceBoundaryBreak(
+	index: ValidationSourceFacts,
+	a: BoundarySourceTarget,
+	b: BoundarySourceTarget
+): boolean {
+	return boundaryBreakGroup(index, a) === boundaryBreakGroup(index, b);
 }
 
 export function validateTarget(index: ValidationSourceFacts, target: SourceTarget): void {
@@ -117,7 +141,7 @@ export function localContainer(index: ValidationSourceFacts, range: SourceRange)
 export function rangeContainers(
 	index: SourceIndex,
 	range: SourceRange
-): import('./source-index').SourceContainer[];
+): import('./source/source-index').SourceContainer[];
 export function rangeContainers(
 	index: ValidationSourceFacts,
 	range: SourceRange
@@ -142,7 +166,7 @@ export function rangeContainers(
 export function targetContainers(
 	index: SourceIndex,
 	target: SourceTarget
-): import('./source-index').SourceContainer[];
+): import('./source/source-index').SourceContainer[];
 export function targetContainers(
 	index: ValidationSourceFacts,
 	target: SourceTarget
@@ -161,7 +185,7 @@ export function targetIsEmpty(index: ValidationSourceFacts, target: SourceTarget
 	return target.kind === 'boundary' || isEmptyRange(index, target.range);
 }
 
-/** Text geometry overlaps only text geometry. Boundaries collide only with themselves. */
+/** Text geometry overlaps only text geometry. Boundaries collide when they share a break group. */
 export function targetsOverlap(
 	index: ValidationSourceFacts,
 	a: SourceTarget,
@@ -170,7 +194,7 @@ export function targetsOverlap(
 	validateTarget(index, a);
 	validateTarget(index, b);
 	if (a.kind === 'boundary' || b.kind === 'boundary')
-		return a.kind === 'boundary' && b.kind === 'boundary' && a.afterBlockKey === b.afterBlockKey;
+		return a.kind === 'boundary' && b.kind === 'boundary' && shareSourceBoundaryBreak(index, a, b);
 	return rangesOverlap(index, a.range, b.range);
 }
 

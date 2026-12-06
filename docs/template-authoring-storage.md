@@ -9,8 +9,11 @@ record a deployment or a completed live-data migration.
 `playbookItemRevisions.body` is the sole business-content authority. A normalized
 `playbookItems` head stores company/revision/replay identity, a stable `renderKey`,
 and a private binary structure projection. It contains no instruction or explanation prose or
-replacement wording. Existing head IDs/timestamps remain unchanged. New render keys
-use the creation operation UUID; converted records use their original item ID. Creation
+replacement wording. Heads have required `currentRevisionId` and explicit `createdAt`; transported
+`_creationTime` uses that explicit timestamp. The revision is inserted before its complete head,
+so no placeholder insert/replace or head reread is needed. Historical IDs come from the ordered
+manifest; revisions retain creation/content revision without a head-ID backlink, `lastOperation`, or `renderKey`.
+New render keys use the creation operation identity; seed items use a server UUID. Creation
 receipts reserve each UUID within the company, including after deletion, so another membership
 cannot publish a colliding annotation identity.
 
@@ -80,9 +83,10 @@ sequence/parent/depth and a nine-bit numeric-token mask. They omit source/displa
 
 Full-source and compact validators consume `ValidationSourceFacts`. Bulk source
 acceptance checks the complete template source, references and address ambiguity. Its atomic
-business commit carries an audited format-0 pending certificate. An idempotent scheduled
-source-only mutation encodes/decodes facts, compares every coordinate/key/reference fact,
-and upgrades the version to format 1 before authoring becomes ready. Ordinary saves
+DOCX prepare commit encodes/certifies facts using the already-validated source index. Release
+reuses those facts and publishes a format-1 version immediately. Seed bootstrap retains its audited
+format-0 proof and idempotent scheduled certification while T05 evaluates max-size budget evidence.
+Certificate consolidation remains pending that evidence; a recovery probe is the planned fallback. Ordinary saves
 verify the certificate/fingerprint/counts without reading or hashing template source prose.
 
 ## Ordinary transactions
@@ -98,10 +102,12 @@ remain immutable.
 Head, revision, creation receipt, ordered manifest, counters and pointer commit in one
 transaction. Each canonical writer packs its completed compact head once and reuses that
 payload for storage and exact native capacity/accounting, including system fields where
-required. Only the changed historical JSON body is serialized. Creation/deletion
-also adjusts array punctuation. Native counters use actual old/new revision wrappers,
-including replay metadata and mutable markers. Late marker assignment updates its
-owning version's native total in the same transaction. Frozen business history and
+required. Only changed historical JSON bodies are serialized. `revisionBytes` is their exact
+UTF-8 sum without array punctuation. Source bytes, current item count and a fixed envelope derive
+the complete eight-million-byte snapshot bound, including empty/single-item transitions.
+Conservative native revision/head bounds include wrappers, replay fields and mutable markers.
+The first edit after capture inserts the final mutable version once and assigns the new revision's
+owner in that transaction; historical accounting is independent of the mutable marker. Frozen business history and
 whole-transaction rollback remain unchanged.
 
 Both generations belong to the company timeline and carry across version IDs.
@@ -117,10 +123,10 @@ transaction and result bounds remain independent.
 
 The selected encodings and transaction boundaries avoid amplification:
 
-- Source chunks and facts are written in separate bulk transactions. This preserves
-  admission for source-heavy imports; duplicating their lossless keys in one native
-  transaction could exceed the write budget. The atomic business bootstrap/activation
-  remains unchanged, while authoring readiness waits for the format-1 certificate.
+- DOCX preparation writes source chunks and certified facts together, with native write checks.
+  Seed source chunks and facts remain in separate transactions while T05 measures the max-size
+  bootstrap write/runtime envelope. Eager seed certification and certificate consolidation require
+  that evidence; native DOCX/source-key admission remains unverified.
 - Keys occur once per original source/target field. Generated `number:` source keys
   derive from the already encoded numbering item key. They are not another stored
   copy of a potentially large key.
@@ -148,17 +154,26 @@ conservative 17/11 multiplier for source/business native values, before separate
 counting original identity, revision wrappers, manifests and parent metadata. Packed
 facts/heads do not carry that numeric-object amplification. The 8 MB aggregate and
 4,000-entry bound leave room for fixed wrappers and the read/result reserves; physical
-native checks still use actual values rather than assuming JSON equals native bytes.
+write checks still measure actual documents, while read admission uses the derived conservative envelopes.
+
+`revisionBytes` is exact JSON, not a native document-byte total. Native revisions are bounded by
+`ceil(revisionBytes × 17/11) + itemCount × 128`; heads/results by
+`ceil(revisionBytes × 17/11) + itemCount × 1536`. The first reserve covers native revision ID/time
+and mutable ownership; the second covers head system/identity/replay wrappers, including two
+200-UTF-16-unit strings (at most 600 UTF-8 bytes each). Packed geometry is bounded by business
+JSON contributions. Writers enforce replay-string lengths. These conservative envelopes can
+reject near-limit payloads previously admitted by exact native totals; R05/T05 must scrutinize
+that tradeoff and adversarial numeric/string cases. No native boundary evidence is claimed.
 
 The implementation maintains these independent envelopes:
 
 | Surface                   | Counted work                                                                                                                                                                                        |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ordinary structural save  | Exact compact-head total + fact-chunk total + certificate/version/template source metadata + 2,100,000 bytes for changed head/body and access work; document/read/query/write checks remain active. |
-| Wording-only save         | Metadata and one changed head/body, with exact deltas; no fact chunks or unrelated heads/bodies.                                                                                                    |
-| Structure result          | Exact sum of projected native item sizes, maintained by changed-item delta, plus 64 KiB result reserve.                                                                                             |
+| Ordinary structural save  | Conservative native head bound from `revisionBytes` + exact fact-chunk total + certificate/version/source metadata + 2,100,000 bytes for changed head/body and access; native checks remain active. |
+| Wording-only save         | Metadata and one changed head/body, with exact historical JSON deltas; no fact chunks or unrelated heads/bodies.                                                                                    |
+| Structure result          | The complete native head bound dominates projected geometry/identity; retain the 64 KiB result reserve.                                                                                             |
 | Content / mutation result | One admitted revision and head, checked ownership/revision identity; content carries source scope, mutation results carry the global watermark.                                                     |
-| Historical full snapshot  | Actual referenced revision wrappers + source chunks + manifest/template source metadata + 64 KiB; at most 4,000 revision gets plus metadata and 64-query reserve.                                   |
+| Historical full snapshot  | Conservative native revision bound + exact source chunks + manifest/source metadata + 64 KiB; at most 4,000 revision gets plus metadata and 64-query reserve.                                       |
 
 Arrays remain at most 8,192 entries; blocks/manifest/result membership stay below this.
 Generated numbered source units live in binary facts rather than a persisted array that
@@ -172,7 +187,7 @@ checks are not a native-boundary certification.
 
 The strict schema accepts compact canonical heads and required `templateVersions.validation` only. Legacy full heads, `authoringMigrations`, `src/convex/authoringMigration.ts`, and `scripts/migrate-authoring.mjs` are removed. Uncertified companies return `ready: false` and cannot submit ordinary authoring writes; there is no ordinary-save full-audit fallback.
 
-DOCX activation and operator bootstrap fully audit canonical heads/bodies, atomically commit the template source/manifest with a format-0 pending proof, and schedule `authoringValidation.certify` to encode/verify compact source facts and upgrade the version to format 1 before authoring becomes ready. Prepared-template source expiry and bounded company deletion drain certificates and fact chunks.
+DOCX preparation eagerly certifies its validated source; activation fully audits canonical business content and reuses the certificate. Operator bootstrap fully audits and commits a format-0 proof, then schedules `authoringValidation.certify` to upgrade readiness. T05 owns the max-size budget decision before changing this seed path or consolidating certificate storage. Prepared-source expiry and bounded company deletion drain certificates and fact chunks.
 
 ## Rep instructions and buyer explanations
 
@@ -191,8 +206,8 @@ All overlap/ownership audits partition by audience via `by_companyId_and_audienc
 so buyer ranges can overlap rep ranges without changing concession ownership and
 neither audience reads or decodes the other's heads. `readValidationFacts` and `templateSourceValidationChunks` are write-path-only (structural authoring saves, multi-concession conflict checks in `contracts.save`, and comment invalidation in `discussionInvalidation.ts`), never read by interactive queries. Snapshot byte/read accounting and cleanup cover
 both audiences through the existing revision and manifest machinery, with required
-`headReadBytes`, `structureResultBytes`, `authoringGeneration`, `structuralGeneration`,
-`renderKey`, and `currentRevisionId` fields across live version/revision/receipt rows.
+one exact `revisionBytes` sum, required generations on versions, and required `createdAt`,
+`renderKey`, and `currentRevisionId` on live heads. Replay fields live on heads/receipts, not revision bodies.
 
 Each audience has its own instance of the shared membership-scoped authoring session,
 including drafts, selection, preloads, retries and retained recovery. The shared editor
@@ -212,7 +227,7 @@ The shared save transport emits the matching business body without an audience a
 Buyer queries require template management permission and reject IDs from the other audience.
 
 Never build old contract captures from the current template. Normal writers count actual
-canonical revision wrappers, historical snapshot JSON and decoded structures; wording-only
+historical item JSON; native revision/head envelopes are derived conservative bounds, and wording-only
 saves continue to leave structural generations independent from content revisions.
 
 The terminology change preserves stored field names, table names, IDs, revision bodies,

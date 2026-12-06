@@ -1,4 +1,4 @@
-import type { DeepReadonly } from '../immutable';
+import type { DeepReadonly } from '../utils/immutable';
 import {
 	containsPoint,
 	containsRange,
@@ -11,8 +11,8 @@ import {
 	targetsOverlap,
 	validateTarget
 } from '../document/ranges';
-import type { ValidationSourceFacts } from '../document/validation-source';
-import { isTextTarget } from '../document/source-model';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
+import { isTextTarget } from '../document/source/source-model';
 import type { SourceTarget, Trigger } from './model';
 import type { ItemStructure } from './structure';
 import { PlaybookValidationError } from './validation-error';

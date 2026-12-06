@@ -1,12 +1,12 @@
 # Integration catalog
 
-`src/lib/integrations.ts` owns the informational catalog shared by all workspaces. `/integrations` and `/integrations/[slug]` read it synchronously from application code. Catalog content ships with the website; it requires no Convex queries, mutations, table or seed command. Optional company template/instructions seeding is independent and unchanged.
+`src/lib/integrations/catalog.ts` owns the informational catalog shared by all workspaces. `/integrations` and `/integrations/[slug]` read it synchronously from application code. Catalog content ships with the website; it requires no Convex queries, mutations, table or seed command. Optional company template/instructions seeding is independent and unchanged.
 
 Both views display content only while the workspace is admitted and the current membership is an admin. This is a presentation gate: the informational copy and logos are bundled application assets. Provider connections, credentials and synchronization state are outside this catalog.
 
 ## Content maintenance
 
-Edit the ordered `integrations` array in `src/lib/integrations.ts`. Array membership controls visibility and array order controls display order. The current order is HubSpot, HubSpot Quotes, Gong, Salesforce, HubSpot Contracts. Keep stable lowercase URL-safe slugs and unique section keys.
+Edit the ordered `integrations` array in `src/lib/integrations/catalog.ts`. Array membership controls visibility and array order controls display order. The current order is HubSpot, HubSpot Quotes, Gong, Salesforce, HubSpot Contracts. Keep stable lowercase URL-safe slugs and unique section keys.
 
 Each entry contains its slug, name, logo path, summary and content. `content.kind: 'details'` enables Learn more and supplies a tagline, screenshots and ordered plain-paragraph sections. The former Details sidebar fields (developer, category, website, documentation, terms, privacy and support) are absent from the catalog model and entries; the catalog has no current Convex schema or API. `content.kind: 'comingSoon'` disables the card action. HubSpot and HubSpot Quotes have details. `findIntegrationDetails` returns no entry for unknown or Coming soon slugs, so direct navigation to those slugs shows the existing unavailable message.
 

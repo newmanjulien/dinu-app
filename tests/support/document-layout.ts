@@ -1,5 +1,7 @@
 import { expect, vi } from 'vitest';
 import { DocumentLayoutProfiles } from '../../src/lib/document/runtime/layout-context.svelte';
+import { DocumentScheduler } from '../../src/lib/document/runtime/scheduler';
+import { createTimerSchedulerTransport } from '../../src/lib/document/runtime/scheduler-transport';
 import { createDocumentWorkspace } from '../../src/lib/document/runtime/workspace-factory';
 import {
 	LayoutProfiler,
@@ -16,13 +18,27 @@ import { settle } from './svelte';
 export function layoutFixture() {
 	const surface: LayoutProfileSurface = {
 		epoch: 'synthetic-font-epoch',
-		withBlock(block, _epoch, _detail, visit) {
-			const profile = paragraphProfile(block);
-			return visit(profile, () => profile);
+		withBlocks(blocks, epoch, _detail, checkCurrent, deadline, visit) {
+			checkCurrent();
+			if (epoch !== this.epoch) throw new Error('Synthetic layout epoch changed.');
+			const profiles = new Map<PreparedBlock, BlockLayoutProfile>();
+			for (const block of blocks) {
+				if (profiles.size && performance.now() >= deadline) break;
+				checkCurrent();
+				profiles.set(block, paragraphProfile(block));
+			}
+			return visit(profiles, (block) => {
+				checkCurrent();
+				const profile = profiles.get(block);
+				if (!profile) throw new Error('Block is outside the synthetic profile transaction.');
+				return profile;
+			});
 		}
 	};
-	const measure = vi.spyOn(surface, 'withBlock');
-	const profiles = new DocumentLayoutProfiles();
+	const measure = vi.spyOn(surface, 'withBlocks');
+	const profiles = new DocumentLayoutProfiles(
+		new DocumentScheduler(undefined, createTimerSchedulerTransport())
+	);
 	profiles.install(LayoutProfiler);
 	profiles.surface = surface;
 	return { profiles, measure, destroy: () => profiles.scheduler.destroy() };

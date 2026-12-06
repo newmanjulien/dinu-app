@@ -1,10 +1,10 @@
-import type { SourceBlock } from './source-model';
+import type { SourceBlock } from './source/source-model';
 
 export interface TitleHint {
 	titleStyle?: boolean;
 	centered?: boolean;
 	openingHeading?: boolean;
-	canonicalRole?: import('./source-model').ParagraphRole;
+	canonicalRole?: import('./source/source-model').ParagraphRole;
 }
 
 const sectionLabel =
@@ -72,7 +72,7 @@ export function identifyTitle(
 			.trim();
 		const hint = hints.get(block.blockKey);
 		if (hint?.canonicalRole && hint.canonicalRole !== 'title') break;
-		const explicitTitle = block.role === 'title' || hint?.titleStyle;
+		const explicitTitle = hint?.titleStyle;
 		const openingHeading: boolean = !recognized && Boolean(hint?.openingHeading);
 		const label = text === text.toUpperCase() && /\p{L}/u.test(text);
 		if (text) {

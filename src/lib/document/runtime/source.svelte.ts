@@ -1,10 +1,11 @@
+import { untrack } from 'svelte';
 import type { Id } from '../../../convex/_generated/dataModel';
-import type { DeepReadonly } from '$lib/immutable';
+import type { DeepReadonly } from '$lib/utils/immutable';
 import { measureStartupWork, recordColdStart, recordDomainWork } from './render-perf';
 import type { SourceBlock } from '$lib/document/model';
-import type { CompiledDocument } from '$lib/document/compiled-document';
+import type { CompiledDocument } from '$lib/document/compose/compiled-document';
 import type { PlaybookGeometryIndex } from '$lib/playbook/geometry-index';
-import { DocumentDomain } from '../domain/document-domain';
+import { DocumentDomain } from '../domain';
 import type { DocumentRenderSource, SourceIssue } from './types';
 import type { StructureSnapshot, StructureItem } from '$lib/playbook/structure';
 import type { ConcessionSelection, RepInstructionRecord } from '$lib/playbook/model';
@@ -37,6 +38,8 @@ export type DocumentSourceInput = CommonSourceInput &
 		| {
 				kind: 'structure';
 				structure: QueryValue<StructureSnapshot>;
+				/** Projection ownership is independent of immutable prose/render identity. */
+				projectionKey?: string;
 				details?: DeepReadonly<RepInstructionRecord[]>;
 				pendingRenderKey?: string;
 				items?: never;
@@ -52,11 +55,24 @@ export type DocumentSourceInput = CommonSourceInput &
 		  }
 	);
 
+export function structureProjectionIdentity(
+	input: Pick<Extract<DocumentSourceInput, { kind: 'structure' }>, 'structure' | 'projectionKey'>
+) {
+	const structure = input.structure.data;
+	return structure?.ready
+		? JSON.stringify([
+				structure.templateSourceId,
+				structure.templateSourceFingerprint,
+				input.projectionKey
+			])
+		: undefined;
+}
+
 /** Workspace-owned source semantics. Query failures retain accepted data. */
 export class DocumentSourceController {
 	itemsCurrent = $state(false);
 	renderReady = $state(false);
-	private projectionIdentity?: string;
+	projectionIdentity = $state<string | undefined>(undefined);
 	compactStructure = $state(false);
 	items = $state.raw<DeepReadonly<RepInstructionRecord[]> | null>(null);
 	structuralItems = $state.raw<DeepReadonly<StructureItem<Id<'playbookItems'>>[]> | null>(null);
@@ -73,8 +89,10 @@ export class DocumentSourceController {
 
 	constructor(readonly domain = new DocumentDomain()) {}
 	setSelection(selection: ConcessionSelection) {
-		this.selection = selection;
-		this.refreshContent();
+		untrack(() => {
+			this.selection = selection;
+			this.refreshContent();
+		});
 	}
 	private refreshContent() {
 		if (!this.compiled || !this.structuralItems) return;
@@ -113,13 +131,15 @@ export class DocumentSourceController {
 	}
 
 	accept(input: DocumentSourceInput) {
-		const startedAt = performance.now();
-		try {
-			measureStartupWork('sourceAccept', () => this.#accept(input));
-		} finally {
-			recordColdStart('source-accepted', startedAt);
-			recordDomainWork(this.domain);
-		}
+		untrack(() => {
+			const startedAt = performance.now();
+			try {
+				measureStartupWork('sourceAccept', () => this.#accept(input));
+			} finally {
+				recordColdStart('source-accepted', startedAt);
+				recordDomainWork(this.domain);
+			}
+		});
 	}
 
 	#accept(input: DocumentSourceInput) {
@@ -155,12 +175,7 @@ export class DocumentSourceController {
 		}
 		const rollback = this.domain.checkpoint();
 		const projectionIdentity =
-			input.kind === 'structure' && input.structure.data?.ready
-				? JSON.stringify([
-						input.structure.data.templateSourceId,
-						input.structure.data.templateSourceFingerprint
-					])
-				: undefined;
+			input.kind === 'structure' ? structureProjectionIdentity(input) : undefined;
 		const clear = input.kind === 'prose' || projectionIdentity !== this.projectionIdentity;
 		let blocksFailed = Boolean(blocks.error),
 			itemsFailed = Boolean(

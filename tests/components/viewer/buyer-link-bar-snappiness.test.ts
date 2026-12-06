@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import { reactive } from '../../support/observers.svelte';
 import { settle } from '../../support/svelte';
-import Harness from './BuyerLinkBarFrameHarness.svelte';
+import Harness from './harnesses/BuyerLinkBarFrameHarness.svelte';
 
 const context = vi.hoisted(() => ({
 	workspace: undefined as unknown,
@@ -11,18 +11,21 @@ const context = vi.hoisted(() => ({
 }));
 
 vi.mock('convex-svelte', () => ({ useConvexClient: () => ({}) }));
-vi.mock('$lib/buyer/BuyerLinkBar.svelte', () => import('./BuyerLinkBarProbe.svelte'));
 vi.mock(
-	'$lib/components/workspace/RepWorkspace.svelte',
-	() => import('../downloads/DownloadEmpty.svelte')
+	'$lib/buyer/components/BuyerLinkBar.svelte',
+	() => import('./harnesses/BuyerLinkBarProbe.svelte')
 );
 vi.mock(
-	'$lib/components/workspace/WorkspaceDocumentFeedback.svelte',
-	() => import('../downloads/DownloadEmpty.svelte')
+	'$lib/contracts/components/RepWorkspace.svelte',
+	() => import('../downloads/harnesses/DownloadEmpty.svelte')
 );
 vi.mock(
-	'$lib/components/document/DocumentViewerSlot.svelte',
-	() => import('../downloads/DownloadEmpty.svelte')
+	'$lib/workspace/components/chrome/WorkspaceDocumentFeedback.svelte',
+	() => import('../downloads/harnesses/DownloadEmpty.svelte')
+);
+vi.mock(
+	'$lib/document/components/viewer/DocumentViewerSlot.svelte',
+	() => import('../downloads/harnesses/DownloadEmpty.svelte')
 );
 vi.mock('$lib/document/runtime/resources.svelte', () => ({
 	getDocumentResources: () => undefined
@@ -30,10 +33,10 @@ vi.mock('$lib/document/runtime/resources.svelte', () => ({
 vi.mock('$lib/document/runtime/workspace-factory', () => ({
 	createDocumentWorkspace: () => context.workspace
 }));
-vi.mock('$lib/auth/workspace-context.svelte', () => ({
+vi.mock('$lib/workspace/state/context.svelte', () => ({
 	getWorkspaceRuntime: () => context.runtime
 }));
-vi.mock('$lib/auth/viewer-session.svelte', () => ({
+vi.mock('$lib/workspace/state/viewer-session.svelte', () => ({
 	useViewerSession: () => ({ blocked: false })
 }));
 

@@ -26,6 +26,7 @@ const copy = {
 		conflict: 'These instructions changed elsewhere. Your local edits are retained.',
 		deleted: 'These instructions were deleted elsewhere. Cancel to dismiss your local draft.',
 		leaveConfirm: 'Abandon your unsaved instruction changes and leave?',
+		switchConfirm: 'Abandon your unsaved instruction changes and switch?',
 		startBlocked: 'Finish or cancel the current authoring task before adding instructions.',
 		startUnsaved: 'Save or cancel your changes before adding more instructions.',
 		saving: 'Saving instructions…',
@@ -34,7 +35,7 @@ const copy = {
 		confirmationNeeded: 'Instruction save needs confirmation',
 		draftNeedsAttention: 'Instruction draft needs attention',
 		submittedConflict:
-			'These instructions changed elsewhere. Your submitted draft is retained. Open the rep template to restore it against the current version.',
+			'These instructions changed elsewhere. Your submitted draft is retained. Switch to Reps in Template to restore it against the current version.',
 		submittedDeleted: 'These instructions were deleted. Your submitted draft is retained.',
 		refreshFailed: 'Unable to refresh instructions. Your submitted work is retained.',
 		loadFailed: 'Unable to load these instructions. Retry the refresh or select the clause again.',
@@ -63,6 +64,7 @@ const copy = {
 		conflict: 'This explanation changed elsewhere. Your local edits are retained.',
 		deleted: 'This explanation was deleted elsewhere. Cancel to dismiss your local draft.',
 		leaveConfirm: 'Abandon your unsaved explanation changes and leave?',
+		switchConfirm: 'Abandon your unsaved explanation changes and switch?',
 		startBlocked: 'Finish or cancel the current authoring task before adding an explanation.',
 		startUnsaved: 'Save or cancel your changes before adding another explanation.',
 		saving: 'Saving explanation…',
@@ -71,7 +73,7 @@ const copy = {
 		confirmationNeeded: 'Explanation save needs confirmation',
 		draftNeedsAttention: 'Explanation draft needs attention',
 		submittedConflict:
-			'This explanation changed elsewhere. Your submitted draft is retained. Open the buyer template to restore it against the current version.',
+			'This explanation changed elsewhere. Your submitted draft is retained. Switch to Buyers in Template to restore it against the current version.',
 		submittedDeleted: 'This explanation was deleted. Your submitted draft is retained.',
 		refreshFailed: 'Unable to refresh explanations. Your submitted work is retained.',
 		loadFailed: 'Unable to load this explanation. Retry the refresh or select the clause again.',

@@ -1,4 +1,4 @@
-export { hasMeaningfulReplacement } from '../document/replacement-content';
+export { hasMeaningfulReplacement } from '../document/compose/replacement-content';
 
 export const PLAYBOOK_INSTRUCTION_KEYS = [
 	'summary',

@@ -1,4 +1,4 @@
-import type { DeepReadonly } from '../immutable';
+import type { DeepReadonly } from '../utils/immutable';
 import type {
 	ConcessionSelection,
 	ContractChange,
@@ -9,7 +9,7 @@ import type {
 	Trigger
 } from './model';
 import type { AttachmentHighlightKind } from '../document/highlights/theme';
-import type { ValidationSourceFacts } from '../document/validation-source';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
 import {
 	activeConcessionChanges,
 	collectOverlayImpact,
@@ -43,7 +43,7 @@ type AnnotationRecord = {
 export function documentAnnotations(record: AnnotationRecord): DocumentAnnotation[] {
 	const concessions = record.concessions ?? [];
 	const highlightKind: AttachmentHighlightKind =
-		record.audience === 'buyer' ? 'buyer-attachment' : 'rep-attachment';
+		record.audience === 'buyer' ? 'explanation' : 'instruction';
 	const key = record.renderKey ?? record._id;
 	return [
 		{

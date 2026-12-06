@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" fill="none">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" stroke="#202124" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow" cx="50%" cy="100%" r="70%">
+      <stop offset="0%" stop-color="#3f8ef7" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#fafafa" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#202124" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+  <rect width="1440" height="900" fill="#fafafa"/>
+  <rect width="1440" height="900" fill="url(#grid)"/>
+  <rect width="1440" height="900" fill="url(#glow)"/>
+
+  <!-- Background stacked sheet -->
+  <rect x="260" y="136" width="620" height="620" rx="24" fill="#f1f3f4" stroke="#dadce0" stroke-width="1.5"/>
+  <!-- Main template sheet -->
+  <g filter="url(#cardShadow)">
+    <rect x="220" y="168" width="640" height="580" rx="24" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+
+  <!-- Document header -->
+  <rect x="268" y="216" width="136" height="24" rx="12" fill="#eef4fe"/>
+  <text x="336" y="232" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#3f8ef7">CANONICAL TEMPLATE</text>
+  <rect x="268" y="264" width="320" height="20" rx="6" fill="#202124"/>
+  <rect x="268" y="298" width="460" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="268" y="320" width="410" height="10" rx="5" fill="#e8eaed"/>
+
+  <!-- Blue highlighted clause -->
+  <rect x="256" y="366" width="568" height="120" rx="16" fill="#eef5ff" stroke="#3f8ef7" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="280" y="392" width="180" height="12" rx="6" fill="#3f8ef7"/>
+  <rect x="280" y="420" width="510" height="10" rx="5" fill="#90bcfb"/>
+  <rect x="280" y="442" width="450" height="10" rx="5" fill="#b7d4fd"/>
+  <circle cx="800" cy="398" r="10" fill="#3f8ef7"/>
+  <path d="M796 398 L799 401 L805 395" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Green highlighted buyer clause -->
+  <rect x="256" y="514" width="568" height="108" rx="16" fill="#edf9f2" stroke="#078647" stroke-opacity="0.35" stroke-width="1.5"/>
+  <rect x="280" y="540" width="160" height="12" rx="6" fill="#078647"/>
+  <rect x="280" y="568" width="490" height="10" rx="5" fill="#82cca6"/>
+  <rect x="280" y="590" width="390" height="10" rx="5" fill="#b7e2cb"/>
+
+  <!-- Footer bars -->
+  <rect x="268" y="654" width="420" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="268" y="678" width="340" height="10" rx="5" fill="#e8eaed"/>
+
+  <!-- Connector curves to side cards -->
+  <path d="M824 426 C890 426, 890 340, 956 340" stroke="#3f8ef7" stroke-width="2" stroke-dasharray="6 6" fill="none"/>
+  <path d="M824 568 C890 568, 890 594, 956 594" stroke="#078647" stroke-width="2" stroke-dasharray="6 6" fill="none"/>
+
+  <!-- Right card 1: Rep Instructions -->
+  <g filter="url(#cardShadow)">
+    <rect x="956" y="242" width="284" height="196" rx="20" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+  <circle cx="992" cy="278" r="14" fill="#eef4fe"/>
+  <circle cx="992" cy="278" r="5" fill="#3f8ef7"/>
+  <text x="1018" y="283" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#202124">Rep instructions</text>
+  <rect x="980" y="314" width="236" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="980" y="336" width="198" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="980" y="370" width="112" height="36" rx="10" fill="#f1f3f4"/>
+  <text x="1036" y="393" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="500" fill="#3c4043">Preferred ×2</text>
+  <rect x="1102" y="370" width="112" height="36" rx="10" fill="#eef4fe"/>
+  <text x="1158" y="393" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="500" fill="#3f8ef7">Talk track</text>
+
+  <!-- Right card 2: Buyer Explanation -->
+  <g filter="url(#cardShadow)">
+    <rect x="956" y="496" width="284" height="184" rx="20" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+  <circle cx="992" cy="532" r="14" fill="#edf9f2"/>
+  <circle cx="992" cy="532" r="5" fill="#078647"/>
+  <text x="1018" y="537" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#202124">Buyer explanation</text>
+  <rect x="980" y="568" width="232" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="980" y="590" width="210" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="980" y="612" width="164" height="10" rx="5" fill="#e8eaed"/>
+</svg>

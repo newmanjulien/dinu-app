@@ -1,6 +1,6 @@
 export const page = $state({
 	url: new URL('https://test.local/contracts/contract-a'),
-	route: { id: '/(workspace)/contracts/(document)/[id]' },
+	route: { id: '/(app)/(workspace)/contracts/(document)/[id]' },
 	params: {} as Record<string, string | undefined>,
 	data: {} as Record<string, unknown>,
 	state: {} as App.PageState

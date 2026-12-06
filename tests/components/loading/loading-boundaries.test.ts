@@ -1,4 +1,4 @@
-import type { AccountViewer } from '../../../src/lib/auth/viewer-session.svelte';
+import type { AccountViewer } from '../../../src/lib/workspace/state/viewer-session.svelte';
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import { mount, unmount, hydrate } from 'svelte';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { reactive } from '../../support/observers.svelte';
 import { settle } from '../../support/svelte';
 import { page } from '../../support/navigation.svelte';
-import Harness from './LoadingHarness.svelte';
+import Harness from './harnesses/LoadingHarness.svelte';
 
 const external = vi.hoisted(() => ({
 	clerk: undefined as any,
@@ -15,9 +15,12 @@ const external = vi.hoisted(() => ({
 	authenticate: undefined as undefined | ((value: boolean) => void)
 }));
 vi.mock('svelte-clerk', () => ({ useClerkContext: () => external.clerk }));
-vi.mock('$lib/auth/SessionStatus.svelte', () => import('../../support/CsmChrome.svelte'));
+vi.mock(
+	'$lib/auth/components/SessionStatus.svelte',
+	() => import('../csm/harnesses/CsmChrome.svelte')
+);
 // Optional route prefetch is outside this provider-composition test.
-vi.mock('$lib/auth/destination-code', () => ({ preloadDestination: async () => {} }));
+vi.mock('$lib/auth/account-preload', () => ({ preloadDestination: async () => {} }));
 vi.mock('convex/browser', () => ({
 	ConvexClient: class {
 		closed = false;
@@ -75,12 +78,12 @@ const viewer = (): NonNullable<AccountViewer> => ({
 	},
 	membership: {
 		id: 'member' as Id<'memberships'>,
-		companyId: 'company' as Id<'company'>,
+		companyId: 'company' as Id<'companies'>,
 		role: 'admin',
 		isOwner: true
 	},
 	company: {
-		id: 'company' as Id<'company'>,
+		id: 'company' as Id<'companies'>,
 		name: 'Private company',
 		avatarUrl: null,
 		approvalEmail: null,
@@ -101,6 +104,14 @@ const viewer = (): NonNullable<AccountViewer> => ({
 });
 beforeEach(() => {
 	vi.useFakeTimers();
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
 	external.clients = [];
 	external.authenticate = undefined;
 	external.clerk = reactive({
@@ -110,7 +121,7 @@ beforeEach(() => {
 		user: undefined
 	});
 	page.url = new URL('https://test.local/contracts');
-	page.route.id = '/(workspace)/contracts';
+	page.route.id = '/(app)/(workspace)/contracts';
 	page.data = {};
 });
 afterEach(async () => {
@@ -132,16 +143,20 @@ it('shows the Contracts frame before Clerk/auth/viewer settle without replacing 
 	await settle();
 	const frame = document.querySelector('[data-workspace-frame]');
 	expect(frame).not.toBeNull();
+	expect(frame?.querySelector('[aria-label="Search contracts"]')).not.toBeNull();
+	expect(frame?.querySelector('#contracts-heading')).not.toBeNull();
+	await vi.advanceTimersByTimeAsync(600);
+	await settle();
 	expect(frame?.querySelector('[role="status"]')).not.toBeNull();
 	expect(document.querySelector('[data-private-content]')).toBeNull();
 	await login();
 	expect(document.querySelector('[data-workspace-frame]')).toBe(frame);
 	const queuedClient = external.clients.at(-1)!;
 	expect(queuedClient.reads.filter((r: any) => r.active).map((r: any) => r.name)).toEqual([
-		'accounts:viewer',
-		'contracts:home'
+		'accounts/accounts:viewer',
+		'contracts/contracts:home'
 	]);
-	queuedClient.deliver('accounts:viewer', viewer());
+	queuedClient.deliver('accounts/accounts:viewer', viewer());
 	await settle();
 	expect(document.querySelector('[data-private-content]')).toBeNull();
 	external.authenticate!(true);
@@ -149,12 +164,12 @@ it('shows the Contracts frame before Clerk/auth/viewer settle without replacing 
 	const client = external.clients.at(-1)!;
 	await vi.waitFor(() =>
 		expect(client.reads.filter((r: any) => r.active).map((r: any) => r.name)).toEqual([
-			'accounts:viewer',
-			'contracts:home',
-			'accounts:setupHints'
+			'accounts/accounts:viewer',
+			'contracts/contracts:home',
+			'accounts/accounts:setupHints'
 		])
 	);
-	client.deliver('accounts:viewer', viewer());
+	client.deliver('accounts/accounts:viewer', viewer());
 	await settle();
 	await vi.waitFor(() => expect(document.querySelector('[data-private-content]')).not.toBeNull());
 	expect(document.querySelector('[data-workspace-frame]')).toBe(frame);
@@ -163,7 +178,7 @@ it('shows the Contracts frame before Clerk/auth/viewer settle without replacing 
 });
 it('preserves the entry form and typed value when the authenticated driver mounts', async () => {
 	page.url = new URL('https://test.local/login');
-	page.route.id = '/(entry)/login';
+	page.route.id = '/(app)/(entry)/login';
 	component = mount(Harness, { target: document.body, props: { entry: true } });
 	await settle();
 	const input = document.querySelector('input')!;
@@ -179,7 +194,7 @@ it('bounds a local never-settling read, retries its subscription and retains its
 	external.authenticate!(true);
 	await settle();
 	const client = external.clients.at(-1)!;
-	client.deliver('accounts:viewer', viewer());
+	client.deliver('accounts/accounts:viewer', viewer());
 	await settle();
 	await vi.waitFor(() =>
 		expect(document.querySelector('[aria-label="Private draft"]')).not.toBeNull()
@@ -189,14 +204,18 @@ it('bounds a local never-settling read, retries its subscription and retains its
 	await vi.advanceTimersByTimeAsync(15_001);
 	await settle();
 	expect(document.body.textContent).toContain('Read failed');
-	const obsolete = client.reads.filter((r: any) => r.name === 'accounts:setupHints').at(-1);
+	const obsolete = client.reads
+		.filter((r: any) => r.name === 'accounts/accounts:setupHints')
+		.at(-1);
 	(document.querySelector('[role="alert"] button') as HTMLButtonElement).click();
 	await settle();
-	expect(client.reads.filter((r: any) => r.name === 'accounts:setupHints')).toHaveLength(2);
+	expect(client.reads.filter((r: any) => r.name === 'accounts/accounts:setupHints')).toHaveLength(
+		2
+	);
 	obsolete.receive({ hasCreatedContract: false, contractToCopyId: null, colleaguesInvited: false });
 	await settle();
 	expect(document.body.textContent).not.toContain('Suggestions ready');
-	client.deliver('accounts:setupHints', {
+	client.deliver('accounts/accounts:setupHints', {
 		hasCreatedContract: true,
 		contractToCopyId: null,
 		colleaguesInvited: true
@@ -205,7 +224,7 @@ it('bounds a local never-settling read, retries its subscription and retains its
 	expect(document.body.textContent).toContain('Suggestions ready');
 	expect(document.querySelector('[aria-label="Private draft"]')).toBe(input);
 	expect(input.value).toBe('retained');
-	client.deliver('accounts:viewer', null);
+	client.deliver('accounts/accounts:viewer', null);
 	await settle();
 	expect(document.querySelector('[data-private-content]')).toBeNull();
 });
@@ -225,11 +244,15 @@ it.each([true, false])(
 	'accepts only matching first-transport account assistance while the live viewer is pending (matches=%s)',
 	async (matches) => {
 		page.data = {
-			startup: Promise.resolve({
-				viewer: viewer(),
-				sessionId: 'session',
-				userId: matches ? 'user' : 'different-user'
-			})
+			workspaceIdentity: { sessionId: 'session', userId: 'user' },
+			initialRouteData: {
+				pathname: '/contracts',
+				startup: Promise.resolve({
+					viewer: viewer(),
+					sessionId: 'session',
+					userId: matches ? 'user' : 'different-user'
+				})
+			}
 		};
 		component = mount(Harness, { target: document.body });
 		await login();

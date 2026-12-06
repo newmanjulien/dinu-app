@@ -1,9 +1,9 @@
 import type { Id } from '../../convex/_generated/dataModel';
 import type { DiscussionAnchor, DiscussionFootprint, DiscussionPoint } from './validators';
 import type { ResolvedBlock, ResolvedRun } from '../document/model';
-import { pointPosition } from '../document/source-index';
-import type { GeneratedBlockAnchor } from '../document/structural-changes';
-import type { ValidationSourceFacts } from '../document/validation-source';
+import { pointPosition } from '../document/source/source-index';
+import type { GeneratedBlockAnchor } from '../document/compose/structural-changes';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
 import type { ConcessionSelection } from '../playbook/model';
 import {
 	activeConcessionChanges,

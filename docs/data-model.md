@@ -2,115 +2,77 @@
 
 Reusable company setup is a **template**; a buyer-specific instance is a **contract**. Shared text/rendering machinery is a **document**. The authoritative table map is [schema.ts](../src/convex/schema.ts).
 
-| Owner                 | Authority                                                                             | Lifetime                                                          |
-| --------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Accounts              | Profiles, memberships and company ownership                                           | Person or company                                                 |
-| Template authoring    | Compact heads, immutable revision bodies, current manifest and certified source       | Company                                                           |
-| Frozen templates      | Permanently frozen template manifests and referenced Playbook/source content          | Company, including after contract deletion                        |
-| Contracts             | `savedContracts` root with flat `concessions[]`, `review` state, and `quoteRequests`  | Contract                                                          |
-| Browse and buyer view | Derived `contractDirectory` and auto-synced `buyerLinks.currentView`                  | Contract                                                          |
-| Discussions           | Shared contract `discussionThreads` and `discussionMessages` with anchor footprints   | Contract                                                          |
-| Operations            | Flat `operationReceipts` for idempotent retry                                         | 24-hour TTL (daily cron); preserved across single-contract delete |
-| Exports and quotes    | `wordExports` (short-lived DOCX bytes) and `hubspotQuotePushes` (30-day HTML + facts) | Byte TTL / company lifetime                                       |
-| Integrations          | Captured destinations, leases, dispatch and reconciliation                            | Each protocol's retention                                         |
-| Maintenance           | Bounded deletion, preparation and cleanup progress                                    | Until owned work completes                                        |
+| Owner                 | Authority                                                                             | Lifetime                                                 |
+| --------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Accounts              | Profiles, memberships and company ownership                                           | Person or company                                        |
+| Template authoring    | Compact heads, immutable revision bodies, current manifest and certified source       | Company                                                  |
+| Frozen templates      | Permanently frozen template manifests and referenced Playbook/source content          | Company, including after contract deletion               |
+| Contracts             | `contracts` root with flat `concessions[]`, `review` state, and `quoteRequests`       | Contract                                                 |
+| Browse and buyer view | Derived `contractDirectory` and auto-synced `buyerLinks.currentView`                  | Contract                                                 |
+| Discussions           | Shared threads/messages with anchor footprints and durable `discussionCleanupJobs`    | Contract                                                 |
+| Operations            | Unified `operationReceipts` for idempotent retry                                      | 24-hour TTL or company-lifetime template creation fences |
+| Exports and quotes    | `wordExports` (short-lived DOCX bytes) and `hubspotQuotePushes` (30-day HTML + facts) | Byte TTL / company lifetime                              |
+| Integrations          | Captured destinations, leases, dispatch and reconciliation                            | Each protocol's retention                                |
+| Maintenance           | Bounded deletion, preparation and cleanup progress                                    | Until owned work completes                               |
 
-The seller dashboard and buyer-link views both compose the contract directly from its frozen `templateVersions` snapshot and applied Playbook concessions (`savedContracts.concessions` on the dashboard, `buyerLinks.currentView.concessions` on the buyer link). There is no materialized contract document store or buyer change-proposal system.
+The seller dashboard and buyer-link views both compose the contract directly from its frozen `templateVersions` snapshot and applied Playbook concessions (`contracts.concessions` on the dashboard, `buyerLinks.currentView.concessions` on the buyer link). There is no materialized contract document store or buyer change-proposal system.
 
 ## People and company access
 
-`profiles` describe people and their authentication identity. `memberships` connect people to a company and own their Rep/Admin role. The indexed transactional join enforces at most one membership per profile. Ownership is independent: `company.ownerProfileId` identifies the owner, who may choose the Rep role. Missing ownership supports operator recovery; a missing template source means setup is incomplete.
+`profiles` describe people and their authentication identity. `memberships` connect people to a company and own their Rep/Admin role. The indexed transactional join enforces at most one membership per profile. Ownership is independent: `companies.ownerProfileId` identifies the owner, who may choose the Rep role. Missing ownership supports operator recovery; a missing template source means setup is incomplete.
 
-`profiles.deletedAt` and `company.deletion` fence normal authenticated reads directly. Auth derives the profile and its unique membership once; normal reads do not query separate deletion markers. Workspace read arguments omit membership IDs. Mutations keep expected membership IDs and reject a replaced workspace.
+`profiles.deletedAt` and `companies.deletion` fence normal authenticated reads directly. Reversible pre-Clerk holds store execution ID, requested time and in-flight state on the company; confirmed erasure atomically creates a permanent company `deletionTombstones` fence and durable `cleanupJobs(kind: company)` worker and changes the company to cleaning. Completed cleanup deletes the job and retains the tombstone. Missing-profile authentication checks the issuer-qualified user tombstone. Auth derives the profile and its unique membership once; normal reads do not query separate deletion markers. Workspace read arguments omit membership IDs. Mutations keep expected membership IDs and reject a replaced workspace.
 
-`accounts.viewer` projects identity, role, company, permissions, and setup/source identity. `accounts.homeBootstrap` combines this projection with Home cards and setup progress for one SSR request. `contracts.routeBootstrap` returns authorized saved-document metadata and its frozen version identity for hard loads.
+`accounts.viewer` projects identity, role, company, permissions, and setup/source identity. The source record supplies its fingerprint; companies retain only the source ID. `accounts.homeBootstrap` combines this projection with Home cards and setup progress for one SSR request. `contracts.routeBootstrap` returns authorized saved-document metadata and its frozen version identity for hard loads.
 
-`membershipSetupState.setupCompletedAt` records the member's checklist completion separately from access-bearing membership fields. The strict schema has no buyer-link bar showing table or first-link showing marker.
+`memberships.setupCompletedAt` records the member's checklist completion on their membership. The strict schema has no buyer-link bar showing table or first-link showing marker.
 
-`profileUiPreferences.helpPreferences` owns the contract/buyer-link Help booleans; `membershipUiPreferences.supportWidgetCollapsed` owns the support choice. `accounts.uiPreferences` reads them independently of the viewer query. Missing records use defaults; writes upsert only the side record, preserve unrelated choices, and skip equal values. There are no profile/membership fallback fields. Owner removal and company deletion drain preference/setup records. Shared profiles and colleagues do not expose private choices. Seller buyer preview cannot write preferences; anonymous buyers keep per-link browser choices.
+`userPreferences`, uniquely keyed by `profileId`, owns the contract/buyer-link Help booleans and support widget choice. `accounts.uiPreferences` reads one private side record independently of the viewer query. Missing records use defaults; writes preserve unrelated choices and skip equal values. Leaving or deleting a company preserves personal preferences; account erasure removes them. Shared profiles and colleagues do not expose private choices. Seller buyer preview cannot write preferences; anonymous buyers keep per-link browser choices.
 
-`profiles`, `memberships`, and `companies` own their respective update APIs. `avatars` owns avatar authorization/storage operations. Invitations capture their own lifecycle; their delivery summary is a list projection of an authoritative email delivery.
+`profiles`, `memberships`, and `companies` own their respective update APIs. `avatars` owns authenticated `POST`/`OPTIONS /avatars/upload`, streaming/signature validation and private authorization/commit operations; clients cannot nominate storage IDs. Pending adoption, fresh access validation, avatar replacement and old-file deletion are atomic. `invitations` owns its pending/accepted/revoked/expired lifecycle and inline delivery summary; it has no `emailDeliveries` reference or per-row expiry timer. Token rotation and outcomes are generation-fenced. Fifteen-minute bounded maintenance materializes expiry and marks five-minute stuck sends failed; inbox and link reads expose expiry for the shared local boundary clock, and acceptance checks the deadline atomically. Team pagination restricts the company/status index to pending and expired rows before reading a page, excluding accepted/revoked history.
 
-Home’s setup prompts guide both reps and admins to create a contract and then create a buyer link for their latest own contract. The “Create link” button uses the shared `BuyerLinkController` to create and copy the link directly from Home. `accounts.setupHints` checks the member’s latest own contract and reads `buyerLinks` through its company/creator index. Any link created by the member in the current company, or an existing link for their latest contract, satisfies this step. Link creation through any entry point advances setup even if copying fails; previewing alone does not. Clipboard successes and failures use the shared workspace feedback. Setup no longer needs a client copy-progress marker or acknowledgment mutation; `memberships.buyerLinkCopiedAt` is absent from the strict schema; no compatibility field or showing acknowledgement remains. Admins continue to integrations and inviting colleagues; integration read errors do not advance to invitations.
+Home’s setup prompts guide both reps and admins to create a contract and then create a buyer link for their latest own contract. The “Create link” button uses the shared `BuyerLinkController` to create and copy the link directly from Home. `accounts.setupHints` uses `contractDirectory` company/creator and company/buyer-link-creator indexes for the latest own contract and active-link witnesses. Any link created by the member in the current company, or an existing link for their latest contract, satisfies this step. Link creation through any entry point advances setup even if copying fails; previewing alone does not. Clipboard successes and failures use the shared workspace feedback. Setup no longer needs a client copy-progress marker or acknowledgment mutation; `memberships.buyerLinkCopiedAt` is absent from the strict schema; no compatibility field or showing acknowledgement remains. Admins continue to integrations and inviting colleagues; integration read errors do not advance to invitations.
 
-`companySetupState.pendingTemplateSourceId` identifies at most one company-owned pending
+`companies.setup.pendingTemplateSourceId` identifies at most one company-owned pending
 DOCX. Successful valid import adopts it atomically with `uploadedAt` and a 90-day
 `expiresAt`; replacing it retires the previous pending source through bounded
 cleanup. Uploader attribution does not make it personal data owned by that member.
 Cancellation, rebooking and uploader departure retain it. Only internal
 `operator.releasePendingTemplate`, scoped to company, exact source and expected
-fingerprint, can release an ordinary upload into `company.templateSourceId` and
+fingerprint, can release an ordinary upload into `companies.templateSourceId` and
 the first canonical version. Until then, the editor and instructions stay gated.
-The admin-only `templateSetup.status` returns booking/intake/upload/waiting/released
-and bounded pending metadata; reps receive no pending metadata. See the
+The admin-only `templates.setup.status` returns booking/intake/upload/waiting/released
+with shared booking progress, a private receipt and bounded pending metadata;
+reps receive no pending metadata. See the
 [operator runbook](assisted-template-setup.md).
 
-`companySetupState.setupAppointmentId` identifies the company's current native setup call;
-`companySetupState.setupIntake` stores the assisted setup answers. Both are separate from
-the company record used for access checks, together with the pending source pointer.
-Reads and writes use the side record directly without legacy company-field fallback. Company deletion removes the setup
-record after appointment cleanup.
-Its owned appointment's last decisive `bookingConfirmation` (`accepted` or
-`cancelled`) controls pre-release upload and operator-release qualification. An
-accepted creation qualifies while provider refresh is checking and after the call
-ends; pending proof or refresh failure preserves the last decisive fact. A known
-cancellation requires an exact replacement appointment ID/current UID before new
-setup work. A dangling or uncertain target never becomes a fresh initial booking.
-The viewer projects `setupBookingConfirmed`; support bookings never qualify setup.
-The header may hide ended calls without changing this durable qualification.
+`companies.setup.setupIntake` stores assisted setup answers alongside the pending
+source pointer. Company deletion removes this side record after booking cleanup.
+The obsolete setup appointment pointer has been removed.
 
-`csmBookingAttempts` stores durable creation receipts and unresolved acknowledgement
-recovery, not current appointment history or occupancy. With no current setup
-appointment, unresolved initial attempts serialize new setup bookings across
-company admins; another admin sees neutral progress, never a private receipt.
-Exact receipt replay/recovery remains available before new-work admission. Native
-accepted settlement binds the company pointer; historical receipt replay cannot
-move it backwards. Exact signed attempt association attributes native provider
-facts; a separately signed company/purpose reference supports legacy webhooks.
-Canonical attempt format 2 requires creation confirmation for booked rows and a
-noncreation basis for failures. Legacy/unverifiable outcomes fence fresh work
-without inventing confirmation; this assisted setup flow adds no migration or
-legacy qualification.
-`csmSetupAppointments` separately stores one mutable setup-chain snapshot with
-immutable source attribution, current provider facts and bounded sync/deadline jobs.
-Its optional `pendingSuccessors` object holds at most eight unresolved UIDs and a
-sticky overflow flag; the old optional `successorHint` remains read compatible.
-Only a complete same-generation scoped chain proof clears pending state. Overflow,
-partial proof and quota deferral retain dirty repair for ordinary chains, including after a call ends;
-imports/reseeds cannot reset overflow. Legacy duplicates converge only under a proof
-covering every affected locator/obligation while preserving the oldest frozen binding.
-Only company admins subscribe to its minimal display query; Support never selects
-it. Scheduled expiry advances display selection independently of provider repair.
-Reversible company deletion preparation/dispatch retains the row, clears freshness
-and defers ordinary work; cancellation/TTL expiry resumes it dirty. Permanently
-superseded predecessors remain retired through pauses. Already claimed bounded
-GETs may continue, with ownership and generation/lease/current-UID checks at commit.
-Current-state dates require explicit, valid instants; creation receipts keep their
-existing parser. Refresh-local quota waits preserve action-local proof progress within
-the lease, without retrying dispatched failures or extending the lease.
-Source-profile and company cleanup drain snapshots/jobs without changing receipts
-or reversing promotion. Setup replacement attempts optionally freeze predecessor
-appointment ID/current UID. The predecessor stores its latest attempt pointer,
-permanent successful supersession and an anonymous erased-uncertain marker; shared
-progress derives from canonical attempt state rather than a second state machine.
-Success atomically seeds an independent child chain and retires the old row with
-`selection: 'superseded'`, separate from recoverable ordinary `hidden` chains. One
-shared transition clears pending local jobs, lease and repair/freshness deadlines and
-invalidates captured proof. No recurring predecessor maintenance resumes after child
-cancellation, end or erasure. Historical identity/facts and bounded unresolved hints
-remain, including sticky overflow; terminal webhooks acknowledge known association
-and retain hints without refreshing or re-adopting the predecessor. Ordinary hidden
-chains keep missed-event revisit and proof repair. Replacement-aware legacy rows cannot merge away stable targets.
-Before private receipt erasure, constant-work reconciliation preserves success,
-releases proven noncreation, or blocks uncertain recreation without retaining PII.
-All company admins may inspect sanitized source status/recover the canonical attempt;
-private receipts remain membership-owned. See [CSM booking](delegation.md).
-Proof cleanup owns its exact incrementing lease token independently of a later safe
-retry's reservation pointer; final admission still requires the canonical pointer.
-Bounded private snapshot normalization and aggregate completion inventory are separate
-operator steps after deploying all additive terminal-aware writers together, before
-frontend enablement. A compatible UI rollback must retain the terminal schema and
-backend safeguards; neither normalization nor rollout runs automatically.
+`csmBookings` combines setup/support creation and current provider facts. Setup
+admission is company-scoped; support is profile-scoped. It stores company/profile
+references, immutable operation ID, optional Cal UID, start/end/timezone,
+`submitting | scheduled | completed | cancelled | failed` status, optional error,
+local sync/revision timestamps, exclusive `sendClaimedAt` and provider update time.
+No attendee name/email or replacement chain is persisted. Exact replay never
+repeats POST; ambiguous creation remains blocked while bounded GET-only recovery
+cannot establish an outcome. Shared setup progress is company-visible, while
+receipts remain profile/company-private. A confirmed setup row qualifies intake,
+upload and release even after its scheduled completion; support never qualifies
+setup. Indexed reads tolerate externally restored bookings during a retry and
+prefer confirmed facts. Account cleanup transfers surviving setup ownership to
+the live company owner; company cleanup erases booking rows.
+
+`calAvailabilityCache` is a singleton UTC calendar scoped to the configured event
+and organizer. It stores native Google Meet configuration, at most 6,000 slots,
+config/slot freshness, refresh generation, lease timestamp and queued invalidation.
+Configuration precedes slots; lease generations reject late commits. Booking
+changes prune occupied slots and coalesce refresh in the same transaction.
+Queries have no provider calls or wall-clock reads; client clocks filter elapsed
+starts. Old CSM attempt/appointment/evidence/preparation/erasure tables and their
+maintenance APIs have been removed under the fresh-database redesign assumption.
+See [CSM booking](delegation.md) for the current contract and its acceptance limits.
 
 ## Templates and historical content
 
@@ -128,44 +90,45 @@ Each company owns an active template source and live playbook items. Source bloc
 
 Source and resolved tables share one `rows: string[][]` shape. Cells have no source coordinates, references, annotations or concession changes. Composition returns each immutable table unchanged. Pagination prepares one plain display token per cell, and Word export consumes the strings. Selections cannot target cells or cross any table, including an empty table.
 
-A live head stores company/revision/replay identity, stable render identity and packed
-structure. `playbookItemRevisions.body` is the sole instruction/explanation/replacement-content
-authority. Revision wrappers preserve original item identity and current compatibility
-metadata; historical projections omit that transport metadata. Original item IDs remain
+A live head stores company/revision/replay identity, explicit `createdAt`, stable render identity and packed
+structure. Its required `currentRevisionId` points to a revision inserted first; no placeholder head is written.
+`playbookItemRevisions.body` is the sole instruction/explanation/replacement-content authority.
+Revisions retain original creation time, content revision and mutable ownership, without a head-ID backlink or replay fields.
+Historical item IDs come from the ordered version manifest, and transported creation time comes from explicit `createdAt`. Original item IDs remain
 meaningful after deletion. `templateSourceCertificates` and `templateSourceValidationChunks` contain
 private certified coordinate/numbering facts without source prose. See
 [template authoring storage](template-authoring-storage.md) for read contracts and conversion.
 
 `templateVersions` contain the template source and ordered item/revision references. `currentTemplate` is one pointer per company. A version is `mutable` while no contract has captured it. Contract creation atomically changes it to `frozen`; later authoring creates another version. Deleting the capturing contract never makes a version mutable again. Mutable revision slots are preallocated and updated in place until frozen; frozen revisions retain their captured content. Authoring save watermarks remain in memory rather than browser storage.
 
-Template saving commits exact JSON/native counters and company-monotonic authoring
+Template saving commits one exact `revisionBytes` sum of historical item UTF-8 JSON contributions and company-monotonic authoring
 and structural generations with head/revision/receipt/manifest/pointer changes. Ordinary
 saves serialize only the changed historical body. Structural changes validate affected
 relations against certified compact facts and heads; prose edits need only metadata and
 the changed body. Initial/bulk acceptance and conversion perform complete audits.
 `currentStructure` serves live annotations; bounded `batchContent` hydrates exact selected item revisions in one authenticated read. Source prose is keyed by fingerprint, and browser detail payloads by item/revision/audience. Native admission
-and rollback checks remain independent of business JSON limits.
+and rollback checks remain independent of business JSON limits. Source bytes, item count and the fixed envelope derive the complete snapshot JSON bound; conservative native revision/head bounds replace separate native delta counters. Frozen identity carries exact `blocksJsonBytes` for source intake and disk accounting. Prepared DOCX sources eagerly certify facts using the already-validated index; seed certification remains scheduled pending T05 budget evidence.
 
 ## Contracts, concessions, and review
 
 ```mermaid
 flowchart LR
-    Template[Frozen template and Playbook] --> Root[savedContracts root]
+    Template[Frozen template and Playbook] --> Root[contracts root]
     Root --> Directory[contractDirectory projection]
     Root --> Link[buyerLinks.currentView auto-sync]
     Root --> Discussions[discussionThreads & discussionMessages]
     Root --> Exports[wordExports & hubspotQuotePushes]
 ```
 
-`savedContracts` is the single authoritative contract root: company/creator, frozen `templateVersionId`, `title`/`buyer`, `stateRevision` (starting at `0`, advancing on concession and review changes), `metadataRevision` (starting at `0`, monotonically incremented on every root or HubSpot association patch for client cache freshness ordering), monotonic `savedAt`, `lastOperation`, flat `concessions[]` (`{ itemId, optionId, status: 'approved' | 'pending' | 'rejected', reviewedBy?, reviewedAt? }`), `review` (`{ generation, request?, completion? }`), and optional `quoteRequests` ordering/latest metadata. Contract creation freezes a mutable template version and writes the root, `operationReceipts` entry, and directory row in one transaction with zero template-content reads.
+`contracts` is the single authoritative contract root: company/creator, frozen `templateVersionId`, `title`/`buyer`, optional `hubspot` destination/availability, `stateRevision` (starting at `0`, advancing on concession and review changes), `metadataRevision` (starting at `0`, monotonically incremented on every root or HubSpot association patch for client cache freshness ordering), monotonic `savedAt`, `lastOperation`, flat `concessions[]` (`{ itemId, optionId, status: 'approved' | 'pending' | 'rejected', reviewedBy?, reviewedAt? }`), `review` (`{ generation, request?, completion? }`), and optional `quoteRequests` ordering/latest metadata. Contract creation freezes a mutable template version and writes the root, `operationReceipts` entry, and directory row in one transaction with zero template-content reads.
 
-`contracts.save` validates optimistic concurrency (`expectedStateRevision`), checks `operationReceipts` for exact replay, returns a zero-read/zero-write no-op when selections match existing concessions, hydrates only selected Playbook items (plus removed items only if an active review exists), checks selection conflicts against compact certified `ValidationSourceFacts` (`readValidationFacts`, falling back to source blocks only if uncertified) when two or more selected concessions exist, auto-approves options with `approvalPolicy.kind === 'none'` or selections made by company admins, records HubSpot `'applied'` activity for newly chosen options, updates `savedContracts` + `contractDirectory`, and auto-syncs `buyerLinks.currentView` whenever zero pending and zero rejected concessions remain.
+`contracts.save` validates optimistic concurrency (`expectedStateRevision`), checks `operationReceipts` for exact replay, returns a zero-read/zero-write no-op when selections match existing concessions, hydrates only selected Playbook items (plus removed items only if an active review exists), checks selection conflicts against compact certified `ValidationSourceFacts` (`readValidationFacts`, falling back to source blocks only if uncertified) when two or more selected concessions exist, auto-approves options with `approvalPolicy.kind === 'none'` or selections made by company admins, records HubSpot `'applied'` activity for newly chosen options, updates `contracts` + `contractDirectory`, and auto-syncs `buyerLinks.currentView` whenever zero pending and zero rejected concessions remain.
 
-`approvals.request`, `approvals.decide`, and `approvals.complete` own Playbook approval workflows directly on `savedContracts.concessions` and `savedContracts.review`. Admins approve or decline pending concessions from the left margin (`ReviewTags`). When a decision revokes a previously approved concession (`approved → rejected`), `retractBuyerLinkConcession` immediately pulls that concession back from any live `buyerLinks.currentView` (invalidating overlapping comments) while holding pending edits; when a decision leaves zero pending and zero rejected concessions, `syncBuyerLink` automatically updates `buyerLinks.currentView` and removes overlapped comments. Confirming review completion (`approvals.complete` guarded by `expectedDecidedAt`, returning `{ status: 'skipped' }` if stale) queues the Loops decision notification with the triggering reviewer in CC.
+`approvals.request`, `approvals.decide`, and `approvals.complete` own Playbook approval workflows directly on `contracts.concessions` and `contracts.review`. Admins approve or decline pending concessions from the left margin (`ReviewTags`). When a decision revokes a previously approved concession (`approved → rejected`), `retractBuyerLinkConcession` immediately pulls that concession back from any live `buyerLinks.currentView` (invalidating overlapping comments) while holding pending edits; when a decision leaves zero pending and zero rejected concessions, `syncBuyerLink` automatically updates `buyerLinks.currentView` and removes overlapped comments. Confirming review completion (`approvals.complete` guarded by `expectedDecidedAt`, returning `{ status: 'skipped' }` if stale) queues the Loops decision notification with the triggering reviewer in CC.
 
 `contractDirectory` is a maintained derived listing/search/provider projection with title, frozen `templateVersionId`, contract author, active buyer-link publisher/token, saved/created ordering, association summary, and `hasUnreadComment`. Cards can start immutable loading alongside metadata. `contracts.home` is a plain live workspace query; `contracts.batchState` bounds warming reads. The company/publisher index bounds active-link presence and first-link checks to one or two directory rows. The buyer pointer materializes refresh eligibility so public manual-contract reads need no association lookup. `buyerLinks.currentView` stores `{ templateVersionId, title, buyerName, concessions, contentRevision, displayIdentity }` (where `displayIdentity` hashes `[templateVersionId, title, sortedConcessions]`) and updates automatically on contract save, approval decision, rename, or HubSpot buyer-name refresh; logical contract deletion sets `currentView: null` synchronously.
 
-Optional `contractHubspotAssociations` owns the CRM destination; `contractBuyerRefreshes` separately owns destination-bound buyer-name freshness. Buyer names stay outside saved intent and confirmed caches.
+Optional `contracts.hubspot` owns the CRM destination and recorded availability; `contractBuyerRefreshes` separately owns destination-bound buyer-name freshness. Buyer names stay outside saved intent and confirmed caches.
 
 ## Targets, rendering, and lifecycle owners
 
@@ -189,19 +152,27 @@ setup completion. See [CSM calls](delegation.md).
 
 ## Integration catalog
 
-`src/lib/integrations.ts` owns the shared informational integration catalog in application code. `/integrations` and detail pages read it synchronously, with an admin presentation gate. Array membership and order control display; content kind controls detail availability. Copy and logos ship with the website, independently of Convex and optional company template/instructions seeding. See [integration catalog](integrations.md) for content maintenance and the transition from the former stored catalog.
+`src/lib/integrations/catalog.ts` owns the shared informational integration catalog in application code. `/integrations` and detail pages read it synchronously, with an admin presentation gate. Array membership and order control display; content kind controls detail availability. Copy and logos ship with the website, independently of Convex and optional company template/instructions seeding. See [integration catalog](integrations.md) for content maintenance and the transition from the former stored catalog.
 
 ## Email, caches, and maintenance
 
-`hubspotConnections` owns the stable company/portal association and integration settings. `hubspotCredentials`, uniquely indexed by connection, owns token generation, access/refresh tokens, expiry, and refresh claims. Internal provider reads attach credentials explicitly; ordinary connection projections do not subscribe to token rotation or expose secrets. Connection removal and company cleanup delete the credential side record.
+`hubspotConnections` owns each immutable installation identity, company/portal association and optional `quotes` settings (`enabled`, `epoch`, `installedAt`, `installerId`). `companies.hubspot` retains the lifecycle version and optional removal ID across uninstall; successful OAuth commits and uninstall both advance the version. `hubspotCredentials`, uniquely indexed by connection, owns token generation, access/refresh tokens, expiry, and refresh claims. Internal provider reads attach credentials explicitly; ordinary connection projections do not subscribe to token rotation or expose secrets. Connection removal and company cleanup delete the credential side record.
 
-`operationReceipts` is a single flat table (`{ companyId, contractId?, key, inputs, result, expiresAt }`) keyed by authenticated company/actor/action/operationId. Receipts expire 24 hours after creation via the daily `operationReceipts.pruneExpired` cron (`by_expiresAt`), are preserved across individual contract deletion because `contracts.create`, `hubspotDeals`, and `hubspotQuotes` read receipts before contract-existence checks (whereas `contracts.save`, `approvals.*`, `buyerLinks.capture`, and `discussions.*` check existence first), and are wiped on `companyDeletion`.
+`contracts.hubspot` owns the current deal association; its company/connection/deal index enforces current ownership transactionally. `contractDirectory` retains its separate compact projection. `contractBuyerRefreshes` stores only contract ID, connection lifecycle version, deal generation, attempt, lease/due times and suppression; destinations/capabilities come from the authorized live root/connection. Erasure clears refresh state before deleting its root.
 
-`contractExports` (`wordExports` table) owns 2-step seller Word download: `prepare` validates access/readiness and returns template blocks + applied overlays (or an existing committed valid download URL), the Node `wordExport.generate` action renders `.docx` bytes and stores them in Convex `_storage`, and `commit` rechecks `templateVersionId`, `stateRevision`, and `title`, records the `wordExports` row, HubSpot download activity + 30-day `hubspotExportDeliveries` attachment hold (when linked), and returns `{ url, filename }`. Unlinked downloads expire after 1 hour plus a 15-minute physical read grace; linked downloads release their hold once HubSpot confirms the private File upload.
+`hubspotRemovals` combines local cleanup, provider outcome and account locking. Company erasure clears tenant/connection/actor references in place, preventing any new DELETE while preserving already-dispatched uncertainty and late results. Known settled detached evidence is deleted; unknown outcomes retain the account lock until explicit operator reconciliation. One due-time index and bounded recovery loop serve both lifetimes.
 
-`hubspotQuotes` (`hubspotQuotePushes` table) owns 2-step Quote push: `prepare` returns template blocks + applied overlays (or an existing committed receipt), the Node action renders HTML via `composeExport` + `exportHtml`, stores private HTML bytes in `_storage`, and `commit` rechecks `templateVersionId`, `stateRevision`, `title`, readiness, and destination, records/deduplicates the canonical push row and updates `savedContracts.quoteRequests`. Background delivery verifies the created quote with `equivalentTerms`, supports operator recovery (`attach`, `resolve`, `replaceArchived`), and expires private HTML after 30 days while retaining canonical fences for company lifetime. See [retention](retention.md) and [HubSpot](hubspot.md).
+`hubspotEvents` owns private-upload hold deadlines and remote File IDs as well as timeline delivery. Current unavailable deals live on the root/projection; a historical event can retain its own `linkUnavailable` fact without a link-block table. Quote/recipient work and event/provider-removal work use separate three-slot pools with action retries disabled. Single-item events and Quotes enqueue directly; bulk concession saves insert all events and schedule at most one pump. Work-ID-fenced completion callbacks own delayed continuation and terminal ownership release. Waiting work has no running lease; recovery reclaims only started work after its lease/request reserve. Quote diagnostic expiry uses exact-row deadline jobs after conclusive transitions, without a diagnostic index/scan.
 
-`emailDeliveries` owns dispatch, provider outcome, retry, cancellation, and disposal for invitation, approval-request, and completed-review decision emails. Named event validators carry inline summary counts directly on the delivery event. An uncertain outcome never proves non-delivery or authorizes automatic replay.
+`operationReceipts` unifies contract, approval, buyer-link, discussion, HubSpot and template-item creation identities. All rows share `{ companyId, contractId?, key, inputs, result }` and authenticated actor/action keys. Ordinary receipts also have `expiresAt` (24 hours); template creation rows instead have `templateItem: { renderKey }` and retain the created item ID in `result` for company lifetime. Their actor key and company/render-key index prevent late or cross-actor retries from recreating deleted rules. Template authoring uses the shared `validateOperationId`; its existing last-operation/current-revision replay behavior remains intact.
+
+Daily `operationReceipts.pruneExpired` drains `by_expiresAt` with a fixed cutoff and shared transaction budget, excluding absent expiries from the index range. Individual contract deletion preserves receipts because creation, HubSpot deal and Quote operations check them before existence; save, approval, buyer-link and discussion operations check existence first. Company erasure removes both receipt variants. Template bootstrap/intake/release probe only the indexed template-creation subset, so unrelated operations do not masquerade as existing template data. `playbookItemCreationReceipts` and its separate scoped-operation helper are gone.
+
+`exports/contracts` (`wordExports` table) owns 2-step seller Word download: `prepare` validates access/readiness and returns template blocks + applied overlays (or an existing committed valid download URL), the Node `exports/word:generate` action renders `.docx` bytes and stores them in Convex `_storage`, and `commit` rechecks `templateVersionId`, `stateRevision`, `title`, and the captured destination, records the `wordExports` row, HubSpot download activity + 30-day `hubspotEvents.attachmentUntil` hold (when linked), and returns `{ url, filename }`. Unlinked downloads expire after 1 hour plus a 15-minute physical read grace; linked downloads release their hold once HubSpot confirms the private File upload.
+
+`hubspot/quotes` (`hubspotQuotePushes` table) owns 2-step Quote push: `prepare` returns template blocks + applied overlays (or an existing committed receipt), the Node action renders HTML via `composeExport` + `exportHtml`, stores private HTML bytes in `_storage`, and `commit` rechecks `templateVersionId`, `stateRevision`, `title`, readiness, and destination, records/deduplicates the canonical push row and updates `contracts.quoteRequests`. Interactive-pool delivery verifies the created quote with `equivalentTerms`, supports operator recovery (`attach`, `resolve`, `replaceArchived`), and expires private HTML after 30 days while retaining canonical fences for company lifetime. See [retention](retention.md) and [HubSpot](hubspot.md).
+
+`emailDeliveries` owns contract-only approval-request and completed-review decision dispatch/outcome/retry/disposal. A dedicated four-worker `emailPool` disables action retries; `claimForDispatch` combines current eligibility and the dispatch barrier, and `complete` fences results by work ID, execution token and attempt. Named events carry inline summary counts. Quota reservations defer the same attempt via Workpool `runAfter`, without sleeping or reserving twice. Indexed due rows and native pool status drive bounded recovery; no per-row +60-second recovery timers remain. An unconfirmed dispatch becomes uncertain and never authorizes automatic replay. Approval retry eligibility still materializes at its ten-minute deadline; provably failed decision retries stop after three attempts. Invitations send inline in V8 with five workers and hash-only storage, separate from this pool. See [email delivery](email-delivery.md).
 
 ## Browser data ownership
 
@@ -219,13 +190,21 @@ Home and Team use workspace-owned live queries; neither persists directory pages
 
 Scoped registry retirement removes disposable databases on confirmed ownership departure. Draft journals are separate: cache eviction and ordinary navigation retain them; accepted saves, explicit discard, and confirmed logout/departure/deletion retire the relevant owner. Deferred callbacks are fenced against replacement owners. Failed/cancelled exit and transient same-session interruption preserve intent. Physical native multi-tab cleanup and storage-failure erasure remain manual acceptance checks.
 
+## Server-owned files
+
+`pendingUploads` replaces `fileSweeps` one-for-one (37 schema tables remain). Each short-lived claim stores `{ fileId, expiresAt, owner }`; `owner` is a company or profile discriminator. `by_fileId` fences adoption/discard, `by_expiresAt` serves fixed-cutoff expiry, and company/profile owner indexes serve bounded erasure. All four server producers use the shared store/register helper; there are no client-generated storage upload URLs or five-family reverse file lookups/indexes.
+
+A commit checks the live actor/target and unexpired matching pending owner, then consumes the claim atomically with the domain reference. Files have one adopted owner. Replay consumes/deletes only redundant unadopted bytes; failure disposal does nothing after adoption. Owner expiry/deletion removes the reference and its exclusive blob together. Five-minute pending claims are distinct from already-adopted pending template sources retained ninety days. Company erasure drains company claims; account erasure drains personal claims without destroying company uploads on uploader departure. Fifteen-minute ephemeral maintenance owns expiry with complete 25-row/1 MiB pages and zero-delay continuation; four crons remain.
+
+Storage creation and registration are separate operations. Registration failures get best-effort direct deletion before the ID reaches an adopter, but the registry cannot recover an abrupt stop between those operations. I10 has source inspection only; R05/T05 and native/browser acceptance remain outstanding. I13 owns bounded CORS; I14 must use the same pending-only disposal for generated buyer downloads.
+
 ## Backend maintenance
 
-`contractCleanups` drains deleted contract rows in bounded phases (`deliveries`, `buyerLinks`, `buyerActivity`, `buyerQuotas`, `discussions`, `exports`, `hubspotQuotes`), preserving `operationReceipts` and in-flight HubSpot upload rows. Company deletion removes all tenant tables, receipts, and stored files across bounded shared-budget phases.
+`cleanupJobs(kind: contract)` uses one shared contract-tree drainer that cancels and drains discussion cleanup jobs before their messages, threads and counter; it drains deleted contract rows in bounded phases (`deliveries`, `buyerLinks`, `buyerActivity`, `discussions`, `exports`, `hubspotQuotes`), preserving `operationReceipts` and in-flight HubSpot upload rows. Company deletion drains in-flight contract jobs before live roots, replaces each live root with its child job atomically, and removes all remaining tenant/provider/history owners, receipts and stored files across bounded shared-budget phases. Deep contract leaves retain authorization IDs but drop redundant company indexes; exports, events and quote pushes keep their company indexes. Account jobs preserve unresolved owner anchors and store their company-indexed recovery hold on the permanent user tombstone.
 
-Due writes schedule retries and lease watchdogs at stored timestamps, fenced by current due state, ownership, generation, or lease. A ten-minute indexed `recovery.sweep` checks the eight CSM/HubSpot worker families and schedules only nonempty families. Delivery and quote pumps share a 20-row cap across active statuses; quote payload/diagnostic expiry shares 25 rows. Native pagination lives in separate internal page queries so each execution paginates only once. Continuations require remaining work or a future active lease.
+HubSpot completion callbacks enqueue continuations at stored retry times, fenced by work ID and execution/claim; uninstall retains its due-fenced continuation jobs. CSM keeps its generation/revision-fenced refresh expiry and booking completion jobs. A ten-minute indexed `recovery.sweep` probes the remaining HubSpot removal, quote and event families and schedules only nonempty families. Delivery and quote pumps share a 20-row cap across active statuses; quote payload expiry has a 25-row cap, and diagnostic expiry checks one exact row. Native pagination lives in separate internal page queries so each execution paginates only once. Continuations require remaining work or a future active lease.
 
-Quota-owner expiry runs daily, with a half-refill grace preserving token budgets under throttled owner writes. The five-minute Journal probe skips disabled or connection-free polling. Deletion, receipts, activity, uploads, and byte retention retain their own bounded maintenance schedules. The strict schema requires a fresh database before release; implementation performs no reset or deployment.
+Rate-limiter refill state has no app-level owner tables or expiry/reset pass. HubSpot Journal polling and its two tables have been removed; rejected OAuth refresh requires Reconnect. Four crons coordinate ten-minute indexed recovery, fifteen-minute ephemeral maintenance, daily receipt/activity maintenance at 03:00 UTC, and daily Clerk reconciliation at 05:00 UTC. Bounded family continuations run independently; stale pre-Clerk holds also receive targeted recovery checks with 25-second HTTP abort deadlines. The strict schema requires a fresh database before release; implementation performs no reset or deployment.
 
 The canonical seed has 112 blocks, three static tables, 55 items, 21 concessions and 29 changes.
 
@@ -233,25 +212,30 @@ The canonical seed has 112 blocks, three static tables, 55 items, 21 concessions
 
 Each contract retains at most one permanent 13-character, case-sensitive ASCII base62 buyer code (~77.4 bits of entropy) at `/<code>`. First link creation requires zero pending and zero rejected concessions. Once created, `buyerLinks.currentView` auto-syncs whenever approved concessions, title, or buyer name change (leaving 0 pending & 0 rejected). Public queries split immutable template reads (`buyerLinks.templateContent`: frozen blocks and raw buyer explanations, filtered client-side against active concessions) from small reactive state (`buyerLinks.currentState`: approved applied overlays, availability/header/refresh eligibility, and `currentView` metadata) — never private Playbook guidance or pending review state. Buyer Word downloads re-verify `displayIdentity` before and after generation.
 
-One `discussions.list` subscription returns the newest 200 threads and 2,000 messages with a deduplicated author projection; create/reply admission enforces the same ceilings. A contract-scoped `discussionCapacity` row tracks stored rows and bytes, enforcing a 4 MiB discussion document budget on creation and edits. Messages awaiting asynchronous thread cleanup retain capacity until deletion; contract/company erasure removes the counter. Older replies reveal locally, and acknowledgement reads/patches are batched. Shared discussions (`discussionThreads`, `discussionMessages`) live on the buyer link and support comments anchored to either base template text (`kind: 'source'`) or applied Playbook replacement text (`kind: 'concession'`), storing a compact anchor + `footprint` (`{ templateStart?, templateEnd?, blockSpan?: { start, end }, blockKeys, concessions: { itemId, concessionId }[] }`, where `blockSpan` records 3-slot block ordinals — `3*k` source, `3*k + 1` split, `3*k + 2` boundary — so boundary insertions, paragraph splits, and removed blocks inside multi-paragraph selections are detected alongside source text ranges and concession dependencies). Server ingress derives anonymous authorship from an HttpOnly browser cookie; authenticated teammates post via `api.discussions.write`. When an approved concession change in `syncBuyerLink` or `retractBuyerLinkConcession` overlaps a thread's footprint, `deleteAffectedComments` silently hard-deletes the affected threads (scheduling batched cursorless message drains when needed) and recomputes `contractDirectory.hasUnreadComment`; unaffected comments survive cross-reference and clause-number renumbering. Messages track `unreadByTeam` and clear on authenticated teammate view (500 ms focused unobscured visibility).
+One `discussions.list` subscription returns the newest 200 threads and 2,000 messages with a deduplicated author projection; create/reply admission enforces the same ceilings. A contract-scoped `contractCounters` sidecar tracks stored discussion rows and bytes, enforcing a 4 MiB discussion document budget on creation and edits. Messages awaiting asynchronous thread cleanup retain capacity until deletion; contract/company erasure removes the counter. Older replies reveal locally, and acknowledgement reads/patches are batched. Shared discussions (`discussionThreads`, `discussionMessages`) live on the buyer link and support comments anchored to either base template text (`kind: 'source'`) or applied Playbook replacement text (`kind: 'concession'`), storing a compact anchor + `footprint` (`{ templateStart?, templateEnd?, blockSpan?: { start, end }, blockKeys, concessions: { itemId, concessionId }[] }`, where `blockSpan` records 3-slot block ordinals — `3*k` source, `3*k + 1` split, `3*k + 2` boundary — so boundary insertions, paragraph splits, and removed blocks inside multi-paragraph selections are detected alongside source text ranges and concession dependencies). Server ingress derives anonymous authorship from an HttpOnly browser cookie; authenticated teammates post via `api.discussions.discussions.write`. When an approved concession change in `syncBuyerLink` or `retractBuyerLinkConcession` overlaps a thread's footprint, `deleteAffectedComments` hard-deletes affected threads and recomputes `contractDirectory.hasUnreadComment`; unaffected comments survive cross-reference and clause-number renumbering. Messages track `unreadByTeam` and clear on authenticated teammate view (500 ms focused unobscured visibility).
+
+`discussionCleanupJobs` owns invalidation progress independently of scheduler success. With sufficient transaction headroom, at most four eligible threads are inspected and affected rows/messages drain inline. Larger or budget-limited invalidations persist criterion chunks, the maximum original content revision, a native cursor and pending deleted-thread IDs. Criterion chunks preserve the union of all footprint predicates, target 256 KiB and at most 4,096 entries per array, and reserve storage for later job progress. Oversized single criteria reject the originating transaction rather than admitting a job that cannot advance. Only standalone workers paginate: they evaluate every row of a four-thread/native-byte-limited page before advancing its cursor, then drain messages with the shared budget. Newer-revision comments are outside the scan. Pending messages retain capacity until accounted deletion; zero counters retain visitor numbering.
+
+Jobs use generation-fenced scheduled continuations and indexed due-time discovery from the ten-minute recovery sweep. Recovery paginates with a fixed cutoff, preserves active native scheduled work and reschedules failed/missing work. Scheduler arguments carry IDs/generations rather than change sets. Contract/company erasure cancels job scheduling and drains job rows before discussion children/counters; stale workers see missing jobs. Discussion cleanup writes no contract root and changes only the directory's unread flag when necessary. The shared deletion/maintenance spine retains this protocol, including native/generation ownership and job-before-counter erasure.
 
 ## Buyer-link activity
 
 Activity is recorded automatically for visible buyer openings and clause actions.
-Clause events and summaries live in Convex; cookies contain only contract-scoped
-browser recognition identifiers and fixed expiries. There are no consent controls.
+Clause events and summaries live in Convex; a single server-owned `HttpOnly` cookie
+(`dinu_buyer`) backs both activity and discussion identities via independent
+contract-scoped SHA-256 hashes in Convex. There are no consent controls.
 See [cookies and activity](cookies-and-activity.md) for current policy and limits.
 
 `buyerActivityOpenings` records explicit page openings, distinct clause counts,
-server recording times and a fixed 30-day expiry. `buyerActivityReceipts` rejects
+server recording times and a 30-day expiry. `buyerActivityReceipts` rejects
 changed payloads under reused event IDs and witnesses distinct clause membership
 through its opening/item index. New events on an already witnessed clause retain
 their own replay receipts without increasing the distinct count. All updates commit
-atomically. The strict model has no historical `buyerActivityClauses` or optional receipt `acceptedAt`. Required opening `acceptedAt` remains. `buyerActivityCounters` supplies
-contract-local visitor numbers without reusing numbers after history expires.
-Activity groups openings into visits using the same contract/browser or verified same-company profile, with a 30-minute inactivity boundary. Idle time and clause actions cannot manufacture a return. Openings preserve required server `acceptedAt`, optional verified profile and normalized first-opening city; public bodies cannot supply either identity or city. Public intake retains secret/origin/body validation
-and browser/link/company limits; discussions have separate actor/company budgets.
+atomically. The strict model has no historical `buyerActivityClauses` or optional receipt `acceptedAt`. Required opening `acceptedAt` remains. `contractCounters.nextVisitorNumber` supplies
+contract-local visitor numbers without reusing numbers after history expires or the last discussion is removed. Discussion counts and byte usage are patched independently of this sequence, retained at zero, and erased only during contract/company cleanup.
+Activity groups openings into visits using the same contract/derived `visitorKey` or verified same-company profile, with a 30-minute inactivity boundary. Idle time and clause actions cannot manufacture a return. Openings preserve required server `acceptedAt`, optional verified profile and normalized first-opening city; public bodies cannot supply either identity or city. Public intake retains secret/origin/body validation
+and visitor/link/company limits; discussions have separate actor/company budgets.
 
-Seller `recent` is an authorized live query returning summaries for the latest ten visits, with fixed `expiresAt` values. Clients filter expiry with their display clock; the query never reads wall-clock time. Indexed bounded daily cleanup physically expires activity. Contract/company deletion removes summaries, children, counters, and limiter owners; account deletion selectively drains profile-linked openings and receipt children. Current quotas remain `activityBrowser`, `activityLink`, `activityCompany`, `discussionActor`, and `discussionCompany`. Anonymous discussion cookie adoption remains independent.
+Seller `recent` is an authorized live query returning summaries for the latest ten visits, with 30-day `expiresAt` values. Clients filter expiry with their display clock; the query never reads wall-clock time. Indexed bounded daily cleanup physically expires activity. Contract/company deletion removes summaries, children and counters; account deletion selectively drains profile-linked openings and receipt children. Current quotas remain `activityVisitor`, `activityLink`, `activityCompany`, `discussionActor`, and `discussionCompany`. Only the rate-limiter component owns their refill state; app-level quota owner tables, reset-on-delete and the daily reset cron are absent. Link/company limits retain four/eight shards without shared app owner writes.
 
 The former raw activity tables, historical clause membership, old quota names, raw cleanup phases, and projection callback are absent. This model has no preservation converter or backwards-compatible release path; see [deployment](deployment.md) for the fresh-database prerequisite.

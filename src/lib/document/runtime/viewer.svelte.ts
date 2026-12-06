@@ -1,6 +1,6 @@
 import type { RenderSnapshot } from './types';
 import type { PaginatedPage } from '../pagination/types';
-import type { SelectionDocument } from '../selection/selection-model';
+import type { SelectionDocument } from '../selection/model';
 
 /** The page DOM that has settled after a render commit. */
 export type MountedDocumentRevision = {

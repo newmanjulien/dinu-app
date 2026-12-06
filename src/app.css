@@ -30,6 +30,7 @@
 
 	--shadow-control: 0 1px 3px rgb(32 33 36 / 4%);
 	--shadow-card: 0 1px 3px rgb(32 33 36 / 4%), 0 3px 8px rgb(32 33 36 / 2%);
+	--shadow-card-selected: 0 2px 5px rgb(32 33 36 / 5%), 0 5px 13px rgb(32 33 36 / 4%);
 	--shadow-floating: 0 2px 5px rgb(32 33 36 / 5%), 0 8px 24px rgb(32 33 36 / 8%);
 	--shadow-dialog: 0 4px 12px rgb(32 33 36 / 6%), 0 20px 60px rgb(32 33 36 / 14%);
 
@@ -41,6 +42,36 @@
 	--color-danger-hover: #ad2828;
 	--color-danger-surface: #fff5f5;
 	--color-danger-surface-hover: #fff1f1;
+	--color-review-approved: color-mix(in srgb, var(--color-success) 90%, white);
+	--color-review-declined: color-mix(in srgb, var(--color-danger) 90%, white);
+	--color-review-pending: color-mix(in srgb, var(--color-accent) 90%, white);
+
+	--color-highlight-instruction: color-mix(in srgb, var(--color-accent) 16%, transparent);
+	--color-highlight-instruction-hover: color-mix(in srgb, var(--color-accent) 22%, transparent);
+	--color-highlight-instruction-selected: color-mix(in srgb, var(--color-accent) 28%, transparent);
+	--color-highlight-explanation: color-mix(in srgb, var(--color-success) 16%, transparent);
+	--color-highlight-explanation-hover: color-mix(in srgb, var(--color-success) 22%, transparent);
+	--color-highlight-explanation-selected: color-mix(in srgb, var(--color-success) 34%, transparent);
+	--color-highlight-comment: color-mix(in srgb, var(--highlight-comment-base) 26%, transparent);
+	--color-highlight-comment-hover: color-mix(
+		in srgb,
+		var(--highlight-comment-base) 38%,
+		transparent
+	);
+	--color-highlight-comment-selected: color-mix(
+		in srgb,
+		var(--highlight-comment-base) 52%,
+		transparent
+	);
+	--color-highlight-revision-added: #dcf1b9;
+	--color-highlight-revision-removed: var(--color-fill-subtle);
+	--color-highlight-selection: var(--color-accent-soft);
+	--color-highlight-search-match: color-mix(in srgb, var(--highlight-search-base) 28%, transparent);
+	--color-highlight-search-active: color-mix(
+		in srgb,
+		var(--highlight-search-base) 72%,
+		transparent
+	);
 
 	--radius-base: 14px;
 	--radius-modal: 20px;
@@ -52,6 +83,8 @@
 }
 
 :root {
+	--highlight-comment-base: #facc15;
+	--highlight-search-base: #f97316;
 	--surface-border-width: 0.5px;
 	--app-nav-height: 29.5px;
 	--app-header-height: var(--app-nav-height);

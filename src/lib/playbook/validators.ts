@@ -1,5 +1,9 @@
 import { v } from 'convex/values';
-import { replacementAtom, sourceTarget, textSourceTarget } from '../document/source-validators';
+import {
+	replacementAtom,
+	sourceTarget,
+	textSourceTarget
+} from '../document/source/source-validators';
 
 // Persisted Playbook business data only.
 export const instructions = v.object({

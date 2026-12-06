@@ -1,11 +1,12 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BuyerContract } from '../../../src/lib/buyer/contract.svelte';
-import { BuyerSeller } from '../../../src/lib/buyer/seller.svelte';
+import { BuyerContract } from '../../../src/lib/buyer/state/contract.svelte';
+import { BuyerSeller } from '../../../src/lib/buyer/state/seller.svelte';
+import { writeBuyerHelpHidden } from '../../../src/lib/help/buyer-preference';
 import { page } from '../../support/navigation.svelte';
 import { frameClock, settle } from '../../support/svelte';
 import { controlledClient } from '../../support/transport';
-import Harness from './BuyerHeaderHarness.svelte';
+import Harness from './harnesses/BuyerHeaderHarness.svelte';
 
 const context = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('convex-svelte', () => ({ useConvexClient: () => context.client }));
@@ -16,6 +17,8 @@ let clock: ReturnType<typeof frameClock>;
 let network: ReturnType<typeof controlledClient>;
 
 beforeEach(() => {
+	// Header admission is independent of automatic buyer help.
+	writeBuyerHelpHidden(true);
 	vi.useFakeTimers();
 	clock = frameClock();
 	network = controlledClient();
@@ -43,13 +46,14 @@ afterEach(async () => {
 	if (component) await unmount(component);
 	component = undefined;
 	document.body.innerHTML = '';
+	writeBuyerHelpHidden(false);
 	vi.useRealTimers();
 });
 
 async function admitLink() {
 	component = mount(Harness, { target: document.body });
 	await settle();
-	network.publish('buyerLinks:currentState', {
+	network.publish('buyer/links:currentState', {
 		kind: 'current',
 		buyerName: 'Ocean Buyer',
 		companyName: 'Ocean Company',
@@ -96,7 +100,7 @@ it('admits the buyer header before the heading and contract body on a cold load'
 it('shows seller preview copy before revealing the preview body', async () => {
 	await admitLink();
 	seller.contractId =
-		'contract-a' as import('../../../src/convex/_generated/dataModel').Id<'savedContracts'>;
+		'contract-a' as import('../../../src/convex/_generated/dataModel').Id<'contracts'>;
 	seller.phase = 'preview';
 	await settle();
 	const header = document.querySelector('header')!;

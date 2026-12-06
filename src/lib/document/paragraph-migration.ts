@@ -1,4 +1,4 @@
-import type { SourceBlock, SourceTable } from './source-model';
+import type { SourceBlock, SourceTable } from './source/source-model';
 
 type Paragraph = Extract<SourceBlock, { kind: 'paragraph' }>;
 export type PriorBlock =
@@ -22,23 +22,5 @@ export function normalizeParagraphBlocks(blocks: readonly PriorBlock[]): SourceB
 				? { numbering: { ...block.numbering, continueSequence: false as const } }
 				: {})
 		};
-	});
-}
-
-/** Compare source coordinates/content/legal addresses; omit presentation and the migrated edit policy. */
-export function documentSource(blocks: readonly PriorBlock[]) {
-	return blocks.map((block) => {
-		if (block.kind === 'table') return block;
-		const {
-			kind: _kind,
-			role: _role,
-			level: _level,
-			anchor: _anchor,
-			numbering,
-			...source
-		} = block;
-		if (!numbering) return source;
-		const { continueSequence: _continuation, ...legalAddress } = numbering;
-		return { ...source, numbering: legalAddress };
 	});
 }

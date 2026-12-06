@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" fill="none">
+  <defs>
+    <pattern id="grid4" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" stroke="#202124" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow4" cx="30%" cy="80%" r="65%">
+      <stop offset="0%" stop-color="#3f8ef7" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#fafafa" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="s4" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#202124" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+  <rect width="1440" height="900" fill="#fafafa"/>
+  <rect width="1440" height="900" fill="url(#grid4)"/>
+  <rect width="1440" height="900" fill="url(#glow4)"/>
+
+  <!-- Contract workspace frame -->
+  <g filter="url(#s4)">
+    <rect x="160" y="136" width="1120" height="628" rx="24" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+  <!-- Top window bar -->
+  <line x1="160" y1="204" x2="1280" y2="204" stroke="#e8eaed" stroke-width="1.5"/>
+  <circle cx="198" cy="170" r="6" fill="#dadce0"/>
+  <circle cx="218" cy="170" r="6" fill="#dadce0"/>
+  <circle cx="238" cy="170" r="6" fill="#dadce0"/>
+  <text x="276" y="175" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#202124">Acme Corp — Master Services Agreement</text>
+  <rect x="1116" y="152" width="132" height="34" rx="10" fill="#202124"/>
+  <text x="1182" y="174" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="500" fill="#ffffff">Ready to share</text>
+
+  <!-- Left: Contract Page -->
+  <rect x="216" y="246" width="556" height="476" rx="18" fill="#fafafa" stroke="#e8eaed" stroke-width="1.5"/>
+  <rect x="252" y="284" width="240" height="16" rx="5" fill="#202124"/>
+  <rect x="252" y="316" width="464" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="252" y="338" width="420" height="10" rx="5" fill="#e8eaed"/>
+
+  <!-- Highlighted clause -->
+  <rect x="242" y="376" width="504" height="118" rx="14" fill="#eef4fe" stroke="#3f8ef7" stroke-width="1.5"/>
+  <rect x="264" y="400" width="170" height="12" rx="6" fill="#3f8ef7"/>
+  <rect x="264" y="428" width="448" height="10" rx="5" fill="#90bcfb"/>
+  <rect x="264" y="450" width="388" height="10" rx="5" fill="#b7d4fd"/>
+
+  <rect x="252" y="528" width="472" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="252" y="550" width="440" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="252" y="572" width="390" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="252" y="612" width="460" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="252" y="634" width="340" height="10" rx="5" fill="#e8eaed"/>
+
+  <!-- Right: Clause Guidance Drawer -->
+  <rect x="812" y="246" width="412" height="476" rx="18" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  <rect x="844" y="278" width="140" height="24" rx="12" fill="#eef4fe"/>
+  <text x="914" y="294" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="#3f8ef7">CLAUSE GUIDANCE</text>
+  <text x="844" y="336" font-family="Inter, system-ui, sans-serif" font-size="18" font-weight="600" fill="#202124">Payment Terms</text>
+  <rect x="844" y="358" width="348" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="844" y="380" width="318" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="844" y="402" width="268" height="10" rx="5" fill="#e8eaed"/>
+
+  <rect x="844" y="440" width="348" height="114" rx="14" fill="#fafafa" stroke="#e8eaed"/>
+  <text x="866" y="470" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#5f6368">PREFERRED CONCESSION</text>
+  <text x="866" y="498" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="500" fill="#202124">Extend invoicing to Net 45</text>
+  <rect x="866" y="514" width="108" height="26" rx="8" fill="#3f8ef7"/>
+  <text x="920" y="531" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="#ffffff">Apply wording</text>
+
+  <rect x="844" y="576" width="348" height="112" rx="14" fill="#edf9f2" stroke="#078647" stroke-opacity="0.25"/>
+  <text x="866" y="606" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#078647">PRE-SEND CHECKLIST</text>
+  <text x="866" y="636" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#202124">✓  Deal linked &amp; title verified</text>
+  <text x="866" y="662" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#202124">✓  All changes saved cleanly</text>
+</svg>

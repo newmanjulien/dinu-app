@@ -1,5 +1,5 @@
 import { untrack } from 'svelte';
-import { getInteractionController } from '$lib/components/ui/interactions';
+import { getInteractionController } from '$lib/ui/interactions';
 
 let activeScrollLocks = 0;
 let previousBodyOverflow = '';

@@ -1,23 +1,16 @@
 <script lang="ts">
 	import '../app.css';
-	import editorialFont from '@fontsource/newsreader/files/newsreader-latin-400-normal.woff2?url';
+	import interfaceFont from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 	import { page } from '$app/state';
-	import { describeRoute } from '$lib/auth/routes';
-	import { isBuyerPath } from '$lib/buyer/urls';
-	import { setPageMetadata } from '$lib/auth/page-metadata.svelte';
+	import { describeRoute } from '$lib/workspace/routes';
+	import { setPageMetadata } from '$lib/workspace/state/page-metadata.svelte';
 	import { env } from '$env/dynamic/public';
-	import AuthBridge from '$lib/auth/AuthBridge.svelte';
-	import AccountSession from '$lib/auth/AccountSession.svelte';
-	import StartupDataProvider from '$lib/auth/StartupDataProvider.svelte';
-	import ClerkSessionProvider from '$lib/auth/ClerkSessionProvider.svelte';
-	import { setStartupPreparation } from '$lib/auth/startup-preparation';
 	import {
 		setDocumentNavigation,
 		type DocumentScrollSnapshot
 	} from '$lib/document/runtime/navigation.svelte';
-	import { onDestroy } from 'svelte';
 	let { children } = $props();
-	const preparation = setStartupPreparation();
+	const convexOrigin = env.PUBLIC_CONVEX_URL ? new URL(env.PUBLIC_CONVEX_URL).origin : undefined;
 	const documentNavigation = setDocumentNavigation();
 	export const snapshot = {
 		capture: (): DocumentScrollSnapshot => documentNavigation.capture(),
@@ -36,35 +29,25 @@
 				page.data.resolvedRouteTitle?.kind === 'current'
 				? currentOverride
 				: (page.data.resolvedRouteTitle?.title ?? '');
-		if (route.document === 'saved')
-			return currentOverride ?? page.data.resolvedRouteTitle?.title ?? route.title;
+		if (route.document === 'saved') {
+			const initialTitle =
+				page.data.initialRouteData?.pathname === page.url.pathname
+					? page.data.initialRouteData.resolvedRouteTitle?.title
+					: undefined;
+			return currentOverride ?? initialTitle ?? route.title;
+		}
 		if (currentOverride) return currentOverride;
 		return route.title;
 	});
-	onDestroy(() => preparation.cancel());
 </script>
 
 <svelte:head>
-	<link rel="preload" href={editorialFont} as="font" type="font/woff2" crossorigin="anonymous" />
+	{#if convexOrigin}
+		<link rel="preconnect" href={convexOrigin} crossorigin="anonymous" />
+	{/if}
+	<link rel="preload" href={interfaceFont} as="font" type="font/woff2" crossorigin="anonymous" />
 	<title>{tabTitle}</title>
 	<meta name="description" content={route.description ?? ''} />
 </svelte:head>
 
-{#if isBuyerPath(page.url.pathname) && env.PUBLIC_CONVEX_URL}
-	{@render children()}
-{:else if env.PUBLIC_CLERK_PUBLISHABLE_KEY && env.PUBLIC_CONVEX_URL}
-	<ClerkSessionProvider publishableKey={env.PUBLIC_CLERK_PUBLISHABLE_KEY}>
-		<AuthBridge
-			><StartupDataProvider
-				><AccountSession>{@render children()}</AccountSession></StartupDataProvider
-			></AuthBridge
-		>
-	</ClerkSessionProvider>
-{:else}
-	<main class="grid min-h-dvh place-content-center bg-white p-8 text-center">
-		<h1 class="text-sm font-medium">Dinu</h1>
-		<p class="mt-3 text-sm text-ink-muted">
-			Log-in setup is pending. Add the development Clerk keys to open Dinu.
-		</p>
-	</main>
-{/if}
+{@render children()}

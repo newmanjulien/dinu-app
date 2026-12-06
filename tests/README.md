@@ -7,7 +7,7 @@ snappiness checks are focused selections across these groups.
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `backend/`    | In-memory Convex operations, provider boundaries, Word generation and server endpoints. Files retain their Node or edge runtime.                |
 | `client/`     | Client caches, scheduling, availability and download controllers. DOM-dependent files declare jsdom.                                            |
-| `components/` | Browser-compiled Svelte owners, components and their lifecycle/interaction behavior in jsdom. Feature harnesses live beside the tests.          |
+| `components/` | Browser-compiled Svelte owners, components and their lifecycle/interaction behavior in jsdom. Feature harnesses live in each suite’s `harnesses/` folder.          |
 | `ssr/`        | Server-compiled pending frames and startup streams.                                                                                             |
 | `support/`    | Shared synthetic data, controlled transport, Svelte scheduling, navigation and browser inputs. Feature-specific fixtures stay with their tests. |
 
@@ -55,7 +55,7 @@ provides microtask settling and controlled animation frames; `support/document.t
 provides synthetic document data. These helpers advance only the work explicitly
 requested by a test.
 
-The contract component suites share `components/contracts/fixtures.ts`, which
+The contract component suites share `components/contracts/harnesses/fixtures.ts`, which
 registers their mocks and cleanup. Import it before production modules in tests
 that use it. The attachment test is independent of that fixture.
 

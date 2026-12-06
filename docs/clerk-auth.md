@@ -8,7 +8,7 @@ no discovery or email-domain matching. Accounts belong to one company at a time.
 Clerk owns identity and verified log-in email. Convex owns profiles, memberships,
 roles, company settings, and invitation records. Settings never updates another
 user's profile or Clerk's name. See [the company schema and rollout
-runbook](private-companies-rollout.md) and [production releases](deployment.md).
+runbook](archive/private-companies-rollout.md) and [production releases](deployment.md).
 
 ## Development configuration
 
@@ -71,6 +71,10 @@ token. Each Clerk session gets a fresh Convex client; local snapshot caches are
 scoped to profile and membership and cleared on logout, deletion, account changes,
 or membership changes. Server
 snapshot reads forward an authenticated token and return `private, no-store`.
+
+Set `CLERK_JWT_KEY` on the SvelteKit server to the matching Clerk application's PEM JWT public key (Clerk Dashboard → API keys → Show JWT public key). It may contain real newlines or literal `\n` separators. This public verification material is server configuration; it is not a replacement for `CLERK_SECRET_KEY` or the publishable key. Refresh it when rotating the application's signing key. Development uses the key published by the configured Clerk development instance; use the matching production key when configuring production.
+
+The workspace server hook normalizes literal backslash-n separators before passing a configured key to `withClerkHandler`, matching the existing buyer credential adapter. A matching local key lets the SDK verify session signatures without fetching JWKS; it does not eliminate handshake or `convex` token issuance requests. When no key is configured, the workspace handler retains the SDK's existing verification path. P05's handler runtime behavior and deployed network effect await V01/manual acceptance.
 
 ## Create account CAPTCHA
 
@@ -136,12 +140,13 @@ See [Clerk's impersonation guide](https://clerk.com/docs/guides/users/impersonat
 
 ## Roles and permissions
 
-`src/convex/permissions.ts` defines personal roles and capabilities. Memberships store
+`src/convex/accounts/lib/permissions.ts` defines personal roles and capabilities. Memberships store
 profile, company identity, and the required `rep` / `admin` role.
 Any authenticated company member can select either role for themselves in Settings, without
-approval. `memberships.setRole({ role })` resolves the caller from identity,
-accepts no target profile ID, and returns `null`. There is no operator or team role
-assignment API.
+approval; `role` is a workspace UI-simplification mode rather than an adversarial security
+boundary. `memberships.setRole({ membershipId, role })` resolves and fences the caller's
+membership from authenticated identity, accepts no target profile ID, and returns `null`. There is
+no operator or team role assignment API.
 
 Admin grants company name, approval recipient, company avatar, invitation, and
 member removal permissions. Admins can remove any colleague except the owner or
@@ -280,13 +285,13 @@ deletion. Other members use **delete my account** and retain company data. The l
 live member uses **delete my account and company** to delete both. Invitations and
 members already marked deleted do not count as live colleagues.
 
-Deletion verifies Clerk session freshness *before* writing any deletion hold to Convex.
+Deletion verifies Clerk session freshness _before_ writing any deletion hold to Convex.
 Once the user confirms the phrase and passes Clerk reverification if needed, the client calls
-`accountDeletionActions.execute` with a fresh default Clerk session token. Convex verifies the
+`accounts/deletionActions:execute` with a fresh default Clerk session token. Convex verifies the
 session JWT and `fva` freshness server-side, rejects impersonation (`act`), re-validates
 eligibility and phrase, acquires a short-lived `deleting` company hold only for combined deletion,
-and deletes the user via Clerk’s Backend API (`clerkClient.users.deleteUser`). On success (or 404),
-Convex immediately records `deletedUsers` and advances `companyDeletions` to `cleaning`; on a
+and deletes the user via Clerk’s Backend API (a DELETE with a 25-second HTTP abort deadline). On success (or 404),
+Convex immediately records permanent `deletionTombstones`, enqueues `cleanupJobs` and advances any explicit company hold to `companies.deletion.status: cleaning`; on a
 definitive 4xx refusal it immediately releases the hold; on an ambiguous timeout/5xx error, a
 60-second scheduled check (and Settings Retry/Cancel actions) checks Clerk live and either
 completes cleanup or releases the hold automatically. Account-only deletion creates no company hold.
@@ -309,27 +314,15 @@ company deletion marker. See [company deletion](company-deletion.md) for the lif
 cleanup order, recovery, and reset procedure.
 
 External owner deletion transfers ownership to the oldest live remaining membership
-using bounded pagination, without role preference or changing the successor’s role. If no successor
+using bounded pagination, without role preference, and promotes the successor to Admin. If no successor
 exists, cleanup records `recoveryCompanyId` and retains the deleted owner's profile,
 membership and ownership anchor until internal operator recovery assigns a live
 replacement. See the canonical [retention and ownership policy](company-deletion.md#retention-and-ownership)
 for recovery eligibility and shared file ownership checks; there is no public company claim flow.
 
-Every 15 minutes reconciliation first discovers local unfinished work independently
-of Clerk credentials, then checks registered profiles and dispatched company requests.
-Native discovery targets 100 rows with explicit read caps; each provider request
-contains at most 100 deduplicated IDs, independently of native page length. Canonical
-writes use separate 25-identity batches. The company scan works after the profile
-is gone. Only a complete duplicate-free/requested-ID-only response whose count
-matches the filtered provider total establishes absence; failures and partial
-responses establish no deletion and do not starve later subsets/pages. Actual
-Clerk subset/count semantics require native verification. Each deletion marker tracks
-one cleanup job chain; repeated webhooks reuse an active chain, and stale jobs
-do no work. Recovery isolates individual failures and advances through all pages.
-Inspect `deletedUsers.complete`, `companyDeletions.status`, and scheduled-function
-failures to diagnose incomplete cleanup. Fix the cause and run the internal
-`accountDeletion.resume` and `companyDeletion.resume` mutations as appropriate;
-keep completed deletion markers permanently.
+Daily reconciliation at 05:00 UTC checks registered profiles and explicit company holds. A separate ten-minute mutation discovers local unfinished jobs independently of Clerk credentials and enqueues targeted checks for stale pre-Clerk holds. Native discovery targets 100 rows with explicit read caps; provider requests contain at most 100 deduplicated IDs and canonical writes use separate 25-identity batches. The company scan works after the profile is gone. Clerk’s raw `/users` endpoint returns an array; `/users/count` supplies the filtered `total_count`. The two concurrent GETs use the same repeated `user_id` filter, with a limit only on the list. Only complete duplicate-free/requested-ID-only lists whose length matches that count establish absence; failures and partial responses prove nothing and do not starve later pages. Provider HTTP and response reads abort after 25 seconds, before the 60-second hold recovery grace. Actual Clerk subset/count and timeout behavior require native verification.
+
+Each account/company/contract job in `cleanupJobs` tracks its generation, native job and due time; repeated webhooks reuse the active chain and stale jobs do no work. Completion removes the job and permanently retains the identity tombstone. Recovery isolates individual failures and advances through bounded pages. Inspect `cleanupJobs`, `deletionTombstones.recoveryCompanyId`, `companies.deletion` and native scheduled-function failures to diagnose incomplete cleanup. Fix the cause and run `platform/cleanup:resume` or `resumeHeld`; keep deletion tombstones permanently.
 
 ## Verification before rollout
 
@@ -379,8 +372,4 @@ browser or backend test suite was added.
 
 ## Optional buyer-opening classification
 
-Set `CLERK_JWT_KEY` on the SvelteKit server to the matching Clerk application's PEM JWT public key (Clerk Dashboard → API keys → Show JWT public key). It may contain real newlines or literal `\n` separators. This public verification material is server configuration; it is not a replacement for `CLERK_SECRET_KEY` or the publishable key. Refresh it when rotating the application's signing key. Development uses the key published by the configured Clerk development instance; use the matching production key when configuring production.
-
-Buyer discussions use the normal SDK request/cookie/session checks with `authorizedParties` restricted to the current origin, a local `jwtKey`, and telemetry disabled. Missing/stale keys and handshake-bearing requests immediately fall back to unknown. No sign-in or redirect is required. Under one 1.5-second request-owned deadline, a verified session ID can request the `convex` JWT template from `POST https://api.clerk.com/v1/sessions/{sessionId}/tokens/convex`, using the installed SDK's Backend API contract (`Clerk-API-Version: 2026-05-12`). The direct request supports abort through response-body consumption; incoming cancellation and expiry abort that transport and prevent a late verification from starting issuance. Keep this adapter/version aligned with the installed Clerk backend package. Local cryptographic verification is not preemptible, but an abandoned result cannot start provider work. Anonymous recording remains available if any optional step fails.
-
-Analytics performs no Clerk classification or token issuance. Buyer discussion actions use interaction-gated session refresh and an original-author guard while preserving drafts. See [cookies and activity](cookies-and-activity.md).
+Buyer SSR, activity, and discussions share one 3-state Clerk credential resolver (`src/lib/server/buyer/token.ts`) backed by `src/lib/auth/clerk-cookies.ts`. Requests with no active Clerk auth cookies (including signed-out `__client_uat=0`) resolve immediately to `anonymous` with zero Clerk overhead. When an active Clerk cookie is present, the server verifies the default session JWT locally via `CLERK_JWT_KEY` (`authorizedParties` restricted to the current origin, telemetry disabled) and forwards `state.token` directly to Convex using Clerk's native Convex integration (`aud: "convex"`, `email`, boolean `email_verified`, `name`) with zero Backend API round-trips. Missing/stale keys, handshake-bearing requests, and verification failures resolve to `unknown` (returning retryable HTTP `503` on ingress or an account-check error on SSR) rather than silently downgrading a company member to anonymous. Client activity and discussions reuse `BuyerSeller`'s cached default session JWT when ClerkJS is already loaded. See [cookies and activity](cookies-and-activity.md).

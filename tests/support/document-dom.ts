@@ -1,9 +1,14 @@
 import { vi } from 'vitest';
 import { frameClock } from './svelte';
+import * as schedulerTransport from '../../src/lib/document/runtime/scheduler-transport';
 
 /** Controlled observer/rectangle delivery, not a browser layout or frame-rate simulation. */
-export function documentDom() {
+export function documentDom({ viewportHeight = 800 } = {}) {
 	const clock = frameClock();
+	// Buyer owners and viewer-local fallback profilers use the controlled task factory.
+	vi.spyOn(schedulerTransport, 'createBrowserSchedulerTransport').mockImplementation(
+		schedulerTransport.createTimerSchedulerTransport
+	);
 	let visiblePage = 1;
 	const restore: (() => void)[] = [];
 	function property(target: object, key: string, value: unknown) {
@@ -52,7 +57,7 @@ export function documentDom() {
 		escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`),
 		supports: () => false
 	});
-	property(window, 'innerHeight', 800);
+	property(window, 'innerHeight', viewportHeight);
 	property(window, 'innerWidth', 1200);
 	property(HTMLElement.prototype, 'offsetWidth', 600);
 	const rect = (element: Element | null) => {

@@ -8,13 +8,13 @@ import {
 	settle,
 	waitForChoiceSave,
 	fixture
-} from './fixtures';
+} from './harnesses/fixtures';
 import { getFunctionName } from 'convex/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import { AccountLifecycle } from '../../../src/lib/auth/account-lifecycle.svelte';
-import { DraftJournal } from '../../../src/lib/contract/draft-recovery.svelte';
-import type { TemplateContent } from '../../../src/lib/template/model';
+import { AccountLifecycle } from '../../../src/lib/auth/state/account-lifecycle.svelte';
+import { DraftJournal } from '../../../src/lib/contracts/state/draft-recovery.svelte';
+import type { TemplateContent } from '../../../src/lib/templates/model';
 import { deferred } from '../../support/transport';
 
 describe('recovery and account exits', () => {
@@ -48,8 +48,8 @@ describe('recovery and account exits', () => {
 		await settle();
 		expect(f.owner.accessAvailable).toBe(true);
 		expect(f.client.onUpdate.mock.calls.map(([ref]) => getFunctionName(ref))).toEqual([
-			'contracts:state',
-			'contracts:state'
+			'contracts/contracts:state',
+			'contracts/contracts:state'
 		]);
 		expect(f.writes[1].request).toEqual(original);
 		const retry = controller.signOut();
@@ -231,7 +231,7 @@ describe('recovery and account exits', () => {
 		a.editor.persistence!.setOption('item-a' as Id<'playbookItems'>, 'preferred');
 		await waitForChoiceSave();
 		a.release();
-		const removing = f.owner.remove('contract-a' as Id<'savedContracts'>);
+		const removing = f.owner.remove('contract-a' as Id<'contracts'>);
 		f.removal.resolve(null);
 		await removing;
 		await settle();
@@ -243,7 +243,7 @@ describe('recovery and account exits', () => {
 		b.editor.persistence!.setOption('item-a' as Id<'playbookItems'>, 'preferred');
 		await waitForChoiceSave();
 		b.release();
-		const failed = g.owner.remove('contract-b' as Id<'savedContracts'>);
+		const failed = g.owner.remove('contract-b' as Id<'contracts'>);
 		const rejected = expect(failed).rejects.toThrow('Delete failed');
 		g.removal.reject(new Error('Delete failed'));
 		await rejected;

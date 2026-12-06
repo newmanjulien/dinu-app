@@ -7,7 +7,7 @@ export type {
 	SourceRange,
 	SourceTarget,
 	TextSourceTarget
-} from '../document/source-model';
+} from '../document/source/source-model';
 export type Trigger = Infer<typeof validators.trigger>;
 export type TextTrigger = Infer<typeof validators.textTrigger>;
 export type Instructions = Infer<typeof validators.instructions>;

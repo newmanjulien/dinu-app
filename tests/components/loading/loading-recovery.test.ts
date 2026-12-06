@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BuyerContract, type BuyerDocumentContent } from '../../../src/lib/buyer/contract.svelte';
-import { BuyerLinkController } from '../../../src/lib/buyer/links.svelte';
-import { BuyerLinkCopyFeedback } from '../../../src/lib/buyer/copy-feedback.svelte';
-import { HubSpotDeals } from '../../../src/lib/hubspot-deals.svelte';
-import { DiscussionSession } from '../../../src/lib/discussions/session.svelte';
-import { ReadAttempt } from '../../../src/lib/auth/attempt';
+import {
+	BuyerContract,
+	type BuyerDocumentContent
+} from '../../../src/lib/buyer/state/contract.svelte';
+import { BuyerLinkController } from '../../../src/lib/buyer/state/links.svelte';
+import { BuyerLinkCopyFeedback } from '../../../src/lib/buyer/state/copy-feedback.svelte';
+import { HubSpotDeals } from '../../../src/lib/integrations/state/hubspot-deals.svelte';
+import { DiscussionSession } from '../../../src/lib/discussions/state/session.svelte';
+import { ReadAttempt } from '../../../src/lib/data/attempt';
 import { api } from '../../../src/convex/_generated/api';
 import { getFunctionName, type FunctionReference, type FunctionReturnType } from 'convex/server';
-import { queryOnce, type SnapshotClient } from '../../../src/lib/query-once';
+import { queryOnce, type SnapshotClient } from '../../../src/lib/data/query-once';
 import type { Id } from '../../../src/convex/_generated/dataModel';
+import { controlledClient } from '../../support/transport';
 
 // Only the selected query can deliver a result through this fixture.
 function snapshots<Query extends FunctionReference<'query'>>(expectedQuery: Query) {
@@ -34,9 +38,9 @@ function snapshots<Query extends FunctionReference<'query'>>(expectedQuery: Quer
 	return { client, reads };
 }
 const membershipId = 'member' as Id<'memberships'>;
-const contractId = 'contract' as Id<'savedContracts'>;
+const contractId = 'contract' as Id<'contracts'>;
 const buyerCode = 'Ab3Cd4Ef5Gh6I';
-const buyerState: FunctionReturnType<typeof api.buyerLinks.currentState> = {
+const buyerState: FunctionReturnType<typeof api.buyer.links.currentState> = {
 	templateVersionId: 'version' as Id<'templateVersions'>,
 	kind: 'current',
 	companyName: 'Ocean Company',
@@ -81,7 +85,6 @@ it('evicts a hung coalesced deal request and ignores its late completion after a
 				shared: true,
 				removal: null,
 				quotes: {
-					installationId: null,
 					epoch: 0,
 					installed: false,
 					connected: false,
@@ -106,13 +109,13 @@ it('evicts a hung coalesced deal request and ignores its late completion after a
 	owner.destroy();
 });
 it('bounds snapshot acquisition and ignores results after a buyer view is replaced', async () => {
-	const { client, reads } = snapshots(api.buyerLinks.currentState);
+	const { client, reads } = snapshots(api.buyer.links.currentState);
 	const accept = vi.fn(),
 		fail = vi.fn();
 	const replaced = new ReadAttempt(15_000);
 	const first = queryOnce(
 		client,
-		api.buyerLinks.currentState,
+		api.buyer.links.currentState,
 		{ token: buyerCode },
 		replaced.signal
 	).then(accept);
@@ -124,7 +127,7 @@ it('bounds snapshot acquisition and ignores results after a buyer view is replac
 	const attempt = new ReadAttempt(15_000);
 	const second = queryOnce(
 		client,
-		api.buyerLinks.currentState,
+		api.buyer.links.currentState,
 		{ token: buyerCode },
 		attempt.signal
 	).then(accept, fail);
@@ -137,7 +140,7 @@ it('bounds snapshot acquisition and ignores results after a buyer view is replac
 	expect(accept).not.toHaveBeenCalled();
 });
 it('clears discussions on delivered access rejection and recovers on retry', async () => {
-	const { client, reads } = snapshots(api.discussions.list);
+	const { client, reads } = snapshots(api.discussions.discussions.list);
 	const session = new DiscussionSession(
 		client as unknown as ConstructorParameters<typeof DiscussionSession>[0],
 		{ kind: 'buyer', token: buyerCode },
@@ -145,7 +148,7 @@ it('clears discussions on delivered access rejection and recovers on retry', asy
 		{ policy: () => ({ readOnly: true, generation: 0 }) }
 	);
 	session.setActive(true);
-	const thread: FunctionReturnType<typeof api.discussions.list>['threads'][number] = {
+	const thread: FunctionReturnType<typeof api.discussions.discussions.list>['threads'][number] = {
 		id: 'thread' as Id<'discussionThreads'>,
 		replies: [],
 		contentRevision: 1,
@@ -178,8 +181,11 @@ it('clears discussions on delivered access rejection and recovers on retry', asy
 });
 
 it('retains the accepted buyer resource through an opening retry and tears it down on access withdrawal', () => {
-	const owner = new BuyerContract(buyerCode, { onUpdate: unused }, buyerContent.templateVersionId);
-	owner.allowed = true;
+	const network = controlledClient();
+	const owner = new BuyerContract(buyerCode, network.client);
+	owner.mount();
+	// Accepted resources in this case belong to actual live token access.
+	network.publish('buyer/links:currentState', buyerState);
 	owner.content = buyerContent;
 	owner.Host = unused;
 	owner.mountReady = true;
@@ -226,11 +232,11 @@ it('reports successful clipboard writes to one feedback owner and extends dismis
 				inflightActions: 0
 			}),
 			query: async (query) => {
-				expect(getFunctionName(query)).toBe(getFunctionName(api.contracts.state));
+				expect(getFunctionName(query)).toBe(getFunctionName(api.contracts.contracts.state));
 				return { buyerLink } as unknown as FunctionReturnType<typeof query>;
 			},
 			action: async (action) => {
-				expect(getFunctionName(action)).toBe(getFunctionName(api.buyerLinks.ensureLatest));
+				expect(getFunctionName(action)).toBe(getFunctionName(api.buyer.links.ensureLatest));
 				return {
 					id: buyerLink.id,
 					token: buyerLink.token,

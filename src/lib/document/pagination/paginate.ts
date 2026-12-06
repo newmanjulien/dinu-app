@@ -23,10 +23,13 @@ export interface PaginationCheckpoint {
 export interface PaginationOptions {
 	capacity?: (pageIndex: number) => number;
 	start?: PaginationCheckpoint;
+	/** The supplied array is an append-only prepared prefix until this returns true. */
+	isComplete?: () => boolean;
 }
 
 export type PaginationStep =
-	| { type: 'geometry'; block: PreparedBlock; detail: GeometryDetail }
+	| { type: 'prepare'; blockIndex: number }
+	| { type: 'geometry'; block: PreparedBlock; blockIndex: number; detail: GeometryDetail }
 	| { type: 'page'; page: PaginatedPage; next: PaginationCheckpoint }
 	| undefined;
 
@@ -34,9 +37,13 @@ export type PaginationStep =
 export function* iteratePreparedDocument(
 	blocks: readonly PreparedBlock[],
 	profiles: LayoutProfiles,
-	{ capacity = pageCapacity, start }: PaginationOptions = {}
+	{ capacity = pageCapacity, start, isComplete = () => true }: PaginationOptions = {}
 ): Generator<PaginationStep, void> {
-	if (!blocks.length) return;
+	function* blockAt(index: number): Generator<PaginationStep, PreparedBlock | undefined> {
+		while (index >= blocks.length && !isComplete()) yield { type: 'prepare', blockIndex: index };
+		return blocks[index];
+	}
+	if (!(yield* blockAt(start?.blockIndex ?? 0))) return;
 	const capacityAt = (pageIndex: number) => {
 		const value = capacity(pageIndex);
 		if (!Number.isFinite(value) || value <= 0)
@@ -45,11 +52,12 @@ export function* iteratePreparedDocument(
 	};
 	function* profileFor(
 		block: PreparedBlock,
+		blockIndex: number,
 		detail: GeometryDetail = 'bounds'
 	): Generator<PaginationStep, NonNullable<ReturnType<LayoutProfiles['get']>>> {
 		const cached = profiles.get(block);
 		if (!cached || (detail === 'exact' && cached.kind === 'paragraph' && !cached.lines))
-			yield { type: 'geometry', block, detail };
+			yield { type: 'geometry', block, blockIndex, detail };
 		const profile = profiles.get(block);
 		if (!profile || profile.kind !== block.fragment.type)
 			throw new Error(`Missing or mismatched layout profile for "${block.fragment.blockKey}".`);
@@ -60,15 +68,17 @@ export function* iteratePreparedDocument(
 	function* followingHeight(index: number): Generator<PaginationStep, number> {
 		const prefix: { index: number; height: number }[] = [];
 		let height = 0;
-		for (; index < blocks.length; index++) {
+		for (; ; index++) {
 			const cached = followingHeights.get(index);
 			if (cached !== undefined) {
 				height = cached;
 				break;
 			}
-			const next = blocks[index];
+			const next = yield* blockAt(index);
+			if (!next) break;
 			const profile = yield* profileFor(
 				next,
+				index,
 				next.fragment.type === 'paragraph' ? 'exact' : 'bounds'
 			);
 			if (profile.kind === 'paragraph') {
@@ -132,12 +142,13 @@ export function* iteratePreparedDocument(
 		});
 		remaining -= height;
 	}
-	for (let index = start?.blockIndex ?? 0; index < blocks.length; index++) {
+	for (let index = start?.blockIndex ?? 0; ; index++) {
 		const offset = index === start?.blockIndex ? start.offset : 0;
-		const block = blocks[index];
+		const block = yield* blockAt(index);
+		if (!block) break;
 		const whole = block.fragment;
 		yield undefined;
-		const profile = yield* profileFor(block);
+		const profile = yield* profileFor(block, index);
 		if (whole.type === 'table' && profile.kind === 'table') {
 			const rowCount = whole.rows.length - whole.headerRowCount;
 			if (
@@ -212,7 +223,7 @@ export function* iteratePreparedDocument(
 				accept(block, paragraphSlice(whole, 0, whole.tokens.length), outerHeight);
 				continue;
 			}
-			const detailed = yield* profileFor(block, 'exact');
+			const detailed = yield* profileFor(block, index, 'exact');
 			if (detailed.kind !== 'paragraph' || !detailed.lines)
 				throw new Error('Paragraph splitting requires exact observed lines.');
 			const exact: ParagraphLayoutProfile = { ...detailed, lines: detailed.lines };
@@ -251,14 +262,16 @@ export function* iteratePreparedDocument(
 	if (page.placements.length) yield { type: 'page', page, next: checkpoint(blocks.length) };
 }
 
-/** Synchronous compatibility entry point for callers with complete geometry. */
+/** Synchronous entry point for callers with complete preparation and geometry. */
 export function paginatePreparedDocument(
 	blocks: readonly PreparedBlock[],
 	profiles: LayoutProfiles,
-	options: PaginationOptions = {}
+	options: Omit<PaginationOptions, 'isComplete'> = {}
 ): PaginatedPage[] {
 	const pages: PaginatedPage[] = [];
 	for (const step of iteratePreparedDocument(blocks, profiles, options)) {
+		if (step?.type === 'prepare')
+			throw new Error('Synchronous pagination requires complete blocks.');
 		if (step?.type === 'geometry')
 			throw new Error(`Missing layout profile for "${step.block.fragment.blockKey}".`);
 		if (step?.type === 'page') pages.push(step.page);

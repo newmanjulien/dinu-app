@@ -1,4 +1,4 @@
-import type { DeepReadonly } from '../immutable';
+import type { DeepReadonly } from '../utils/immutable';
 import { BinaryReader, BinaryWriter } from '../document/binary';
 import type { SourceTarget } from './model';
 import type { ItemStructure } from './structure';

@@ -1,0 +1,444 @@
+<script lang="ts">
+	import TeamLayout from './TeamLayout.svelte';
+	import WorkspacePresentationReporter from '$lib/workspace/components/WorkspacePresentationReporter.svelte';
+	import { page } from '$app/state';
+	import { localReturn } from '$lib/workspace/navigation';
+	import { onMount, onDestroy } from 'svelte';
+	import { useViewer, useViewerSession } from '$lib/workspace/state/viewer-session.svelte';
+	import { useWorkspaceLists } from '$lib/workspace/state/lists.svelte';
+	import { useConvexClient } from 'convex-svelte';
+	import { api } from '$convex/_generated/api';
+	import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
+	import Avatar from '$lib/ui/Avatar.svelte';
+	import TeamListLayout from './TeamListLayout.svelte';
+	import TeamRowLayout from './TeamRowLayout.svelte';
+	import TeamRowsSkeleton from './TeamRowsSkeleton.svelte';
+	import InviteColleaguesModal from './InviteColleaguesModal.svelte';
+	import { Button, ConfirmModal } from '$lib/ui';
+	const client = useConvexClient();
+	const session = useViewerSession();
+	const viewer = useViewer();
+	const lists = useWorkspaceLists();
+	lists.openTeam();
+	const { colleagues, invitations } = lists;
+	const returnTo = $derived(page.url.searchParams.get('returnTo'));
+	const invitationReturn = $derived(
+		returnTo && new URL(localReturn(returnTo), page.url).pathname === '/invitation'
+			? localReturn(returnTo)
+			: null
+	);
+	const membershipId = viewer().membership.id;
+	const canManage = $derived(viewer().permissions.manageMembers);
+	const isOwner = $derived(viewer().membership.isOwner);
+	let now = $state(Date.now());
+	onMount(() => {
+		now = Date.now();
+		const timer = setInterval(() => (now = Date.now()), 60_000);
+		return () => clearInterval(timer);
+	});
+	const colleaguesCurrent = $derived(!colleagues.error && colleagues.status !== 'LoadingFirstPage');
+	const invitationsCurrent = $derived(
+		canManage && !invitations.error && invitations.status !== 'LoadingFirstPage'
+	);
+	const colleagueRows = $derived(
+		colleaguesCurrent && !session.blocked && !session.closing ? colleagues.results : []
+	);
+	const invitationRows = $derived(
+		invitationsCurrent && !session.blocked && !session.closing ? invitations.results : []
+	);
+	function loadMoreColleagues() {
+		if (!colleaguesCurrent || colleagues.status !== 'CanLoadMore') return;
+		colleagues.loadMore(50);
+	}
+	function loadMoreInvitations() {
+		if (!invitationsCurrent || invitations.status !== 'CanLoadMore') return;
+		invitations.loadMore(50);
+	}
+	const colleaguesLoading = $derived(
+		colleagues.status === 'LoadingFirstPage' && !colleagues.error && !colleagues.retrying
+	);
+	const invitationsLoading = $derived(
+		canManage &&
+			invitations.status === 'LoadingFirstPage' &&
+			!invitations.error &&
+			!invitations.retrying
+	);
+	const invitationsEmptyConfirmed = $derived(
+		invitationsCurrent && invitations.status === 'Exhausted'
+	);
+	let invitationsSkeletonVisible = $state(false);
+	$effect(() => {
+		const loading = invitationsLoading;
+		invitationsSkeletonVisible = false;
+		if (!loading) return;
+		const timer = setTimeout(() => (invitationsSkeletonVisible = true), 200);
+		return () => clearTimeout(timer);
+	});
+	let modalOpen = $state(false);
+	let emailInput = $state('');
+	let sending = $state(false);
+	let busy = $state(false);
+	let error = $state('');
+	let modalError = $state<string | null>(null);
+	let leaving = $state(false);
+	let leaveFailed = $state(false);
+	let leaveError = $state<string | null>(null);
+	let confirmError = $state<string | null>(null);
+	let confirmAction = $state<{
+		title: string;
+		message: string;
+		confirmLabel: string;
+		destructive?: boolean;
+		run: () => Promise<unknown>;
+	}>();
+	let alive = true;
+	onDestroy(() => (alive = false));
+	function requestConfirmation(action: NonNullable<typeof confirmAction>) {
+		confirmError = null;
+		confirmAction = action;
+	}
+	async function run(action: () => Promise<unknown>, confirmation = false) {
+		if (busy || session.blocked) return;
+		busy = true;
+		if (confirmation) confirmError = null;
+		else error = '';
+		try {
+			await action();
+			if (alive && confirmation) confirmAction = undefined;
+		} catch (e) {
+			if (alive) {
+				const message = e instanceof Error ? e.message : 'Unable to update your company.';
+				if (confirmation) confirmError = message;
+				else error = message;
+			}
+		} finally {
+			if (alive) busy = false;
+		}
+	}
+	async function leave(discard = false) {
+		if (busy) return;
+		busy = true;
+		leaveError = null;
+		try {
+			await session.exitCompany(
+				membershipId,
+				() => client.mutation(api.accounts.companies.leave, { membershipId }),
+				discard
+			);
+		} catch (e) {
+			if (alive) {
+				leaveFailed = true;
+				leaveError = e instanceof Error ? e.message : 'Unable to leave your company.';
+			}
+		} finally {
+			if (alive) busy = false;
+		}
+	}
+	async function invite() {
+		if (sending || session.blocked || !canManage) return;
+		const emails = [
+			...new Set(
+				emailInput
+					.split(/[;,\n]/)
+					.map((email) => email.trim().toLowerCase())
+					.filter(Boolean)
+			)
+		];
+		if (
+			!emails.length ||
+			emails.length > 50 ||
+			emails.some((email) => email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+		) {
+			modalError = 'Enter up to 50 valid email addresses separated by commas.';
+			return;
+		}
+		sending = true;
+		modalError = null;
+		const generation = session.transportGeneration;
+		emailInput = emails.join(', ');
+		try {
+			const result = await client.action(api.accounts.invitations.send, {
+				membershipId,
+				emails
+			});
+			if (!alive) return;
+			if (session.blocked || !canManage || generation !== session.transportGeneration)
+				throw new Error('Your connection changed. Please try again.');
+			const failed = result.filter((delivery) => delivery.error !== null);
+			emailInput = failed.map((delivery) => delivery.email).join(', ');
+			if (failed.length) modalError = failed[0].error;
+			else modalOpen = false;
+		} catch (e) {
+			if (alive) modalError = e instanceof Error ? e.message : 'Unable to send invitations.';
+		} finally {
+			if (alive) sending = false;
+		}
+	}
+</script>
+
+<WorkspacePresentationReporter
+	outcome={colleaguesLoading || invitationsLoading
+		? 'pending'
+		: colleagues.error || (canManage && invitations.error)
+			? 'error'
+			: 'success'}
+/>
+
+<TeamLayout role={viewer().membership.role} companyName={viewer().company.name} {canManage}>
+	{#snippet status()}
+		{#if colleaguesLoading || invitationsLoading}
+			<span role="status" class="sr-only"
+				>{colleaguesLoading && invitationsLoading
+					? 'Loading colleagues and invitations'
+					: colleaguesLoading
+						? 'Loading colleagues'
+						: 'Loading invitations'}</span
+			>
+		{/if}
+	{/snippet}
+	{#snippet notice()}
+		{#if invitationReturn}<a href={invitationReturn} class="text-sm underline"
+				>Return to invitation</a
+			>{/if}
+	{/snippet}
+	{#snippet invite()}
+		<Button
+			disabled={busy || session.blocked}
+			onclick={() => {
+				modalError = null;
+				modalOpen = true;
+			}}><PlusIcon class="size-[15px]" aria-hidden="true" />Invite</Button
+		>
+	{/snippet}
+	{#snippet colleaguesContent()}
+		{#if colleaguesLoading}
+			<TeamRowsSkeleton {canManage} />
+		{:else}
+			<TeamListLayout>
+				{#each colleagueRows as person (person.membershipId)}
+					<TeamRowLayout>
+						{#snippet avatar()}<Avatar
+								name={person.name || person.email}
+								avatarUrl={person.avatarUrl}
+								class="size-7"
+								decorative
+							/>{/snippet}
+						{#snippet identity()}
+							<p class="text-sm">
+								{person.name || person.email}{person.membershipId === membershipId ? ' (you)' : ''}
+							</p>
+							<p class="text-xs text-ink-muted">{person.email}</p>
+						{/snippet}
+						{#snippet actions()}
+							<span class="text-xs text-ink-muted"
+								>{person.role === 'admin' ? 'Admin' : 'Rep'}{person.isOwner ? ' · Owner' : ''}</span
+							>
+							{#if isOwner && !person.isOwner}
+								<Button
+									variant="ghost"
+									disabled={busy || session.blocked || !colleaguesCurrent}
+									onclick={() =>
+										requestConfirmation({
+											title: 'Transfer ownership?',
+											message: `Transfer company ownership to ${person.name || person.email}? They will manage company ownership.`,
+											confirmLabel: 'Transfer ownership',
+											run: () =>
+												client.mutation(api.accounts.companies.transferOwnership, {
+													membershipId,
+													targetMembershipId: person.membershipId
+												})
+										})}>Transfer ownership</Button
+								>
+							{/if}
+							{#if canManage && !person.isOwner && person.membershipId !== membershipId}
+								<Button
+									variant="ghost"
+									disabled={busy || session.blocked || !colleaguesCurrent}
+									onclick={() =>
+										requestConfirmation({
+											title: 'Remove colleague?',
+											message: `Remove ${person.name || person.email} from your company? Their contracts will stay with the company.`,
+											confirmLabel: 'Remove colleague',
+											destructive: true,
+											run: () =>
+												client.mutation(api.accounts.companies.removeMember, {
+													membershipId,
+													targetMembershipId: person.membershipId
+												})
+										})}>Remove</Button
+								>
+							{/if}
+						{/snippet}
+					</TeamRowLayout>
+				{/each}
+			</TeamListLayout>
+		{/if}
+		{#if colleagues.error || colleagues.retrying}<p
+				role="alert"
+				class="mt-3 text-[13px] text-danger"
+			>
+				Unable to load colleagues.
+				<button
+					type="button"
+					class="cursor-pointer underline disabled:cursor-default disabled:no-underline disabled:opacity-60"
+					disabled={colleagues.retrying}
+					onclick={() => colleagues.retry()}
+					>{colleagues.retrying ? 'Trying again…' : 'Try again'}</button
+				>
+			</p>{/if}
+		{#if colleagues.status === 'CanLoadMore'}<Button variant="ghost" onclick={loadMoreColleagues}
+				>Load more colleagues</Button
+			>{/if}
+	{/snippet}
+	{#snippet invitationsContent()}
+		{#if invitationsLoading}
+			{#if invitationsSkeletonVisible}
+				<TeamRowsSkeleton invitations />
+			{:else}
+				<div aria-hidden="true" class="h-12"></div>
+			{/if}
+		{:else}
+			<TeamListLayout>
+				{#each invitationRows as invitation (invitation.id)}
+					<TeamRowLayout invitations>
+						{#snippet identity()}
+							<p class="text-sm">{invitation.email}</p>
+							<p class="text-xs text-ink-muted">
+								{invitation.expiresAt <= now
+									? 'Expired'
+									: invitation.deliveryStatus === 'failed'
+										? 'Delivery unconfirmed'
+										: invitation.deliveryStatus === 'sending'
+											? 'Sending…'
+											: 'Waiting to join'}
+							</p>
+						{/snippet}
+						{#snippet actions()}
+							<Button
+								variant="secondary"
+								disabled={busy || session.blocked || !invitationsCurrent}
+								onclick={() =>
+									run(async () => {
+										const [delivery] = await client.action(api.accounts.invitations.send, {
+											membershipId,
+											emails: [invitation.email],
+											resend: true
+										});
+										if (delivery.error) throw new Error(delivery.error);
+									})}>Resend</Button
+							>
+							<Button
+								variant="ghost"
+								disabled={busy || session.blocked || !invitationsCurrent}
+								onclick={() =>
+									run(() =>
+										client.mutation(api.accounts.invitations.revoke, {
+											membershipId,
+											invitationId: invitation.id
+										})
+									)}>Revoke</Button
+							>
+						{/snippet}
+					</TeamRowLayout>
+				{:else}{#if invitationsEmptyConfirmed}<li class="p-3.5 text-[13px] text-ink-muted">
+							No pending invitations.
+						</li>{/if}{/each}
+			</TeamListLayout>
+		{/if}
+		{#if invitations.error || invitations.retrying}<p
+				role="alert"
+				class="mt-3 text-[13px] text-danger"
+			>
+				Unable to load invitations.
+				<button
+					type="button"
+					class="cursor-pointer underline disabled:cursor-default disabled:no-underline disabled:opacity-60"
+					disabled={invitations.retrying}
+					onclick={() => invitations.retry()}
+					>{invitations.retrying ? 'Trying again…' : 'Try again'}</button
+				>
+			</p>{/if}
+		{#if invitations.status === 'CanLoadMore'}<Button variant="ghost" onclick={loadMoreInvitations}
+				>Load more invitations</Button
+			>{/if}
+	{/snippet}
+	{#snippet leaveContent()}
+		{#if isOwner}<p class="mt-2 text-sm text-ink-muted">
+				{#if colleaguesCurrent && colleagueRows.length <= 1}
+					You’re the only member of this company. Invite a colleague to transfer ownership, or
+					delete your account and company in Settings.
+				{:else}
+					Transfer ownership to a colleague before leaving or deleting your account.
+				{/if}
+			</p>
+		{:else}
+			<p class="mt-2 text-sm text-ink-muted">
+				Your contracts stay with {viewer().company.name}. You’ll need a new invitation to return.
+			</p>
+			<Button
+				variant="ghost"
+				disabled={busy || session.blocked}
+				onclick={() => {
+					leaveError = null;
+					leaveFailed = false;
+					leaving = true;
+				}}>Leave company</Button
+			>
+		{/if}
+	{/snippet}
+	{#snippet feedback()}
+		{#if error}<p role="alert" class="text-sm text-danger">{error}</p>{/if}
+	{/snippet}
+</TeamLayout>
+{#if confirmAction}
+	<ConfirmModal
+		title={confirmAction.title}
+		message={confirmAction.message}
+		confirmLabel={confirmAction.confirmLabel}
+		destructive={confirmAction.destructive}
+		confirmDisabled={session.blocked}
+		{busy}
+		error={confirmError}
+		onConfirm={() => {
+			if (confirmAction) return run(confirmAction.run, true);
+		}}
+		onCancel={() => {
+			confirmAction = undefined;
+			confirmError = null;
+		}}
+	/>
+{/if}
+{#if leaving && !isOwner}
+	<ConfirmModal
+		title="Leave company?"
+		message={`Leave ${viewer().company.name}? We’ll save your pending changes first.`}
+		confirmLabel="Save and leave"
+		confirmDisabled={session.blocked}
+		pendingLabel="Saving and leaving…"
+		secondaryActionLabel={leaveFailed ? 'Discard changes and leave' : undefined}
+		secondaryPendingLabel="Leaving…"
+		secondaryDestructive
+		{busy}
+		error={leaveError}
+		onConfirm={() => leave()}
+		onSecondaryAction={() => leave(true)}
+		onCancel={() => {
+			leaving = false;
+			leaveFailed = false;
+			leaveError = null;
+		}}
+	/>
+{/if}
+<InviteColleaguesModal
+	open={modalOpen && canManage}
+	value={emailInput}
+	error={modalError}
+	isAdding={sending}
+	onClose={() => {
+		if (!sending) modalOpen = false;
+	}}
+	onSubmit={invite}
+	onValueChange={(value) => {
+		if (!sending) emailInput = value;
+	}}
+/>

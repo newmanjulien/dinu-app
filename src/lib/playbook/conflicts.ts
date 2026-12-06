@@ -1,5 +1,10 @@
-import { crossesBoundary, targetContainers, targetPosition } from '../document/ranges';
-import type { ValidationSourceFacts } from '../document/validation-source';
+import {
+	boundaryBreakGroup,
+	crossesBoundary,
+	targetContainers,
+	targetPosition
+} from '../document/ranges';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
 import type { SourceTarget } from './model';
 
 export type ChangeFootprint =
@@ -8,7 +13,7 @@ export type ChangeFootprint =
 			start: number;
 			end: number;
 	  }
-	| { kind: 'boundary'; afterBlockKey: string; position: number };
+	| { kind: 'boundary'; afterBlockKey: string; breakGroup: number; position: number };
 
 export function changeFootprint(
 	index: ValidationSourceFacts,
@@ -19,6 +24,7 @@ export function changeFootprint(
 		return {
 			kind: 'boundary',
 			afterBlockKey: change.target.afterBlockKey,
+			breakGroup: boundaryBreakGroup(index, change.target),
 			position: targetPosition(index, change.target)
 		};
 	return {
@@ -31,7 +37,7 @@ export function changeFootprint(
 function footprintsConflict(x: ChangeFootprint, y: ChangeFootprint): boolean {
 	if (x.kind === 'boundary')
 		return y.kind === 'boundary'
-			? x.afterBlockKey === y.afterBlockKey
+			? x.breakGroup === y.breakGroup
 			: crossesBoundary(y.start, y.end, x.position);
 	if (y.kind === 'boundary') return crossesBoundary(x.start, x.end, y.position);
 	const xInsertion = x.start === x.end,
@@ -126,7 +132,7 @@ export function* iterateChangeConflicts(
 	}
 	const ordered = yield* sortFootprints(entries);
 	const active = new Set<Entry>();
-	const boundaries = new Map<string, Entry[]>();
+	const boundaries = new Map<number, Entry[]>();
 	const conflicting = new Set<number>();
 	function record(a: Entry, b: Entry) {
 		if (options.groups && options.groups[a.order] === options.groups[b.order]) return false;
@@ -146,7 +152,7 @@ export function* iterateChangeConflicts(
 		}
 		if (entry.footprint.kind === 'text') active.add(entry);
 		else {
-			const key = entry.footprint.afterBlockKey;
+			const key = entry.footprint.breakGroup;
 			const previous = boundaries.get(key) ?? [];
 			for (const other of previous) {
 				if (record(other, entry) && options.firstOnly) return conflicting;

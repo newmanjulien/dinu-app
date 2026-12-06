@@ -1,153 +1,191 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+	AVAILABILITY_RETENTION_MS,
+	AVAILABILITY_STALE_MS,
+	AVAILABILITY_TIMEOUT_MS,
 	CsmAvailability,
 	type Availability,
-	type AvailabilitySelection
-} from '../../src/lib/components/chrome/csm-availability';
-import { ReadAttempt, waitForRead } from '../../src/lib/auth/attempt';
-const selection: AvailabilitySelection = { mode: 'setup', timeZone: 'UTC' };
-const ready: Availability = { status: 'ready', slots: [], duration: 30 };
-const zones = [
-	'America/Toronto',
-	'America/Vancouver',
-	'Europe/Paris',
-	'Europe/Rome',
-	'Asia/Tokyo',
-	'Asia/Seoul',
-	'Australia/Sydney',
-	'Pacific/Auckland'
-];
-function deferred<T>() {
-	let resolve!: (value: T) => void, reject!: (error: unknown) => void;
-	const promise = new Promise<T>((yes, no) => {
-		resolve = yes;
-		reject = no;
-	});
-	return { promise, resolve, reject };
-}
-afterEach(() => vi.useRealTimers());
-it('coalesces upload, expansion and opening; retains empty availability windows for two minutes from completion', async () => {
-	vi.useFakeTimers();
-	const pending = deferred<Availability>(),
-		load = vi.fn(() => pending.promise);
-	const resource = new CsmAvailability(load, () => true);
-	const reads = [resource.read(selection), resource.read(selection), resource.read(selection)];
-	await Promise.resolve();
-	expect(load).toHaveBeenCalledTimes(1);
-	vi.advanceTimersByTime(30_000);
-	pending.resolve(ready);
-	await Promise.all(reads);
-	vi.advanceTimersByTime(119_999);
-	expect(resource.peek(selection)).toEqual(ready);
-	vi.advanceTimersByTime(1);
-	expect(resource.peek(selection)).toBeUndefined();
-	await resource.read(selection);
-	expect(load).toHaveBeenCalledTimes(2);
+	type AvailabilityClient
+} from '../../src/lib/csm/availability';
+import { withinBookingWindow } from '../../src/lib/csm/booking-window';
+import { untilLabelDelay } from '../../src/lib/csm/time';
+
+const ready = (
+	slotsFetchedAt = Date.now(),
+	overrides: Partial<Availability> = {}
+): Availability => ({
+	status: 'ready',
+	slots: [],
+	duration: 30,
+	minimumBookingNotice: 0,
+	slotsFetchedAt,
+	refreshing: false,
+	...overrides
 });
-it('retains A→B→A but evicts least recently used entries beyond eight', async () => {
-	const load = vi.fn(async () => ready),
-		resource = new CsmAvailability(load, () => true);
-	await resource.read(selection);
-	const other = { ...selection, timeZone: 'Europe/London' };
-	await resource.read(other);
-	await resource.read(selection);
-	expect(load).toHaveBeenCalledTimes(2);
-	for (let index = 0; index < 7; index++)
-		await resource.read({ ...selection, timeZone: zones[index] });
-	expect(resource.peek(selection)).toEqual(ready);
-	expect(resource.peek(other)).toBeUndefined();
-});
-it('evicts errors and unavailable responses so explicit intent can retry', async () => {
-	const load = vi
-		.fn<() => Promise<Availability>>()
-		.mockRejectedValueOnce(new Error('failure'))
-		.mockResolvedValueOnce({ ...ready, status: 'unavailable' })
-		.mockResolvedValue(ready);
-	const resource = new CsmAvailability(load, () => true);
-	await expect(resource.read(selection)).rejects.toThrow('failure');
-	await resource.read(selection);
-	expect(resource.peek(selection)).toBeUndefined();
-	await resource.read(selection);
-	expect(load).toHaveBeenCalledTimes(3);
-});
-it('prevents late work from restoring invalidated, evicted or disposed entries', async () => {
-	const pending = deferred<Availability>(),
-		next = deferred<Availability>();
-	const load = vi.fn().mockReturnValueOnce(pending.promise).mockReturnValue(next.promise);
-	const resource = new CsmAvailability(load, () => true);
-	const old = resource.read(selection);
-	await Promise.resolve();
-	resource.invalidate();
-	const replacement = resource.read(selection);
-	await Promise.resolve();
-	pending.resolve(ready);
-	await old;
-	expect(resource.peek(selection)).toBeUndefined();
-	next.resolve({ ...ready, duration: 45 });
-	await replacement;
-	expect(resource.peek(selection)?.duration).toBe(45);
-	resource.dispose();
-	expect(resource.peek(selection)).toBeUndefined();
-	await expect(resource.read(selection)).rejects.toThrow('Workspace changed');
-	const delayed = deferred<Availability>();
-	const evicted = new CsmAvailability(
-		() => delayed.promise,
-		() => true
+
+function createFakeClient() {
+	let active: {
+		onUpdate: (value: Availability) => void;
+		onError?: (error: Error) => void;
+		released: boolean;
+	}[] = [];
+	const refresh = vi.fn<() => Promise<null>>(async () => null);
+	const onUpdate = vi.fn(
+		(
+			_query: unknown,
+			_args: unknown,
+			callback: (value: Availability) => void,
+			onError?: (error: Error) => void
+		) => {
+			const entry = { onUpdate: callback, onError, released: false };
+			active.push(entry);
+			return () => {
+				entry.released = true;
+			};
+		}
 	);
-	const first = evicted.read(selection);
-	await Promise.resolve();
-	for (let index = 0; index < 8; index++)
-		void evicted.read({ ...selection, timeZone: zones[index] });
-	delayed.resolve(ready);
-	await first;
-	expect(evicted.peek(selection)).toBeUndefined();
-	const late = deferred<Availability>();
-	const disposed = new CsmAvailability(
-		() => late.promise,
-		() => true
-	);
-	const accepted = disposed.read(selection);
-	await Promise.resolve();
-	disposed.dispose();
-	late.resolve(ready);
-	await accepted;
-	expect(disposed.peek(selection)).toBeUndefined();
-});
-it('rejects unsafe owners and does not publish accepted late results after owner replacement', async () => {
-	let current = true;
-	const pending = deferred<Availability>();
-	const resource = new CsmAvailability(
-		() => pending.promise,
-		() => current
-	);
-	const read = resource.read(selection);
-	await Promise.resolve();
-	current = false;
-	pending.resolve(ready);
-	await read;
-	current = true;
-	expect(resource.peek(selection)).toBeUndefined();
-});
-it('a terminal waiter deadline leaves accepted work reusable and filters elapsed starts immutably', async () => {
-	vi.useFakeTimers();
-	const pending = deferred<Availability>();
-	const resource = new CsmAvailability(
-		() => pending.promise,
-		() => true
-	);
-	const attempt = new ReadAttempt(100);
-	const timed = waitForRead(resource.read(selection), attempt.signal);
-	const rejected = expect(timed).rejects.toThrow('timed out');
-	vi.advanceTimersByTime(100);
-	await rejected;
-	const start = new Date(Date.now() + 500).toISOString();
-	const data = {
-		...ready,
-		slots: [{ start, end: new Date(Date.now() + 1_800_500).toISOString() }]
+	const client: AvailabilityClient = {
+		onUpdate: onUpdate as unknown as AvailabilityClient['onUpdate'],
+		action: refresh as unknown as AvailabilityClient['action']
 	};
-	pending.resolve(data);
-	await resource.read(selection);
-	vi.advanceTimersByTime(501);
-	expect(resource.peek(selection)?.slots).toEqual([]);
-	expect(data.slots).toHaveLength(1);
+	return {
+		client,
+		onUpdate,
+		refresh,
+		live: () => active.filter((entry) => !entry.released),
+		push: (value: Availability) => {
+			for (const entry of [...active]) if (!entry.released) entry.onUpdate(value);
+		},
+		fail: (error = new Error('subscription failed')) => {
+			for (const entry of [...active]) if (!entry.released) entry.onError?.(error);
+		}
+	};
+}
+
+afterEach(() => vi.useRealTimers());
+
+it('coalesces leases into one subscription, unsubscribes when idle, and retains ready snapshots for two minutes', () => {
+	vi.useFakeTimers();
+	const fake = createFakeClient();
+	const store = new CsmAvailability();
+	const releaseA = store.attach(fake.client);
+	const releaseB = store.attach(fake.client);
+	expect(fake.onUpdate).toHaveBeenCalledTimes(1);
+	expect(fake.live()).toHaveLength(1);
+	const snapshot = ready();
+	fake.push(snapshot);
+	expect(store.snapshot).toEqual(snapshot);
+	expect(store.loading).toBe(false);
+	releaseA();
+	expect(fake.live()).toHaveLength(1);
+	releaseB();
+	expect(fake.live()).toHaveLength(0);
+	vi.advanceTimersByTime(AVAILABILITY_RETENTION_MS - 1);
+	expect(store.snapshot).toEqual(snapshot);
+	vi.advanceTimersByTime(1);
+	expect(store.snapshot).toBeUndefined();
+});
+
+it('refreshes stale or cold snapshots via refreshAvailability and updates reactively in place', async () => {
+	vi.useFakeTimers();
+	const fake = createFakeClient();
+	const store = new CsmAvailability();
+	const release = store.attach(fake.client);
+	fake.push({
+		status: 'cold',
+		duration: 0,
+		minimumBookingNotice: 0,
+		slots: [],
+		slotsFetchedAt: 0,
+		refreshing: false
+	});
+	expect(store.loading).toBe(true);
+	expect(store.snapshot).toBeUndefined();
+	await vi.waitFor(() => expect(fake.refresh).toHaveBeenCalledTimes(1));
+	await Promise.resolve();
+	await Promise.resolve();
+	const stale = ready(Date.now() - AVAILABILITY_STALE_MS - 1_000, { duration: 15 });
+	fake.push(stale);
+	expect(store.snapshot).toEqual(stale);
+	await vi.waitFor(() => expect(fake.refresh).toHaveBeenCalledTimes(2));
+	const fresh = ready(Date.now(), { duration: 15 });
+	fake.push(fresh);
+	expect(store.snapshot).toEqual(fresh);
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(fake.refresh).toHaveBeenCalledTimes(2);
+	release();
+});
+
+it('evicts errors and unavailable snapshots on detach so explicit intent can retry', async () => {
+	vi.useFakeTimers();
+	const fake = createFakeClient();
+	const store = new CsmAvailability();
+	const release1 = store.attach(fake.client);
+	fake.fail(new Error('failure'));
+	expect(store.error).toBe(true);
+	expect(fake.live()).toHaveLength(0);
+	store.retry(fake.client);
+	expect(store.error).toBe(false);
+	expect(fake.onUpdate).toHaveBeenCalledTimes(2);
+	fake.push(ready(Date.now(), { status: 'unavailable' }));
+	expect(store.snapshot?.status).toBe('unavailable');
+	release1();
+	expect(store.snapshot).toBeUndefined();
+	const release2 = store.attach(fake.client);
+	expect(fake.onUpdate).toHaveBeenCalledTimes(3);
+	fake.push(ready());
+	expect(store.snapshot?.status).toBe('ready');
+	release2();
+});
+
+it('prevents late callbacks from restoring invalidated, scope-replaced, or disposed stores', () => {
+	vi.useFakeTimers();
+	const fake = createFakeClient();
+	const store = new CsmAvailability();
+	store.retainScope('scope-1');
+	const release = store.attach(fake.client);
+	const firstSub = fake.live()[0];
+	store.invalidate();
+	expect(firstSub.released).toBe(true);
+	expect(fake.live()).toHaveLength(0);
+	firstSub.onUpdate(ready(Date.now(), { duration: 99 }));
+	expect(store.snapshot).toBeUndefined();
+	store.refresh(fake.client);
+	expect(fake.live()).toHaveLength(1);
+	const secondSub = fake.live()[0];
+	secondSub.onUpdate(ready(Date.now(), { duration: 45 }));
+	expect(store.snapshot?.duration).toBe(45);
+	store.retainScope('scope-2');
+	expect(store.snapshot).toBeUndefined();
+	expect(secondSub.released).toBe(true);
+	secondSub.onUpdate(ready(Date.now(), { duration: 60 }));
+	expect(store.snapshot).toBeUndefined();
+	release();
+	store.dispose();
+	const afterDispose = store.attach(fake.client);
+	expect(fake.live()).toHaveLength(0);
+	afterDispose();
+});
+
+it('times out cold subscriptions after the initial deadline and enforces minimumBookingNotice windows', () => {
+	vi.useFakeTimers();
+	const base = Date.parse('2026-11-06T12:00:00Z');
+	vi.setSystemTime(base);
+	const fake = createFakeClient();
+	const store = new CsmAvailability();
+	const release = store.attach(fake.client);
+	vi.advanceTimersByTime(AVAILABILITY_TIMEOUT_MS);
+	expect(store.error).toBe(true);
+	expect(fake.live()).toHaveLength(0);
+	release();
+
+	const underNotice = new Date(base + 25 * 60_000).toISOString();
+	const atNotice = new Date(base + 30 * 60_000).toISOString();
+	const beyondNotice = new Date(base + 35 * 60_000).toISOString();
+	expect(withinBookingWindow(underNotice, base, 30)).toBe(false);
+	expect(withinBookingWindow(atNotice, base, 30)).toBe(false);
+	expect(withinBookingWindow(beyondNotice, base, 30)).toBe(true);
+	const longNoticeSlot = new Date(base + 95 * 60_000).toISOString();
+	expect(untilLabelDelay(longNoticeSlot, base, 90)).toBe(5 * 60_000);
 });

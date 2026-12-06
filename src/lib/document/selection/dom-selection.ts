@@ -4,8 +4,8 @@ import {
 	resolvePoint,
 	type SourceIndex,
 	type SourceUnit
-} from '$lib/document/source-index';
-import type { SourcePoint, SourceRange } from '$lib/document/source-model';
+} from '$lib/document/source/source-index';
+import type { SourcePoint, SourceRange } from '$lib/document/source/source-model';
 
 type SourceTextToken = {
 	text: Text;
@@ -150,8 +150,8 @@ export function sourceRangeToDomRanges(
 
 /** A captured envelope is imported only through its current production surface. */
 export function importDomSelection(
-	captured: import('./selection-gesture').CapturedNativeSelection,
-	context: import('./selection-surface').SelectionSurface
+	captured: import('./gesture').CapturedNativeSelection,
+	context: import('./surface').SelectionSurface
 ) {
 	return context.importNative(captured);
 }

@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
-	import { setBuyerActivity } from '$lib/buyer/activity.svelte';
+	import { setBuyerActivity } from '$lib/buyer/state/activity.svelte';
 	import { page } from '$app/state';
-	import AnonymousProvider from '$lib/buyer/AnonymousProvider.svelte';
-	import BuyerShell from '$lib/buyer/BuyerShell.svelte';
+	import AnonymousProvider from '$lib/buyer/components/AnonymousProvider.svelte';
+	import BuyerShell from '$lib/buyer/components/BuyerShell.svelte';
 	import Button from '$lib/ui/Button.svelte';
 	let { children, data } = $props();
 	const activity = setBuyerActivity();
@@ -25,11 +25,10 @@
 	<AnonymousProvider
 		>{#key page.params.token}<BuyerShell
 				token={page.params.token!}
-				templateVersionId={data.resolvedRouteTitle.templateVersionId}
 				initialPageContext={data.resolvedRouteTitle.context}
-				browser={data.activityBrowser}
-				hasAccountSession={data.hasAccountSession || data.resolvedRouteTitle.audience === 'seller'}
-				>{@render children()}</BuyerShell
+				buyerBootstrap={data.buyerBootstrap}
+				buyerContent={data.buyerContent}
+				hasAccountSession={data.hasAccountSession}>{@render children()}</BuyerShell
 			>{/key}</AnonymousProvider
 	>
 {/if}

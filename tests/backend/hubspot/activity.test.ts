@@ -25,19 +25,19 @@ integrationClock();
 describe('HubSpot activity from contract operations', () => {
 	it('records linked creation and admin application once on replay without a separate approval event', async () => {
 		const f = await fixture();
-		const replay = await f.t.mutation(internal.hubspotDeals.commit, {
+		const replay = await f.t.mutation(internal.hubspot.deals.commit, {
 			...f.creation,
 			name: 'Renamed remotely'
 		});
 		expect(replay.status).toBe('created');
 		expect(await events(f)).toMatchObject([{ kind: 'created', title: f.creation.name }]);
-		expect(await f.t.run(({ db }) => db.query('savedContracts').collect())).toHaveLength(1);
+		expect(await f.t.run(({ db }) => db.query('contracts').collect())).toHaveLength(1);
 		expect(await f.t.run(({ db }) => db.query('operationReceipts').collect())).toHaveLength(1);
 		const args = application(f);
-		await f.t.mutation(api.contracts.save, args);
-		await f.t.mutation(api.contracts.save, args);
+		await f.t.mutation(api.contracts.contracts.save, args);
+		await f.t.mutation(api.contracts.contracts.save, args);
 		expect((await events(f)).map((e) => e.kind)).toEqual(['created', 'applied']);
-		const state = await f.t.query(api.contracts.state, {
+		const state = await f.t.query(api.contracts.contracts.state, {
 			id: f.id
 		});
 		expect(state?.concessions).toMatchObject([
@@ -50,7 +50,7 @@ describe('HubSpot activity from contract operations', () => {
 	});
 	it('records an actual approval request and each explicit decision once despite replays', async () => {
 		const f = await fixture();
-		await f.repClient.mutation(api.contracts.save, {
+		await f.repClient.mutation(api.contracts.contracts.save, {
 			...application(f),
 			membershipId: f.rep.membershipId
 		});
@@ -61,14 +61,14 @@ describe('HubSpot activity from contract operations', () => {
 			expectedGeneration: state.review.generation,
 			operationId: fixtureOperationId('request')
 		};
-		const first = await f.repClient.mutation(api.approvals.request, request);
-		expect(await f.repClient.mutation(api.approvals.request, request)).toEqual(first);
+		const first = await f.repClient.mutation(api.contracts.approvals.request, request);
+		expect(await f.repClient.mutation(api.contracts.approvals.request, request)).toEqual(first);
 		const decline = await decision(f, 'decline', 'decline');
-		await f.t.mutation(api.approvals.decide, decline);
-		await f.t.mutation(api.approvals.decide, decline);
+		await f.t.mutation(api.contracts.approvals.decide, decline);
+		await f.t.mutation(api.contracts.approvals.decide, decline);
 		const approval = await decision(f, 'approve', 'approve');
-		await f.t.mutation(api.approvals.decide, approval);
-		await f.t.mutation(api.approvals.decide, approval);
+		await f.t.mutation(api.contracts.approvals.decide, approval);
+		await f.t.mutation(api.contracts.approvals.decide, approval);
 		expect((await events(f)).map((e) => e.kind)).toEqual([
 			'created',
 			'applied',
@@ -82,7 +82,7 @@ describe('HubSpot activity from contract operations', () => {
 		const f = await fixture();
 		const args = application(f);
 		await expect(
-			f.t.mutation(api.contracts.save, {
+			f.t.mutation(api.contracts.contracts.save, {
 				...args,
 				selections: { [f.itemId]: 'absent' } as Record<Id<'playbookItems'>, string>
 			})
@@ -90,16 +90,16 @@ describe('HubSpot activity from contract operations', () => {
 		expect((await events(f)).map((e) => e.kind)).toEqual(['created']);
 		expect(await f.t.run(({ db }) => db.query('operationReceipts').collect())).toHaveLength(1);
 		expect((await playbookState(f)).concessions).toEqual([]);
-		await f.t.mutation(api.contracts.save, args);
+		await f.t.mutation(api.contracts.contracts.save, args);
 		expect((await events(f)).map((e) => e.kind)).toEqual(['created', 'applied']);
 	});
 	it('records no activity on conflicting saves or failed approval requests', async () => {
 		const f = await fixture();
 		const stale = application(f, 'stale', 99);
-		expect((await f.t.mutation(api.contracts.save, stale)).status).toBe('conflict');
+		expect((await f.t.mutation(api.contracts.contracts.save, stale)).status).toBe('conflict');
 		const state = await playbookState(f);
 		await expect(
-			f.t.mutation(api.approvals.request, {
+			f.t.mutation(api.contracts.approvals.request, {
 				membershipId: f.owner.membershipId,
 				id: f.id,
 				expectedGeneration: state.review.generation,
@@ -110,23 +110,23 @@ describe('HubSpot activity from contract operations', () => {
 	});
 	it('queues review completion and records no extra activity for completion, removal, rename or deletion', async () => {
 		const f = await fixture();
-		await f.repClient.mutation(api.contracts.save, {
+		await f.repClient.mutation(api.contracts.contracts.save, {
 			...application(f),
 			membershipId: f.rep.membershipId
 		});
 		const afterSave = await playbookState(f);
-		await f.repClient.mutation(api.approvals.request, {
+		await f.repClient.mutation(api.contracts.approvals.request, {
 			membershipId: f.rep.membershipId,
 			id: f.id,
 			expectedGeneration: afterSave.review.generation,
 			operationId: fixtureOperationId('request-for-completion')
 		});
-		await f.t.mutation(api.approvals.decide, await decision(f, 'approve', 'approve'));
+		await f.t.mutation(api.contracts.approvals.decide, await decision(f, 'approve', 'approve'));
 		const current = await playbookState(f);
 		if (current.review.completion?.kind !== 'awaitingConfirmation')
 			throw new Error('Expected awaitingConfirmation completion');
 		expect(
-			await f.t.mutation(api.approvals.complete, {
+			await f.t.mutation(api.contracts.approvals.complete, {
 				membershipId: f.owner.membershipId,
 				id: f.id,
 				expectedGeneration: current.review.generation,
@@ -140,7 +140,7 @@ describe('HubSpot activity from contract operations', () => {
 			'requested',
 			'approved'
 		]);
-		const removed = await f.t.mutation(api.contracts.save, {
+		const removed = await f.t.mutation(api.contracts.contracts.save, {
 			membershipId: f.owner.membershipId,
 			id: f.id,
 			selections: {},
@@ -149,12 +149,17 @@ describe('HubSpot activity from contract operations', () => {
 		});
 		expect(removed.status).toBe('saved');
 		expect((await playbookState(f)).concessions).toEqual([]);
-		await f.t.mutation(api.contracts.rename, {
+		await expect(
+			f.t.mutation(api.contracts.contracts.rename, {
+				membershipId: f.owner.membershipId,
+				id: f.id,
+				title: 'Renamed'
+			})
+		).rejects.toThrow('Contract names are controlled by the linked HubSpot deal.');
+		await f.t.mutation(api.contracts.contracts.remove, {
 			membershipId: f.owner.membershipId,
-			id: f.id,
-			title: 'Renamed'
+			id: f.id
 		});
-		await f.t.mutation(api.contracts.remove, { membershipId: f.owner.membershipId, id: f.id });
 		expect((await events(f)).map((e) => e.kind)).toEqual([
 			'created',
 			'applied',
@@ -175,7 +180,7 @@ describe('missing HubSpot deals and relinking', () => {
 		const contract = (await currentContract(f))!;
 		expect(contract.root.title).toBe(f.creation.name);
 		expect(contract.hubspot?.availability).toBe('unavailable');
-		await expect(f.t.mutation(api.contracts.save, application(f))).rejects.toThrow(
+		await expect(f.t.mutation(api.contracts.contracts.save, application(f))).rejects.toThrow(
 			'Link another deal'
 		);
 		await expect(readyExport(f, 'blocked-download')).rejects.toThrow('Link another deal');
@@ -194,7 +199,10 @@ describe('missing HubSpot deals and relinking', () => {
 			hubspot: { dealId: '202', generation: 2, availability: 'available' }
 		});
 		expect(await events(f)).toHaveLength(2);
-		await f.t.mutation(api.contracts.save, application(f, 'apply', contract.root.stateRevision));
+		await f.t.mutation(
+			api.contracts.contracts.save,
+			application(f, 'apply', contract.root.stateRevision)
+		);
 		const all = await events(f);
 		expect(all.map((e) => [e.kind, e.destination.dealId])).toEqual([
 			['created', '101'],
@@ -204,7 +212,9 @@ describe('missing HubSpot deals and relinking', () => {
 		const download = all.find((e) => e.attemptId === reserved._id)!;
 		expect(download.destination.generation).toBe(1);
 		vi.advanceTimersByTime(6 * 60_000);
-		await f.t.mutation(internal.hubspotDelivery.pump, {});
+		await f.t.mutation(internal.hubspot.delivery.pump, {});
+		// Waiting pool work is fenced at worker start, rather than reclaimed by the pump.
+		await send(f, download._id);
 		expect((await events(f))[0].status).toBe('paused');
 		expect((await events(f))[1].status).toBe('paused');
 	});

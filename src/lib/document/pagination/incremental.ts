@@ -35,6 +35,18 @@ export function* iterateIncrementalDocument(
 	metrics?: PaginationMetrics,
 	options: Omit<PaginationOptions, 'start'> = {}
 ): Generator<PaginationStep, void> {
+	// A cold cursor can consume an append-only prefix. Reuse proofs require the
+	// complete candidate, including its terminal block and insert/delete shifts.
+	if (!previous) {
+		if (metrics) {
+			metrics.paginationRestartPage = 1;
+			metrics.paginationStopPage = 0;
+		}
+		yield* iteratePreparedDocument(blocks, profiles, options);
+		return;
+	}
+	if (options.isComplete && !options.isComplete())
+		throw new Error('Pagination history reuse requires complete preparation.');
 	let prefix = 0;
 	if (previous) {
 		while (prefix < blocks.length && blocks[prefix] === previous.blocks[prefix]) {

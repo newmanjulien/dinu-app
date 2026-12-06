@@ -86,7 +86,7 @@ describe('HubSpot Quotes workflow', () => {
 		expect(await sendQuote(f, push.id)).toMatchObject({ state: 'unknown' });
 		expect((await pushQuote(f, 'retry-click')).id).toBe(push.id);
 		vi.setSystemTime(NOW + 10 * 60_000);
-		await f.t.mutation(internal.hubspotQuotes.pump, {});
+		await f.t.mutation(internal.hubspot.quotes.pump, {});
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(await f.t.run(({ db }) => db.query('hubspotQuotePushes').collect())).toHaveLength(1);
 	});
@@ -126,29 +126,30 @@ describe('HubSpot Quotes workflow', () => {
 	it('requires approval before admission and retires a queued push if the saved contract changes before dispatch', async () => {
 		const f = await fixture();
 		await installQuotes(f);
-		await f.repClient.mutation(api.contracts.save, {
+		await f.repClient.mutation(api.contracts.contracts.save, {
 			...application(f),
 			membershipId: f.rep.membershipId
 		});
 		await expect(pushQuote(f)).rejects.toThrow('pending concessions');
-		await f.t.mutation(api.approvals.decide, await decision(f, 'decline', 'decline'));
+		await f.t.mutation(api.contracts.approvals.decide, await decision(f, 'decline', 'decline'));
 		await expect(pushQuote(f, 'declined')).rejects.toThrow('pending concessions');
 		expect(await f.t.run(({ db }) => db.query('hubspotQuotePushes').collect())).toEqual([]);
-		await f.t.mutation(api.approvals.decide, await decision(f, 'approve', 'approve'));
+		await f.t.mutation(api.contracts.approvals.decide, await decision(f, 'approve', 'approve'));
 		const push = await pushQuote(f, 'approved-push');
+		const requests = vi.mocked(fetch).mock.calls.length;
 		const current = await playbookState(f);
-		await f.repClient.mutation(api.contracts.save, {
+		await f.repClient.mutation(api.contracts.contracts.save, {
 			membershipId: f.rep.membershipId,
 			id: f.id,
 			selections: {},
 			expectedStateRevision: current.stateRevision,
 			operationId: fixtureOperationId('removed-after-queue')
 		});
-		await f.t.mutation(internal.hubspotQuotes.pump, {});
+		await f.t.mutation(internal.hubspot.quotes.pump, {});
 		expect(await f.t.run(({ db }) => db.get('hubspotQuotePushes', push.id))).toMatchObject({
 			state: 'retired'
 		});
-		expect(fetch).not.toHaveBeenCalled();
+		expect(fetch).toHaveBeenCalledTimes(requests);
 	});
 
 	it('rejects missing Quotes scopes and stale deal destinations before reserving or contacting HubSpot', async () => {
@@ -156,7 +157,7 @@ describe('HubSpot Quotes workflow', () => {
 		await installQuotes(f);
 		const args = await quoteArgs(f);
 		await expect(
-			f.t.action(api.hubspotQuoteActions.push, {
+			f.t.action(api.hubspot.quoteActions.push, {
 				...args,
 				destination: { ...args.destination, dealId: '202' }
 			})
@@ -188,11 +189,11 @@ describe('HubSpot Quotes workflow', () => {
 		const f = await fixture();
 		await installQuotes(f);
 		const args = await quoteArgs(f);
-		const prepared = await f.t.query(internal.hubspotQuotes.prepare, args);
+		const prepared = await f.t.query(internal.hubspot.quotes.prepare, args);
 		if (prepared.kind !== 'generate') throw new Error('Expected generate preparation');
-		await f.t.mutation(api.contracts.save, application(f));
+		await f.t.mutation(api.contracts.contracts.save, application(f));
 		await expect(
-			f.t.mutation(internal.hubspotQuotes.commit, {
+			f.t.mutation(internal.hubspot.quotes.commit, {
 				...args,
 				canonicalKey: 'c'.repeat(64),
 				fingerprint: 'a'.repeat(64),

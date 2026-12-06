@@ -1,0 +1,53 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import type { Role } from '$convex/accounts/lib/permissions';
+	import { settingsFields as fields, type SettingsField } from '$lib/settings/settings-fields';
+	import type { WorkspacePresentation } from '$lib/workspace/loading';
+	import SettingsCardPlaceholder from '$lib/settings/SettingsCardPlaceholder.svelte';
+	let {
+		role,
+		editCompanyProfile = role === 'admin',
+		presentation,
+		notice,
+		field
+	}: {
+		role?: Role;
+		editCompanyProfile?: boolean;
+		presentation?: WorkspacePresentation;
+		notice?: Snippet;
+		field?: Snippet<[SettingsField]>;
+	} = $props();
+	const cards = $derived([
+		fields.name,
+		fields.email,
+		...(editCompanyProfile ? [fields.companyName, fields.approvalEmail] : []),
+		...(role
+			? [
+					fields.role,
+					fields.avatar,
+					...(editCompanyProfile ? [fields.companyAvatar] : []),
+					fields.danger
+				]
+			: [])
+	]);
+</script>
+
+<section
+	class="flex min-h-[calc(100dvh-var(--app-header-height))] w-full bg-page pt-8 pb-12 md:pt-10 md:pb-16"
+	aria-busy={!field}
+>
+	<div class="mx-auto flex w-full max-w-4xl flex-col gap-6 md:gap-7">
+		<h1 class="text-lg font-medium">Settings</h1>
+		{#if notice}{@render notice()}{/if}
+		{#each cards as card (card.id)}
+			{#if field}{@render field(card)}{:else}<SettingsCardPlaceholder
+					{card}
+					profile={card.id === 'avatar' && presentation?.name !== undefined
+						? { name: presentation.name, avatarUrl: presentation.avatarUrl ?? null }
+						: card.id === 'companyAvatar' && presentation?.companyName !== undefined
+							? { name: presentation.companyName, avatarUrl: presentation.companyAvatarUrl ?? null }
+							: undefined}
+				/>{/if}
+		{/each}
+	</div>
+</section>

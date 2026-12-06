@@ -1,12 +1,12 @@
-import type { DeepReadonly } from '../immutable';
-import { validateStorageArrays } from '../document/storage-limits';
+import type { DeepReadonly } from '../utils/immutable';
+import { validateStorageArrays } from '../document/source/storage-limits';
 import { PlaybookValidationError } from './validation-error';
 export { MAX_DOCUMENT_BLOCKS, MAX_PLAYBOOK_ITEM_BYTES, MAX_PLAYBOOK_ITEMS } from './limits';
 export { PlaybookValidationError } from './validation-error';
 
-import type { CompiledDocument } from '../document/compiled-document';
+import type { CompiledDocument } from '../document/compose/compiled-document';
 import { targetContainers } from '../document/ranges';
-import type { ValidationSourceFacts } from '../document/validation-source';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
 import { createChangeConflictChecker } from './conflicts';
 import type { ChangeStructure } from './structure';
 import { equalConcession } from './content';

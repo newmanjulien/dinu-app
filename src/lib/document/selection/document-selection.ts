@@ -6,15 +6,15 @@ import {
 	createSelectionInteraction,
 	isDocumentControl,
 	type CapturedNativeSelection
-} from './selection-gesture';
+} from './gesture';
 import {
 	SelectionSurface,
 	type DisplayExtent,
 	type DisplayPosition,
 	type SelectionValue
-} from './selection-surface';
-import type { SelectionCandidate } from './selection-model';
-import { sameSourceTarget } from '$lib/document/source-model';
+} from './surface';
+import type { SelectionCandidate } from './model';
+import { sameSourceTarget } from '$lib/document/source/source-model';
 
 export const SOURCE_SELECTION = 'document-source-selection';
 export const SELECTION_GESTURE = 'document-selection-gesture';

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import AuthButton from './AuthButton.svelte';
+	import FormButton from '../../ui/FormButton.svelte';
 
 	type Props = {
 		children: Snippet;
@@ -33,6 +33,6 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<AuthButton {type} {disabled} {onclick} aria-keyshortcuts={hotkey}>
+<FormButton {type} {disabled} {onclick} aria-keyshortcuts={hotkey}>
 	{@render children()}
-</AuthButton>
+</FormButton>

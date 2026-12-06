@@ -1,9 +1,9 @@
-import { contract, concessionsAfter, settle, waitForChoiceSave, fixture, show } from './fixtures';
+import { contract, concessionsAfter, settle, waitForChoiceSave, fixture, show } from './harnesses/fixtures';
 import { getFunctionName } from 'convex/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import { screen } from '../../support/navigation.svelte';
-import { rendering } from './rendering.svelte';
+import { rendering } from './harnesses/rendering.svelte';
 
 describe('route and editing lifetimes', () => {
 	it('shares contract readiness and stable document input across consumers', async () => {
@@ -152,7 +152,7 @@ describe('route and editing lifetimes', () => {
 				'Your contract was created, but we couldn’t open it'
 			);
 			expect(
-				f.client.mutation.mock.calls.filter(([ref]) => getFunctionName(ref) === 'contracts:create')
+				f.client.mutation.mock.calls.filter(([ref]) => getFunctionName(ref) === 'contracts/contracts:create')
 			).toHaveLength(1);
 			expect(screen.destination).toEqual({ kind: 'saved', id: 'contract-b' });
 			expect(f.owner.entries[0].attachments).toBe(2);

@@ -1,7 +1,7 @@
 <script lang="ts">
-	import AuthButton from './AuthButton.svelte';
+	import FormButton from '../../ui/FormButton.svelte';
 	import AuthStepFrame from './AuthStepFrame.svelte';
-	import AuthTextInput from './AuthTextInput.svelte';
+	import FormTextInput from '../../ui/FormTextInput.svelte';
 
 	type Props = {
 		email: string;
@@ -37,10 +37,10 @@
 			}
 		}}
 	>
-		<p class="m-0 text-sm leading-5 text-ink-muted">
+		<p class="text-sm leading-5 text-ink-muted">
 			We sent a code to {email}
 		</p>
-		<AuthTextInput
+		<FormTextInput
 			label="Verification code"
 			bind:value={code}
 			autocomplete="one-time-code"
@@ -49,11 +49,11 @@
 			autofocus
 		/>
 		{#if errorText}
-			<p role="alert" class="m-0 text-sm leading-5 text-danger">{errorText}</p>
+			<p role="alert" class="text-sm leading-5 text-danger">{errorText}</p>
 		{/if}
-		<AuthButton type="submit" disabled={!canSubmit}>
+		<FormButton type="submit" disabled={!canSubmit}>
 			{isSubmitting ? 'Checking…' : 'Continue'}
-		</AuthButton>
+		</FormButton>
 		<div class="flex items-center justify-between gap-3 text-[13px] leading-5">
 			{#if onChangeEmail}<button
 					type="button"

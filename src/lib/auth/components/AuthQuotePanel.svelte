@@ -32,7 +32,7 @@
 	></div>
 
 	<blockquote
-		class="font-editorial m-0 max-w-[560px] text-[clamp(22px,1.2vw,32px)] font-normal leading-[1.16] tracking-normal text-ink"
+		class="font-editorial max-w-[560px] text-[clamp(22px,1.2vw,32px)] leading-[1.16] text-ink"
 	>
 		"{quote.text}"
 	</blockquote>
@@ -41,15 +41,11 @@
 		<div
 			class="relative size-10 shrink-0 overflow-hidden rounded-full bg-canvas ring-1 ring-ink/10"
 		>
-			<img
-				src={quote.avatarSrc}
-				alt={quote.avatarAlt}
-				class="size-full rounded-full object-cover"
-			/>
+			<img src={quote.avatarSrc} alt={quote.avatarAlt} class="size-full object-cover" />
 		</div>
 		<div>
-			<p class="m-0 text-xs font-medium leading-[1.18] text-ink">{quote.personName}</p>
-			<p class="mt-1 mb-0 text-xs leading-[1.18] text-ink-muted">
+			<p class="text-xs font-medium leading-[1.18] text-ink">{quote.personName}</p>
+			<p class="mt-1 text-xs leading-[1.18] text-ink-muted">
 				{quote.personTitle}
 			</p>
 		</div>

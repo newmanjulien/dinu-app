@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { equivalentTerms, exportHtml } from '../../../src/lib/document/export/html';
+import { equivalentTerms, exportHtml } from '../../../src/lib/server/docx/export/html';
 
 it('preserves literal labels, tables, significant spaces and escaped legal wording in Quote terms', () => {
 	const html = exportHtml([

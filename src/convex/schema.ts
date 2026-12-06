@@ -1,70 +1,51 @@
 import { templateAudience, templateItem } from '../lib/playbook/validators';
-import { VALIDATION_CODEC_VERSION } from '../lib/document/validation-codec';
+import { VALIDATION_CODEC_VERSION } from '../lib/document/source/validation-codec';
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
-import { sourceBlock } from '../lib/document/source-validators';
-import { storedTemplateSource } from './templateSourceValidators';
-import { storedSetupIntake } from './templateSetupValidators';
-import { contractCleanupPhase } from './contractCleanupValidators';
-import {
-	storedContract,
-	storedContractHubspotAssociation,
-	contractBuyerRefresh
-} from './contractValidators';
-import { companyDeletion, deletedUser } from './deletionValidators';
-import { emailDelivery } from './emailValidators';
-import { storedInvitation } from './invitationValidators';
+import { sourceBlock } from '../lib/document/source/source-validators';
+import { storedTemplateSource } from './templates/lib/sourceValidators';
+import { companySetup } from './accounts/lib/setup';
+import { storedContract, contractBuyerRefresh } from './contracts/lib/validators';
+import { companyDeletionHold } from './accounts/lib/deletionValidators';
+import { cleanupJob, deletionTombstone } from './platform/lib/cleanupValidators';
+import { emailDelivery } from './email/lib/validators';
+import { storedInvitation } from './accounts/lib/invitationValidators';
 import {
 	hubspotLink,
 	hubspotConnection,
 	hubspotOAuthState,
 	hubspotEvent,
 	hubspotRemoval,
-	hubspotAccountRemoval
-} from './hubspotValidators';
-import { role } from './permissions';
-import { helpPreferences } from './accountViews';
-import { operationReceipt } from './operationReceiptValidators';
-import { storedWordExport } from './exportValidators';
-import { hubspotExportDelivery } from './hubspotExportDeliveryValidators';
-import { quoteInstallation, quotePush } from './hubspotQuoteValidators';
-import { buyerLink } from './buyerValidators';
-import { storedThread, storedMessage } from './discussionValidators';
-import {
-	activityQuotaKey,
-	discussionQuotaKey,
-	activityOpening,
-	activityReceipt
-} from './buyerActivityValidators';
-import { storedCsmAttempt } from './csmBookingValidators';
-import { storedMeetingPreparation } from './csmMeetingValidators';
-import { storedSetupAppointment } from './csmSetupValidators';
-import { storedEvidence } from './csmEvidenceValidators';
-import { storedErasureGuard } from './csmErasureGuardValidators';
-import { storedTemplateItem } from './playbookValidators';
+	hubspotLifecycle
+} from './hubspot/lib/validators';
+import { role } from './accounts/lib/permissions';
+import { helpPreferences } from './accounts/lib/views';
+import { legacyHelpPreferences } from './accounts/lib/preferences';
+import { operationReceipt } from './platform/lib/operationReceiptValidators';
+import { storedWordExport } from './exports/lib/validators';
+import { quotePush } from './hubspot/lib/quoteValidators';
+import { buyerLink } from './buyer/lib/validators';
+import { storedThread, storedMessage } from './discussions/lib/validators';
+import { discussionCleanupJob } from './discussions/lib/cleanupValidators';
+import { activityOpening, activityReceipt } from './buyer/lib/activityValidators';
+import { storedBooking } from './csm/lib/bookingValidators';
+import { storedAvailabilityCache } from './csm/lib/availability';
+import { storedTemplateItem } from './playbook/lib/validators';
+import { pendingUploadOwner } from './platform/lib/storage';
 
 /** Domain map: docs/data-model.md. Child company IDs support authorization and bounded cleanup. */
 export default defineSchema({
 	// HubSpot integration lifecycle and provider work.
-	hubspotLinkBlocks: defineTable({
-		companyId: v.id('company'),
-		contractId: v.id('savedContracts'),
-		generation: v.number()
-	})
-		.index('by_companyId', ['companyId'])
-		.index('by_contractId_and_generation', ['contractId', 'generation']),
-	hubspotQuoteInstallations: defineTable(quoteInstallation).index('by_companyId', ['companyId']),
 	hubspotQuotePushes: defineTable(quotePush)
 		.index('by_companyId', ['companyId'])
 		.index('by_contractId', ['contractId'])
+		.index('by_contractId_and_state', ['contractId', 'state'])
 		.index('by_canonicalKey_and_state', ['canonicalKey', 'state'])
 		.index('by_destination_connectionId', ['destination.connectionId'])
 		.index('by_state_and_dueAt', ['state', 'dueAt'])
-		.index('by_fileId', ['fileId'])
-		.index('by_payloadExpiresAt', ['payloadExpiresAt'])
-		.index('by_providerFailure_expiresAt', ['providerFailure.expiresAt']),
+		.index('by_payloadExpiresAt', ['payloadExpiresAt']),
 	hubspotCredentials: defineTable({
-		companyId: v.id('company'),
+		companyId: v.id('companies'),
 		connectionId: v.id('hubspotConnections'),
 		generation: v.number(),
 		accessToken: v.string(),
@@ -78,34 +59,9 @@ export default defineSchema({
 	hubspotConnections: defineTable(hubspotConnection)
 		.index('by_companyId', ['companyId'])
 		.index('by_accountId_and_status', ['accountId', 'status']),
-	hubspotJournal: defineTable({
-		name: v.literal('lifecycle'),
-		offset: v.optional(v.string()),
-		processingOffset: v.optional(v.string()),
-		position: v.number(),
-		checkedAt: v.number(),
-		claim: v.optional(v.string()),
-		leaseUntil: v.optional(v.number()),
-		diagnostic: v.optional(v.string())
-	}).index('by_name', ['name']),
-	hubspotPortalLifecycle: defineTable({
-		accountId: v.string(),
-		installedAt: v.optional(v.number()),
-		uninstalledAt: v.optional(v.number()),
-		diagnostic: v.optional(v.string())
-	}).index('by_accountId', ['accountId']),
-	// Version survives uninstall and rejects callbacks reserved before the removal.
-	hubspotLifecycles: defineTable({
-		companyId: v.id('company'),
-		version: v.number(),
-		removedAt: v.optional(v.number()),
-		removalId: v.optional(v.id('hubspotRemovals'))
-	}).index('by_companyId', ['companyId']),
 	hubspotRemovals: defineTable(hubspotRemoval)
 		.index('by_companyId', ['companyId'])
 		.index('by_connectionId', ['connectionId'])
-		.index('by_done_and_dueAt', ['done', 'dueAt']),
-	hubspotAccountRemovals: defineTable(hubspotAccountRemoval)
 		.index('by_accountId_and_blocking', ['accountId', 'blocking'])
 		.index('by_dueAt', ['dueAt']),
 	hubspotOAuthStates: defineTable(hubspotOAuthState)
@@ -118,21 +74,17 @@ export default defineSchema({
 		.index('by_destination_connectionId', ['destination.connectionId'])
 		.index('by_key', ['key'])
 		.index('by_status_and_dueAt', ['status', 'dueAt']),
-	// Flat operation replay receipts; contracts.create, hubspotDeals, and hubspotQuotes check
-	// receipts before contract existence. All receipts self-expire in 24h and are wiped on companyDeletion.
+	// INVARIANT: Creation retries cannot resurrect deleted entities. Template-item fences live
+	// for the company lifetime; other receipts expire after 24h, including after contract deletion.
 	operationReceipts: defineTable(operationReceipt)
 		.index('by_key', ['key'])
 		.index('by_companyId', ['companyId'])
+		.index('by_companyId_and_templateItem_renderKey', ['companyId', 'templateItem.renderKey'])
 		.index('by_expiresAt', ['expiresAt']),
-	hubspotExportDeliveries: defineTable(hubspotExportDelivery)
-		.index('by_companyId', ['companyId'])
-		.index('by_attemptId', ['attemptId'])
-		.index('by_destination_connectionId', ['destination.connectionId']),
 	wordExports: defineTable(storedWordExport)
 		.index('by_contractId', ['contractId'])
 		.index('by_companyId', ['companyId'])
 		.index('by_key', ['key'])
-		.index('by_fileId', ['fileId'])
 		.index('by_expiresAt', ['expiresAt']),
 
 	// Accounts and companies
@@ -147,105 +99,61 @@ export default defineSchema({
 	})
 		.index('by_identity', ['identity'])
 		.index('by_email', ['email'])
-		.index('by_issuer_and_clerkId', ['issuer', 'clerkId'])
-		.index('by_avatarId', ['avatarId']),
-	profileUiPreferences: defineTable({
+		.index('by_issuer_and_clerkId', ['issuer', 'clerkId']),
+	// INVARIANT: Personal preferences follow the profile and stay out of shared account reads.
+	userPreferences: defineTable({
 		profileId: v.id('profiles'),
-		helpPreferences
+		// TEMPORARY(help-preferences-rename): narrow to `helpPreferences` after the migration.
+		helpPreferences: v.union(helpPreferences, legacyHelpPreferences),
+		supportWidgetCollapsed: v.boolean()
 	}).index('by_profileId', ['profileId']),
 	// A missing owner permits operator recovery; a missing templateSource means setup is incomplete.
-	company: defineTable({
+	companies: defineTable({
+		hubspot: v.optional(hubspotLifecycle),
 		ownerProfileId: v.optional(v.id('profiles')),
 		approvalEmail: v.optional(v.string()),
 		name: v.string(),
 		avatarId: v.optional(v.id('_storage')),
 		templateSourceId: v.optional(v.id('templateSources')),
 		hasRepInstructions: v.boolean(),
-		templateSourceFingerprint: v.optional(v.string()),
-		deletion: v.optional(
-			v.object({
-				status: v.union(v.literal('deleting'), v.literal('cleaning')),
-				inFlight: v.boolean(),
-				issuer: v.string(),
-				clerkId: v.string()
-			})
-		)
+		setup: v.optional(companySetup),
+		deletion: v.optional(companyDeletionHold)
 	})
 		.index('by_ownerProfileId', ['ownerProfileId'])
-		.index('by_avatarId', ['avatarId']),
+		.index('by_deletion_issuer_and_deletion_clerkId', ['deletion.issuer', 'deletion.clerkId'])
+		.index('by_deletion_status_and_deletion_requestedAt', [
+			'deletion.status',
+			'deletion.requestedAt'
+		]),
 	// One membership per profile, enforced by the indexed transactional join. Role belongs here.
 	memberships: defineTable({
 		profileId: v.id('profiles'),
-		companyId: v.id('company'),
-		role
+		companyId: v.id('companies'),
+		role,
+		setupCompletedAt: v.optional(v.number())
 	})
 		.index('by_profileId', ['profileId'])
 		.index('by_companyId', ['companyId']),
-	membershipSetupState: defineTable({
-		membershipId: v.id('memberships'),
-		setupCompletedAt: v.optional(v.number())
-	}).index('by_membershipId', ['membershipId']),
-	companySetupState: defineTable({
-		companyId: v.id('company'),
-		pendingTemplateSourceId: v.optional(v.id('templateSources')),
-		colleaguesInvitedAt: v.optional(v.number()),
-		setupAppointmentId: v.optional(v.id('csmSetupAppointments')),
-		setupIntake: v.optional(storedSetupIntake)
-	}).index('by_companyId', ['companyId']),
-	membershipUiPreferences: defineTable({
-		membershipId: v.id('memberships'),
-		supportWidgetCollapsed: v.boolean()
-	}).index('by_membershipId', ['membershipId']),
-	csmErasedInitialGuards: defineTable(storedErasureGuard)
-		.index('by_companyId_and_blocking', ['companyId', 'blocking'])
-		.index('by_dispatchId', ['dispatchId'])
-		.index('by_observeAt', ['observeAt']),
-	csmWebhookEvidence: defineTable(storedEvidence)
-		.index('by_identity', ['identity'])
-		.index('by_dueAt', ['dueAt'])
-		.index('by_completedAt', ['completedAt'])
-		.index('by_attemptId_and_state', ['attemptId', 'state'])
-		.index('by_appointmentId_and_state_and_evidenceGeneration', [
-			'appointmentId',
-			'state',
-			'evidenceGeneration'
-		])
-		.index('by_companyId', ['companyId'])
+	// INVARIANT: Setup is company-scoped; support is profile-scoped. Active lookups include status.
+	csmBookings: defineTable(storedBooking)
+		.index('by_companyId_and_mode_and_status', ['companyId', 'mode', 'status'])
+		.index('by_profileId_and_mode_and_status', ['profileId', 'mode', 'status'])
+		.index('by_companyId_and_mode', ['companyId', 'mode'])
+		.index('by_calUid', ['calUid'])
+		.index('by_operationId', ['operationId'])
 		.index('by_profileId', ['profileId']),
-	csmSetupAppointments: defineTable(storedSetupAppointment)
-		.index('by_attemptId', ['attemptId'])
-		.index('by_anchorUid', ['anchorUid'])
-		.index('by_currentUid', ['currentUid'])
-		.index('by_companyId_and_selection_and_sortAt_and_anchorUid', [
-			'companyId',
-			'selection',
-			'sortAt',
-			'anchorUid'
-		])
-		.index('by_profileId', ['profileId'])
-		.index('by_repairAt', ['repairAt']),
-	csmMeetingPreparations: defineTable(storedMeetingPreparation)
-		.index('by_dueAt', ['dueAt'])
-		.index('by_uid', ['uid'])
-		.index('by_companyId', ['companyId'])
-		.index('by_profileId', ['profileId'])
-		.index('by_state', ['state']),
-	csmBookingAttempts: defineTable(storedCsmAttempt)
-		.index('by_companyId_and_mode_and_state', ['companyId', 'mode', 'state'])
-		.index('by_membershipId_and_operationId', ['membershipId', 'operationId'])
-		.index('by_membershipId_and_state_and_confirmation', ['membershipId', 'state', 'confirmation'])
-		.index('by_membershipId_and_state_and_format', ['membershipId', 'state', 'format'])
-		.index('by_profileId', ['profileId'])
-		.index('by_recoveryDue', ['recoveryDue']),
-	companyInvitations: defineTable(storedInvitation)
-		.index('by_normalizedEmail_and_status_and_expired_and_expiresAt', [
+	// INVARIANT: One UTC calendar cache; generation-fenced refreshes never publish after lease loss.
+	calAvailabilityCache: defineTable(storedAvailabilityCache).index('by_key', ['key']),
+	// INVARIANT: Raw invitation tokens never enter durable work; expiry is materialized, not queried from time.
+	invitations: defineTable(storedInvitation)
+		.index('by_normalizedEmail_and_status_and_expiresAt', [
 			'normalizedEmail',
 			'status',
-			'expired',
 			'expiresAt'
 		])
+		.index('by_status_and_expiresAt', ['status', 'expiresAt'])
+		.index('by_deliveryStatus_and_deliveryStartedAt', ['deliveryStatus', 'deliveryStartedAt'])
 		.index('by_companyId_and_status', ['companyId', 'status'])
-		.index('by_companyId_and_deliveryStatus', ['companyId', 'deliveryStatus'])
 		.index('by_companyId_and_normalizedEmail_and_status', [
 			'companyId',
 			'normalizedEmail',
@@ -256,10 +164,9 @@ export default defineSchema({
 	// Template authoring and captured history
 	templateSources: defineTable(storedTemplateSource)
 		.index('by_companyId_and_state', ['companyId', 'state'])
-		.index('by_state_and_expiresAt', ['state', 'expiresAt'])
-		.index('by_originalFileId', ['originalFileId']),
+		.index('by_state_and_expiresAt', ['state', 'expiresAt']),
 	templateSourceChunks: defineTable({
-		companyId: v.id('company'),
+		companyId: v.id('companies'),
 		templateSourceId: v.id('templateSources'),
 		order: v.number(),
 		firstBlock: v.number(),
@@ -270,7 +177,7 @@ export default defineSchema({
 		'order'
 	]),
 	templateSourceCertificates: defineTable({
-		companyId: v.id('company'),
+		companyId: v.id('companies'),
 		templateSourceId: v.id('templateSources'),
 		format: v.number(),
 		fingerprint: v.string(),
@@ -280,7 +187,7 @@ export default defineSchema({
 		readBytes: v.number()
 	}).index('by_companyId_and_templateSourceId', ['companyId', 'templateSourceId']),
 	templateSourceValidationChunks: defineTable({
-		companyId: v.id('company'),
+		companyId: v.id('companies'),
 		templateSourceId: v.id('templateSources'),
 		order: v.number(),
 		data: v.bytes()
@@ -295,18 +202,15 @@ export default defineSchema({
 	]),
 	// Historical item IDs remain valid after the live item is deleted.
 	playbookItemRevisions: defineTable({
-		companyId: v.id('company'),
-		itemId: v.id('playbookItems'),
+		companyId: v.id('companies'),
 		itemCreatedAt: v.number(),
 		contentRevision: v.number(),
 		body: templateItem,
-		lastOperation: v.optional(v.object({ id: v.string(), callerId: v.id('profiles') })),
-		renderKey: v.string(),
 		// A mutable template version owns these revisions until a contract freezes it.
 		mutableVersionId: v.optional(v.id('templateVersions'))
 	}).index('by_companyId', ['companyId']),
 	templateVersions: defineTable({
-		companyId: v.id('company'),
+		companyId: v.id('companies'),
 		templateSourceId: v.id('templateSources'),
 		items: v.array(
 			v.object({
@@ -321,104 +225,80 @@ export default defineSchema({
 		// Derived admission accounting, maintained atomically when saving the version.
 		blockCount: v.number(),
 		itemCount: v.number(),
-		snapshotBytes: v.number(),
-		contentReadBytes: v.number(),
-		headReadBytes: v.number(),
-		structureResultBytes: v.number(),
+		// Exact sum of UTF-8 JSON historical item projections, without array punctuation.
+		revisionBytes: v.number(),
 		authoringGeneration: v.number(),
 		structuralGeneration: v.number(),
 		validation: v.object({
 			format: v.union(v.literal(0), v.literal(VALIDATION_CODEC_VERSION)),
 			fingerprint: v.string()
 		})
-	}).index('by_companyId', ['companyId']),
+	})
+		.index('by_companyId', ['companyId'])
+		.index('by_validation_format', ['validation.format']),
 
 	// One pointer per company, enforced by the template version writer.
 	currentTemplate: defineTable({
-		companyId: v.id('company'),
+		companyId: v.id('companies'),
 		versionId: v.id('templateVersions')
 	}).index('by_companyId', ['companyId']),
-	// Survives item deletion: retry must never recreate a deleted item.
-	playbookItemCreationReceipts: defineTable({
-		companyId: v.id('company'),
-		renderKey: v.string(),
-		operationId: v.string(),
-		itemId: v.id('playbookItems')
-	})
-		.index('by_operationId', ['operationId'])
-		.index('by_companyId_and_renderKey', ['companyId', 'renderKey']),
-
 	// Permanent buyer link with auto-synced approved-concessions view.
 	buyerLinks: defineTable(buyerLink)
 		.index('by_token', ['token'])
-		.index('by_contractId', ['contractId'])
-		.index('by_companyId', ['companyId']),
+		.index('by_contractId', ['contractId']),
 	buyerActivityOpenings: defineTable(activityOpening)
 		.index('by_contractId_and_openingId', ['contractId', 'openingId'])
 		.index('by_contractId_and_visitId_and_expiresAt', ['contractId', 'visitId', 'expiresAt'])
-		.index('by_contractId_and_browserId_and_profileId_and_acceptedAt', [
+		.index('by_contractId_and_visitorKey_and_profileId_and_acceptedAt', [
 			'contractId',
-			'browserId',
+			'visitorKey',
 			'profileId',
 			'acceptedAt'
 		])
 		.index('by_contractId_and_profileId_and_acceptedAt', ['contractId', 'profileId', 'acceptedAt'])
 		.index('by_profileId', ['profileId'])
-		.index('by_expiresAt', ['expiresAt'])
-		.index('by_companyId', ['companyId']),
+		.index('by_expiresAt', ['expiresAt']),
 	buyerActivityReceipts: defineTable(activityReceipt)
 		.index('by_contractId_and_eventId', ['contractId', 'eventId'])
 		.index('by_openingId_and_itemId', ['openingId', 'itemId'])
-		.index('by_expiresAt', ['expiresAt'])
-		.index('by_companyId', ['companyId']),
-	buyerActivityCounters: defineTable({
-		companyId: v.id('company'),
-		contractId: v.id('savedContracts'),
-		nextVisitorNumber: v.number()
-	})
-		.index('by_contractId', ['contractId'])
-		.index('by_companyId', ['companyId']),
-	discussionQuotaKeys: defineTable(discussionQuotaKey)
-		.index('by_name_and_key', ['name', 'key'])
-		.index('by_expiresAt', ['expiresAt'])
-		.index('by_contractId', ['contractId'])
-		.index('by_companyId', ['companyId']),
-	buyerActivityQuotaKeys: defineTable(activityQuotaKey)
-		.index('by_name_and_key', ['name', 'key'])
-		.index('by_expiresAt', ['expiresAt'])
-		.index('by_companyId', ['companyId'])
-		.index('by_contractId', ['contractId']),
-	discussionThreads: defineTable(storedThread)
-		.index('by_contractId', ['contractId'])
-		.index('by_contractId_and_hasUnread', ['contractId', 'hasUnread'])
-		.index('by_companyId', ['companyId']),
-	discussionCapacity: defineTable({
-		companyId: v.id('company'),
-		contractId: v.id('savedContracts'),
+		.index('by_expiresAt', ['expiresAt']),
+	// INVARIANT: Counter writes never invalidate cards or saved intent; retain zero counts until erasure.
+	contractCounters: defineTable({
+		companyId: v.id('companies'),
+		contractId: v.id('contracts'),
+		nextVisitorNumber: v.number(),
 		threads: v.number(),
 		messages: v.number(),
 		bytes: v.number()
-	})
+	}).index('by_contractId', ['contractId']),
+	discussionThreads: defineTable(storedThread)
 		.index('by_contractId', ['contractId'])
-		.index('by_companyId', ['companyId']),
+		.index('by_contractId_and_contentRevision', ['contractId', 'contentRevision'])
+		.index('by_contractId_and_hasUnread', ['contractId', 'hasUnread']),
 	discussionMessages: defineTable(storedMessage)
 		.index('by_threadId_and_reply', ['threadId', 'reply'])
+		.index('by_contractId', ['contractId']),
+	// INVARIANT: Budget exhaustion retains scan/message progress independently of scheduler success.
+	discussionCleanupJobs: defineTable(discussionCleanupJob)
 		.index('by_contractId', ['contractId'])
-		.index('by_companyId', ['companyId']),
+		.index('by_dueAt', ['dueAt']),
 
 	// Contracts
-	savedContracts: defineTable(storedContract).index('by_companyId', ['companyId']),
-	contractHubspotAssociations: defineTable(storedContractHubspotAssociation)
-		.index('by_contractId', ['contractId'])
-		.index('by_companyId_and_connectionId_and_dealId', ['companyId', 'connectionId', 'dealId']),
-	contractBuyerRefreshes: defineTable(contractBuyerRefresh)
-		.index('by_contractId', ['contractId'])
-		.index('by_companyId', ['companyId']),
-	// Derived by contractDirectory.writeDirectory; one row per contract.
+	contracts: defineTable(storedContract)
+		.index('by_companyId', ['companyId'])
+		.index('by_companyId_and_hubspot_connectionId_and_hubspot_dealId', [
+			'companyId',
+			'hubspot.connectionId',
+			'hubspot.dealId'
+		]),
+	contractBuyerRefreshes: defineTable(contractBuyerRefresh).index('by_contractId', ['contractId']),
+	// INVARIANT: Separate ~300 B cards avoid full concessions/review reads and buyer-comment vs. rep-save OCC.
+	// Approval requests/completion and Quote commits write no cards; unread flips never write contracts.
+	// Buyer-name refreshes do not change cards, preserving contracts.home subscriptions.
 	contractDirectory: defineTable({
-		contractId: v.id('savedContracts'),
+		contractId: v.id('contracts'),
 		templateVersionId: v.id('templateVersions'),
-		companyId: v.id('company'),
+		companyId: v.id('companies'),
 		creatorId: v.id('profiles'),
 		hubspot: v.optional(hubspotLink),
 		title: v.string(),
@@ -441,49 +321,31 @@ export default defineSchema({
 			searchField: 'title',
 			filterFields: ['companyId']
 		}),
-	contractCleanups: defineTable({
-		companyId: v.id('company'),
-		contractId: v.id('savedContracts'),
-		phase: contractCleanupPhase,
-		cursor: v.optional(v.string()),
-		waitingDueAt: v.optional(v.number()),
-		generation: v.number(),
-		jobId: v.optional(v.id('_scheduled_functions'))
-	})
-		.index('by_contractId', ['contractId'])
-		.index('by_companyId', ['companyId']),
 
-	// Email delivery
+	// INVARIANT: Contract-only mail; work/attempt fences prevent callback replay, uncertainty never auto-resends.
 	emailDeliveries: defineTable(emailDelivery)
 		.index('by_companyId', ['companyId'])
 		.index('by_contractId', ['contractId'])
-		.index('by_state_kind_and_event_kind_and_state_retryable_and_attempt', [
-			'state.kind',
-			'event.kind',
-			'state.retryable',
-			'attempt'
-		])
-		.index('by_state_kind_and_event_kind_and_state_retryEligible', [
-			'state.kind',
-			'event.kind',
-			'state.retryEligible'
-		]),
+		.index('by_state_kind_and_dueAt', ['state.kind', 'dueAt']),
 
 	// Account and storage maintenance
-	deletedUsers: defineTable(deletedUser)
-		.index('by_issuer_and_clerkId', ['issuer', 'clerkId'])
-		.index('by_profileId', ['profileId'])
-		.index('by_complete', ['complete']),
-	companyDeletions: defineTable(companyDeletion)
-		.index('by_companyId', ['companyId'])
-		.index('by_issuer_and_clerkId', ['issuer', 'clerkId'])
-		.index('by_status_and_requestedAt', ['status', 'requestedAt']),
-	fileSweeps: defineTable({
-		kind: v.literal('storage-orphans'),
-		completedThrough: v.union(v.number(), v.null()),
-		active: v.union(
-			v.object({ cutoff: v.number(), cursor: v.union(v.string(), v.null()) }),
-			v.null()
-		)
-	}).index('by_kind', ['kind'])
+	// INVARIANT: Active deletion work is durable, generation fenced and independently recoverable.
+	cleanupJobs: defineTable(cleanupJob)
+		.index('by_contractId', ['contractId'])
+		.index('by_companyId_and_kind', ['companyId', 'kind'])
+		.index('by_tombstoneId', ['tombstoneId'])
+		.index('by_dueAt', ['dueAt']),
+	deletionTombstones: defineTable(deletionTombstone)
+		.index('by_kind_and_key', ['kind', 'key'])
+		.index('by_recoveryCompanyId', ['recoveryCompanyId']),
+	// INVARIANT: Commit consumes the claim atomically; adopted files have one lifecycle owner.
+	pendingUploads: defineTable({
+		fileId: v.id('_storage'),
+		expiresAt: v.number(),
+		owner: pendingUploadOwner
+	})
+		.index('by_fileId', ['fileId'])
+		.index('by_expiresAt', ['expiresAt'])
+		.index('by_owner_companyId', ['owner.companyId'])
+		.index('by_owner_profileId', ['owner.profileId'])
 });

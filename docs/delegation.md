@@ -1,337 +1,165 @@
 # CSM setup and support calls
 
-One Lifebuoy **support** widget appears for admins on the Contracts cards page,
-the new-contract page, Integrations (including detail pages), and the
-template setup route (`/template/setup`). Reps have no support widget or booking access. Support is hidden
-inside template editors (`/template` and `/template/buyers`), saved
-contract editors, on public buyer links, Settings, Manage team, and contract
-settings. Admins can book support immediately, before uploading
-a template or booking any earlier call. Ordinary help uses `support`; initial
-required booking uses `setup` in the inline setup calendar. Exact-target
-rescheduling opens the setup-replacement modal. A support booking never qualifies
-as the required setup booking.
+Admins book the required setup call inline on `/template/setup`. Support booking
+becomes available once the company's template is released; it never qualifies
+as a setup call. Reps have no booking controls. The support widget appears on
+Contracts cards, new-contract and Integrations routes, and stays hidden in
+saved-contract/template editors, buyer links, Settings and team management.
 
-The support dialog host only mounts for admins. All client booking APIs, including
-availability and receipt/status reads, require admin access. Queued sends recheck the admin role before creating a provider booking.
-The instructional document Help walkthrough remains available to reps and buyers.
+The app uses its existing time-list controls, IANA timezone labels and inline
+Tailwind styles. Selecting a time reveals **Book**; only that button submits.
+There is no attendee form. Cal owns invitations, Google Meet and the cancellation
+and reschedule links in invitations. Onboarding and routine navigation do not
+open the support dialog. Success stays visible until Close, which restores focus.
 
-During setup, the launcher, temporary embedded video, and scheduling explanation
-differ by section. `supportSection` in `csm-support.ts`
-maps `/template/setup` to `template-setup` help. `/template` and
-`/template/buyers` hide the support widget, while `/contracts/new` uses
-contract help. Videos show an
-app-controlled poster until Play is activated, then load a player with controls
-and request playback. `csm-support.ts` owns this content and section resolution.
-`WorkspaceShell` owns the single dialog host. Opening freezes its content; route
-or role changes close it, while completing setup takes effect on the next opening.
-Booking success keeps the confirmation, collapses the launcher, and restores focus
-on close. Support can be booked again after an earlier attempt settles.
+## Backend ownership and admission
 
-Setup uses one workspace-owned `accounts.setupHints` subscription shared with the
-setup prompt. Both roles require a template, instructions, a contract they
-created, and then a buyer link. The “Create link” action creates and copies a link
-for the member’s latest own contract. Any buyer link created by the member, or an
-existing link for their latest contract, satisfies the buyer-link step regardless
-of where it was created or whether copying succeeded. Admins continue by installing
-an integration and inviting colleagues. `accounts.completeSetup` authenticates the
-membership and rechecks all facts before recording optional
-`membershipSetupState.setupCompletedAt`. Completion is
-sticky per membership across visits and devices; later deletions/disconnections
-do not restart setup. Existing eligible memberships are detected on their next
-workspace visit. Unknown or failed reads never count as completed. After completion,
-the prompt disappears and admins see a support calendar across
-supported sections, without a video.
+`src/convex/csm/bookings.ts` owns endpoints; `csm/lib/` owns validators and helpers.
+The two tables are `csmBookings` and singleton `calAvailabilityCache`.
 
-Onboarding only navigates to the workspace. Initial setup renders Julien's
-introduction and the setup calendar inline. Help starts collapsed, including when
-browser storage is unavailable. Onboarding, upload completion, ordinary visits,
-joining an existing company, and setup completion never auto-open the modal.
+`book({membershipId, mode, operationId, start, timeZone})` authenticates the current
+admin membership and returns `{bookingId, operationId}`. Exact operation replay
+precedes new-work eligibility and never repeats a provider POST. Its receipt is
+private to the booking's profile and company. Setup admission is company-scoped;
+support admission is profile-scoped, so Admin A does not block Admin B.
 
-## Calendar and loading
+New admission checks indexed `scheduled` and `submitting` ranges. Confirmed calls
+have priority over unresolved work. A provider reschedule can restore a cancelled
+booking during a retry; reads select a bounded indexed row rather than assuming
+that externally restored facts are unique. The sender rechecks this admission
+before POST. If a retry has already dispatched when a provider restores another
+booking, both provider facts remain recorded; the app does not claim cross-service
+atomicity or silently cancel either invitation.
 
-`CsmBooking.svelte` renders a local Svelte month grid and daily times using the
-app's typography, controls and tokens. Selecting a time reveals **Book** beside it.
-Only Book submits; no attendee form or external booking fallback is presented.
-The backend derives the attendee from the verified identity and stored profile,
-using an email-derived nonempty name if the profile name is blank. Cal still owns
-availability, calendar invitations, conferencing, and the cancellation/reschedule
-links in invitations. The current event uses Google Meet, so the app says **video
-call** rather than promising Zoom. Configure Zoom on the Cal event to change the
-actual provider; the app never manufactures a meeting URL.
+Statuses are `submitting`, `scheduled`, `completed`, `cancelled` and `failed`.
+A UID/end-fenced scheduled mutation changes a past scheduled call to `completed`.
+It cannot expire a rescheduled successor. Completed support stops blocking new
+support; completed setup continues to qualify intake, upload and release.
 
-The picker supports IANA timezones, 12-hour display, DST offset labels for repeated
-times, roving date focus, arrow/week/month/year keyboard navigation and unavailable
-date context. Available dates are selectable with Enter/Space. Slots are ordinary
-buttons, with Book next in tab order. The calendar reserves six rows, uses two
-columns when space permits and stacks on smaller screens. The modal owns scrolling.
+Every `templates.setup.status` variant includes shared `progress` and a
+caller-private `receipt`; optional `bookingId` binds an exact private receipt.
+Other admins see shared setup progress without private operation details.
+Support uses `csm.bookings.current({mode, bookingId?})`. Client binding generations
+reject late responses after a new operation, transport change or disposal. Only
+live query results publish receipt state; mutation responses bind IDs.
 
-`WorkspaceShell` owns one in-memory availability resource for the live session,
-transport, profile, membership and company. The widget still mounts after primary
-content success or terminal-error paint on a supported section. Primary paint is recorded even before the widget is eligible. Modal code
-imports share one promise; warming never mounts a hidden picker.
+## Availability and picker lifetime
 
-`csm-preload.svelte.ts` coordinates modal code, availability, the configured video
-poster and optional video connection preparation. Each resource keeps its own
-lifetime; readiness or failure of one never gates another. Explicit widget
-preparation or an admitted modal opening requests warming. When that content has
-a video, the host prepares its poster with high priority, independently of calendar
-warming. The visible inline setup calendar reads through the same availability
-resource under its current booking admission; it does not need a help interaction.
+`cachedAvailability({})` requires a verified identity and returns
+`{status, duration, minimumBookingNotice, slots, slotsFetchedAt, refreshing}`
+(`status: 'ready' | 'cold' | 'unavailable'`) without reading the clock or contacting
+Cal. This read also supports onboarding before company creation.
+`refreshAvailability({})` returns `null`; reactive cache updates deliver times.
 
-Calendar reads and modal preparation use these boundaries, after primary paint:
+The cache uses one configured event/organizer scope, a 30-minute configuration
+TTL, two-minute slot TTL and a 60-second refresh lease. A monotonic generation
+fences late owners. A scheduled expiry clears abandoned leases. Configuration
+is fetched before UTC slots, extracts `minimumBookingNotice` (minutes), and uses
+complete dates covering the rolling 48-hour start window. Strict instants,
+minimum booking notice and duration are checked before deduplication; storage
+holds at most 6,000 slots. Failures retain previously successful data.
 
-| Trigger                               | Policy                                                                                                                                                                                                                                              |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Visible inline setup calendar         | Read the current setup mode/month/timezone through the shared resource when live receipt and booking admission permit it. Exact replacement reads wait for live appointment status.                                                                 |
-| Explicit small→large widget expansion | Warm support before the focus continuation, without waiting.                                                                                                                                                                                        |
-| Launcher hover or focus               | Warm support code and missing/expired times, and request a video connection hint when the current section has a video.                                                                                                                              |
-| Modal opening                         | The admitted frame prepares code and the video connection and starts or joins the frozen mode/month/timezone read before the body or receipt loads. Mobile direct-open follows this path. Replacement reads still wait for live appointment status. |
+Booking and webhook mutations prune occupied slots and invalidate freshness in
+the same transaction. `refreshRequested` coalesces notifications both before
+an action claims its lease and while a read is running. An invalidated response
+cannot publish; release/expiry schedules one follow-up. Public and background
+refreshes share this ownership and cannot invalidate each other just by joining.
 
-Help has no unsolicited route or restored-state preload. A Map keyed by mode,
-replacement purpose/appointment/UID, month and exact timezone retains pending requests and ready results (including
-empty months) for two minutes after completion, with at most eight entries in
-access order. Inline calendars, explicit preparation, opening, closing and same-owner
-navigation share this resource; A → B → A reuses fresh/pending A. There is no
-polling, persistence, adjacent-month preload or server cache. Expired, failed and
-unavailable reads evict; Retry, submission, changed unresolved/failed receipts,
-conflicts and booking success invalidate. Ordinary month/timezone changes retain
-other entries. Elapsed starts are filtered on consumption without mutating cached
-snapshots and checked again on submit.
+The session-scoped reactive store (`src/lib/csm/availability.ts`, wrapped for Svelte 5
+in `src/lib/csm/state/availability.svelte.ts`) holds zero Convex subscriptions while idle. Consumers (`OnboardingFlow`,
+`CsmWidget`, `CsmBooking`) acquire leases while active to subscribe to
+`cachedAvailability`, trigger `refreshAvailability` whenever the cache is cold
+or older than 45 seconds (including on tab visibility return), and retain the
+last ready UTC snapshot in memory for two minutes after the last consumer
+detaches. Timezone changes re-group UTC slots locally with zero network calls;
+background SWR updates preserve a still-valid `selectedSlot`; client clocks and
+backend mutations enforce `minimumBookingNotice` and drop starts at the notice
+boundary.
 
-Each visible waiter keeps its own deadline; cancellation does not cancel accepted
-server work or stop it warming the same live owner's cache. Entry identity and
-live ownership prevent late reinsertion after invalidation, eviction or replacement.
-Unsafe session, deletion, lost eligibility, ownership replacement and shell teardown
-dispose the resource. Closing and route changes release UI subscriptions/deadlines.
+## Sending and recovery
 
-Expansion, launcher hover/focus and modal opening request one browser preconnect
-hint to the privacy-enhanced YouTube origin when that content has a video. The
-coordinator resets the hint on changed ownership or teardown. Preconnect is best
-effort; it never mounts a hidden player or waits for a connection. The inline setup
-calendar does not request support-video preparation.
+`sendClaimedAt` records exclusive sender ownership before configuration, not a
+provider dispatch timestamp. A claim is never replayed. An unclaimed-job watchdog
+and a watchdog relative to the actual claim cover delayed and terminated senders.
+Normal reconciliation waits for the one-minute sender grace period so a routine
+revisit cannot invalidate configuration or an in-flight POST.
 
-Each configured video has an app-controlled `poster` URL alongside its ID and title
-in `csm-support.ts`; the temporary local SVG can be replaced per section. The modal
-immediately renders that image and a keyboard-accessible Play button at a fixed
-16:9 size, independently of booking-code and calendar readiness. A detached `Image`
-loads the poster early with high priority, using the same URL and browser cache as
-the visible image without a preload hint's immediate-use expectation. Image loading or failure never
-blocks Play or calendar work. Activating Play replaces the image with a
-privacy-enhanced YouTube iframe, transfers focus to it and requests playback. No
-player is mounted before activation. Closing the dialog, completing a booking,
-navigation or changed ownership removes the player; reopening returns to the
-poster. An already-open dialog keeps its frozen content when setup completes.
-Completed-setup support has no video. Poster preparation resets on ownership changes
-or teardown; provider connection warming remains best effort and independent.
+The sender uses cached native Google Meet configuration or fetches it once, then
+makes one create POST without a slots preflight or conferencing PATCH. Provider
+quota admission precedes the final membership, profile, revision and booking
+admission check. A transferred owner cannot dispatch with the old captured
+attendee. Blank profile names use an email-derived fallback. Confirmation checks
+scope, signed association, attendee, requested start and duration.
 
-Fresh times can appear immediately while the live receipt subscription is pending,
-but date/month/timezone/slot/booking interaction requires a usable current receipt.
-Receipt failure blocks booking with Retry; unresolved and success states take
-precedence over the calendar. An owner-local advisory unresolved hint suppresses
-speculative data reads after submitting or observing queued/submitting/unknown
-work, including reopen. It never replaces the fresh receipt subscription: only an
-accepted usable null/failed observation resumes reads; booked clears into success.
-Ignored observations and status timeouts cannot clear it. The first unseen
-unresolved receipt may still race one speculative read.
+Endpoint versions are configuration `2026-06-12`, slots `2024-09-04`,
+create/direct read `2026-02-25`, and list `2026-05-01`. All requests share Cal's
+80/minute, capacity-12 limiter. Requests and responses have time/byte limits;
+diagnostics exclude raw bodies, credentials, URLs and attendee evidence.
 
-The two-minute/eight-entry policy is an initial bound, not a measured optimum.
-Visible calendars and explicit help preparation may spend provider quota even if
-the user never books. Starting work without awaiting it does not reserve quota;
-achieved latency and real provider behavior require separate measurement.
+A pre-dispatch failure or definitive HTTP 4xx rejection (except 429) fails the
+operation and releases admission: slot/notice/past 400s fail as `conflict` and
+queue an availability refresh, active-booking limits fail as `limit`, and other
+4xx responses fail as `unavailable`. A dispatched transport failure, timeout,
+429, 5xx or malformed 2xx response stays `submitting` with `error: uncertain`,
+followed by one bounded GET-only reconciliation attempt. Empty, ambiguous or
+failed GETs before the requested `start` do not prove noncreation and never
+authorize another POST. Once `start` passes, a scheduled background check (or
+manual check) that observes a clean, non-truncated empty provider list expires
+`submitting` to `failed` (`error: expired`) so unresolved rows cannot deadlock
+setup permanently.
 
-## Setup-call bar
+`reconcileBooking` is private-owner authorized; `reconcileSetupBooking` is
+company-admin authorized and requested on `/template/setup` admission/return
+(background) or explicit status check (`manual: true`). Background
+reconciliation uses a five-minute throttle; explicit manual status checks use a
+separate 15-second cooldown (so post-send recovery does not silently block user
+clicks) and return `'settled' | 'expired' | 'unchanged' | 'throttled'` for
+inline UI feedback. Known UIDs use a direct GET and at most one linked successor
+GET; unbound creation uses one 100-record bounded list with exact signed
+association. Cancelled/completed rows can reconcile a linked successor after a
+missed reschedule webhook. Commits check local revision, UID linkage and
+same-UID provider time.
 
-The existing viewer response supplies admin-only `company.setupCall`: a coherent
-scheduled or cancelled fact with start/end, or null. The header uses this response
-and existing route/session/company restrictions; it has no separate status
-subscription or unknown-status bar. Confirmed facts survive failed refreshes,
-pending successors and webhook hints. Scheduled reminders end at the confirmed
-call end, including after sleep; accepted setup qualification survives. Cancellation
-persists until confirmed rebooking or template release. Only cancellation offers
-Reschedule, opening the existing exact-target setup calendar. Support never
-qualifies as setup or changes the reminder. See [assisted setup](assisted-template-setup.md).
+## Webhooks, deletion and configuration
 
-### Shared setup recovery and replacement
+`POST /cal/webhook` verifies the HMAC of bounded UTF-8 body bytes using
+`x-cal-signature-256`, validates strict instants and the configured numeric event
+and organizer, then commits one mutation. Invalid UTF-8 is rejected without
+rewriting signed bytes. Supported events are `BOOKING_CREATED`,
+`BOOKING_RESCHEDULED` and `BOOKING_CANCELLED`. Valid scoped events invalidate
+availability even when no local booking is associated.
 
-Initial setup and exact cancelled-appointment replacement use the same sanitized
-`csmBookings:setupStatus` / `checkSetup` contract. Current eligible company admins
-see ready/in-progress/uncertain/completed/unavailable. Only the original owner
-receives a private attempt locator; colleagues receive no operation, attendee,
-calendar fields, signed reference or receipt. A colleague can request GET-only
-recovery using the original attempt's immutable attendee proof, including after
-its creator loses membership. Support keeps private receipt recovery.
+An existing UID or immutable signed booking metadata associates a row. Only a
+linked predecessor-to-successor reschedule restores cancellation. Old-UID
+cancellation cannot cancel the successor; an older same-UID fact or repeated
+reschedule cannot revive a cancelled successor. Duplicate facts do not add
+completion timers. Metadata contains `dinuBookingId` and `dinuSignature`, signing
+deployment, booking ID, operation ID and configured scope rather than mutable
+owner or times.
 
-Read access to an exact same-company historical replacement can show completed
-after its child becomes canonical. New creation still requires the exact current
-cancelled source ID/UID, live admin/source ownership, unreleased template and no
-uncertain reservation. No uncertain POST is retried. A cancelled Cal booking uses
-one independent create POST after fresh source proof, configuration and
-duration-aware slots; the clicking admin is the new attendee. No fabricated
-provider successor link or reschedule flag is sent. The source proof fits the
-45-second queued window and 43-second read deadline, with the 55-second watchdog
-retained. Final claim rechecks ownership, generation, lease, source, scope,
-evidence coverage and reservation. A provider change between GET and POST remains
-possible; there is no cross-service atomicity or automatic cancellation.
+Account cleanup resolves surviving owned companies before profile erasure,
+resetting successor pagination between companies and promoting each successor
+to admin. Setup rows survive concurrent creator/owner deletion and reversible
+company-deletion pauses. Opaque ownership may move to an owner held for recovery;
+missing ownership holds the creator cleanup. Recovery releases all company holds
+through `by_recoveryCompanyId` in bounded batches and resumes normal cleaners.
+Permanent company cleanup releases obsolete holds. Support rows are erased with
+the profile.
+Company deletion drains booking rows; missing rows make late sends, timer and
+provider commits no-ops. Erasure does not recall already dispatched invitations.
 
-Success atomically commits immutable creation confirmation, seeds the independent
-appointment snapshot and permanently supersedes the predecessor. Retirement
-invalidates late local proofs without cancelling invitations. The modal freezes
-its target through async work, keeps confirmation until Close, and restores focus
-to the original enabled control or launcher. Existing booking controls contain
-recovery; there is no additional status row or modal.
+Configure `CAL_API_KEY`, positive numeric `CAL_EVENT_TYPE_ID` and
+`CAL_ORGANIZER_ID`, `CAL_METADATA_SIGNING_SECRET` and matching delivery-only
+`CAL_WEBHOOK_SECRET` on the backend. Setup and support share exactly one native
+Google Meet integration location; split conferencing is refused. The obsolete
+legacy tables, normalizers, review APIs and legacy signing key have been removed
+for the fresh-database redesign. Matching clients and the intended fresh target
+are required; no compatibility rollout is implemented.
 
-## Provider and creation contract
-
-`csmIdentity.ts` requires explicit positive numeric `CAL_EVENT_TYPE_ID` and
-`CAL_ORGANIZER_ID`; setup and support intentionally share one event. Missing or
-invalid creation configuration refuses new bookings without clearing confirmed
-presentation. New authenticated reads match numeric event/host IDs. Mutable
-organizer/type names are confined to the historical decoder.
-
-The one current `book` mutation takes membership, mode, operation ID, original UTC
-start, timezone and optional exact replacement. It acknowledges only
-`{attemptId, operationId}`; only its live query writes UI receipt state. There is
-no receipt negotiation, public context/link issuer or legacy settlement API.
-Exact operation replay compares company/profile/membership context, mode, start,
-timezone and replacement. Pending adoption is limited to the same mode/target;
-an unrelated support/initial/replacement cannot become this calendar's success.
-Client binding generations reject stale acknowledgements, queries and Check
-continuations. Replaying the application mutation does not replay a provider POST.
-
-Insertion freezes original ownership/attendee, numeric provider scope, opaque
-`dispatchId` and exact versioned signed `attemptReference` before scheduling. New
-metadata contains only `dinuCsmAttempt`. The reference binds deployment, purpose,
-original time/timezone, ownership/attempt/dispatch and replacement/provider scope.
-Appointment rows retain verified scope/reference independently of receipt survival.
-Recovery compares persisted exact references; current keys never reinterpret them.
-
-The sender retains fresh configuration plus explicit-duration slot GETs, a live
-eligibility claim and one bounded create POST. Endpoint versions remain configuration
-`2026-06-12`, slots `2024-09-04`, create/direct read `2026-02-25`, list `2026-05-01`.
-Unsupported approval/payment/OTP/recurrence/seating/required fields/location refuse
-creation; no bypasses or invented answers are sent. Recognized unambiguous enabled
-booking windows bound navigation; other shapes retain the conservative bound.
-
-Receipts remain queued/submitting/unknown/booked/failed. Accepted confirmation
-`{uid,start,end,confirmedAt}` is immutable; later provider changes belong to the
-appointment. Sender termination permits attendee-name erasure, and confirmed email
-erasure; unresolved recovery keeps the original email until account/company
-erasure. Current profile email is never substituted. Ambiguous acknowledgement,
-transport failure, malformed POST response, 429 or timeout cannot authorize a
-second POST or release uncertainty. There is no receipt TTL, timed unlock, slot
-reservation or provider-wide exactly-once guarantee.
-
-Only proven pre-dispatch/noncreating outcomes release admission. The narrow
-`noncreatingRejection` mapper is tied to Cal's versioned error mapping, not generic
-HTTP status or fuzzy matching; unrecognized errors remain uncertain. Its upstream
-mapping does not prove every deployed error's creation timing. All real requests
-share the 80/minute, capacity-12 limiter. Typed failures retain safe operation,
-category, status, bounded request ID and retry delay, excluding raw bodies, URLs,
-credentials, attendees and references. GET Retry-After delta/date values defer work;
-malformed values use a bounded fallback. POST uncertainty remains independent.
-
-## Durable evidence and appointment maintenance
-
-The HMAC-verified HTTP webhook validates bounded supported events and commits
-known work or durable `csmWebhookEvidence` before success acknowledgement. It does
-no provider IO. Exact semantic duplicates preserve freshness, generation and
-finite budgets; later event kinds, references, edges or occurrence/revision markers
-remain distinct obligations. Ambiguous attribution stays retry/review. Every ninth
-or conflicting locator remains durable outside the eight inline hints. A webhook
-locator is an attribution obligation, never provider proof.
-
-Unknown sender/watchdog outcomes atomically enroll GET-only recovery. Indexed due
-work and leases repair interrupted workers. Original attendee creation proof stays
-separate from established-UID appointment proof. Each pass remains bounded to three
-100-record discovery pages and nine linked UID reads. Incomplete lists, empty
-results, missing nodes, pending leaves and caps do not prove noncreation. Ten
-unsuccessful evidence passes exhaust automatic recovery into private operator review;
-quota deferral consumes no evidence failure budget. New authenticated evidence may
-wake one bounded pass without resetting history. Routine focus/duplicates cannot
-reset the horizon. Automatic negative settlement requires exact terminal sender
-observation before every negative provider fact. Scoped late positives remain
-possible; booked receipts stay immutable.
-
-Routine appointment revisit skips fresh, backing-off, leased, reviewed, released
-or permanently superseded work. Distinct authenticated evidence invalidates once;
-forced replacement preflight remains fresh under its sender deadline. Expired
-leases repair with generation fences. Normal and reviewed publication share
-`applySetupProof`: original scope/reference, generation/evidence generation, current
-UID, lease, coverage and provider-time/conflict fences. Failed refresh never
-rewrites confirmed presentation. Cap, overflow or missing proof stops recurring
-maintenance and retains review, rather than looping on impossible proof. Completed
-evidence identities stay while a live target/review exists; unresolved obligations
-never expire through TTL cleanup.
-
-First template release schedules bounded local retirement, with relevance checks
-again at enqueue/claim/commit/cron/notification. Existing released rows and late
-work converge without deleting confirmed snapshots/history or cancelling provider
-invitations. Creation outcome recovery continues independently of template UI
-relevance. Account/company cleanup drains private work and prevents late
-resurrection; reversible company deletion pauses preserve unresolved obligations.
-
-Cold display still spends concurrent configuration and slots GETs. The browser
-resource retains its existing two-minute/eight-entry coalescing and owner fences;
-there is no shared persisted display cache. The concrete cost reduction is quiet
-fresh/backoff/released/reviewed maintenance, duplicate coalescing and finite evidence
-retries. Actual provider latency/quota behavior remains unmeasured here.
-
-## Credentials and key rotation
-
-Store these only on the matching Convex backend:
-
-| Variable                                | Purpose                                                                     |
-| --------------------------------------- | --------------------------------------------------------------------------- |
-| `CAL_API_KEY`                           | Organizer-owned configuration/availability/create/recovery access.          |
-| `CAL_EVENT_TYPE_ID`, `CAL_ORGANIZER_ID` | Explicit positive numeric IDs; one event for setup/support.                 |
-| `CAL_METADATA_SIGNING_SECRET`           | New immutable booking-reference identity.                                   |
-| `CAL_WEBHOOK_SECRET`                    | Raw-body delivery HMAC only; configure matching `/cal/webhook` destination. |
-| `CAL_LEGACY_METADATA_SECRET`            | Preserved old delivery key, only for previously issued references.          |
-
-Before rotating or losing the old delivery key, preserve it privately as the legacy
-verifier on each authorized target. There is no fallback to today's delivery or
-new metadata key. Rotating delivery signing cannot invalidate frozen references;
-rotating metadata signing affects new attempts only. Verify actual numeric identity,
-API scope and webhook destination separately; local code does not establish them.
-
-## Historical rollout and operator review
-
-The single bounded [normalization runbook](assisted-template-setup.md#snapshot-and-reference-reconciliation)
-uses `csmMaintenance:normalize` dry-run/apply for attempts, appointments and companies.
-It reports IDs/reasons, converted uncertainty and eligible/needed/added GET recovery.
-Apply reuses live state/enrollment/retirement reducers and preserves lease, backoff,
-review and budget. Missing original scope/reference/attendee proof remains guarded
-review. `csmMaintenance:verifyIdentity` can freeze authenticated original historical
-identity from a supplied UID; it performs GET only and cannot settle a receipt or
-invent a dispatch identity.
-
-`csmHistory.ts` alone reads old signatures, confirmation markers, single hints and
-legacy locator graphs. `csmHistoricalAppointments:discoverLegacy` inventories one
-provider page of all statuses; `importLegacy` proves a bounded original chain.
-Source-unbound company links require independently reviewed original-profile
-association (`reviewedProfileId`, bounded `sourceEvidence`), never email matching.
-Previously issued links can still create future external obligations. Keep their
-verifier until actual inventory/retirement accounts for them.
-
-See [review procedures](assisted-template-setup.md#reviewed-recovery) for private
-creation, erased initial guards and exhaustive appointment review. Missing proof
-remains closed; no timer or boolean-clear escape hatch exists. Positive erased
-dispatch discovery retains its company guard without reconstructing personal data.
-
-No deployment, environment change, live inventory/apply, provider operation,
-operator disposition or browser verification is part of local implementation.
-Release matching backend/client code and retire old tabs. Keep additive legacy
-schema/readers until inventories are empty or every unresolved obligation is safely
-retained/converted, old scheduled invocations are drained, and issued links are
-accounted for. `csmBookings:recoverWebhook` and
-`csmSetupAppointments:legacyWebhook` remain only to drain old scheduled names into
-the durable inbox; remove them after proving that drain. Old context, settlement,
-receipt-maintenance and snapshot/reference converter APIs have been removed; do
-not invoke them. Do not narrow schema or delete verifiers on an assumed empty DB.
-
-Local required checks cover existing perf assertions, backend/app/tools types,
-production build and loading boundaries. New inbox, enrollment, review, erasure
-and release transitions are source-reviewed under the no-new-tests constraint.
-Deployed scheduler behavior, SaaS error timing/metadata visibility/races, historical
-data, live key rotation, reviewed investigations and browser behavior remain
-separate rollout/manual checks.
+Changing the metadata key or configured scope changes association verification
+for existing rows; key rotation continuity is not implemented. Delivery signing
+is separate. Live native Google Meet configuration, webhook field/metadata
+propagation and provider behavior require separate acceptance evidence.
+Local implementation/review has performed no deployment or provider operation.
+See [assisted setup](assisted-template-setup.md) for exact pending-template release
+and [the architecture plan](architecture-redesign-plan.md) for checkpoint status.

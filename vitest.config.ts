@@ -9,6 +9,7 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			$lib: local('./src/lib'),
+			$convex: local('./src/convex'),
 			'$app/environment': local('./tests/support/browser-inputs.ts'),
 			'$app/navigation': local('./tests/support/browser-inputs.ts'),
 			'$env/dynamic/public': local('./tests/support/browser-inputs.ts')

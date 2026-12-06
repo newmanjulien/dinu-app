@@ -6,7 +6,7 @@ import { prewarmSavedConcessions } from '../../../src/lib/document/runtime/prewa
 import {
 	CONTRACT_CHOICE_SAVE_DELAY_MS,
 	ContractPersistence
-} from '../../../src/lib/contract/persistence.svelte';
+} from '../../../src/lib/contracts/state/persistence.svelte';
 import { deferred } from '../../support/transport';
 import { documentFixture, readyContract } from '../../support/document';
 import { settle } from '../../support/svelte';

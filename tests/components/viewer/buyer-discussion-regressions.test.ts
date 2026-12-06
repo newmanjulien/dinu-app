@@ -1,15 +1,15 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import { BuyerContract } from '../../../src/lib/buyer/contract.svelte';
+import { BuyerContract } from '../../../src/lib/buyer/state/contract.svelte';
 import {
 	DiscussionSession,
 	type DiscussionThread
-} from '../../../src/lib/discussions/session.svelte';
-import DiscussionRootCard from '../../../src/lib/discussions/DiscussionRootCard.svelte';
+} from '../../../src/lib/discussions/state/session.svelte';
+import DiscussionRootCard from '../../../src/lib/discussions/components/DiscussionRootCard.svelte';
 import { settle } from '../../support/svelte';
 import { controlledClient } from '../../support/transport';
-import BuyerContractFailureHarness from './BuyerContractFailureHarness.svelte';
+import BuyerContractFailureHarness from './harnesses/BuyerContractFailureHarness.svelte';
 
 const thread: DiscussionThread = {
 	id: 'thread' as Id<'discussionThreads'>,
@@ -61,11 +61,7 @@ describe('buyer discussion regressions', () => {
 
 	it('shows a retryable error when the contract renderer throws', async () => {
 		const transport = controlledClient();
-		const contract = new BuyerContract(
-			'Ab3Cd4Ef5Gh6I',
-			transport.client,
-			'version' as Id<'templateVersions'>
-		);
+		const contract = new BuyerContract('Ab3Cd4Ef5Gh6I', transport.client);
 		contract.help.configure({ kind: 'manual', variant: 'buyer-link-buyer' });
 		contract.help.considerAutomatic();
 		contract.headerPresented = true;

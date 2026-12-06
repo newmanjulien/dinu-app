@@ -1,11 +1,11 @@
-import { AuthoringController } from '../../../src/lib/playbook/authoring-controller.svelte';
+import { AuthoringController } from '../../../src/lib/playbook/state/authoring-controller.svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { TemplateAuthoringSession } from '../../../src/lib/playbook/template-authoring-session.svelte';
-import { TemplateSource } from '../../../src/lib/playbook/template-source.svelte';
+import { TemplateAuthoringSession } from '../../../src/lib/playbook/state/template-authoring-session.svelte';
+import { TemplateSource } from '../../../src/lib/playbook/state/template-source.svelte';
 import { documentAnnotations } from '../../../src/lib/playbook/document-overlay';
 import { isRepItem } from '../../../src/lib/playbook/model';
-import type { SessionEditor } from '../../../src/lib/auth/viewer-session.svelte';
+import type { SessionEditor } from '../../../src/lib/workspace/state/viewer-session.svelte';
 import { DocumentSourceController } from '../../../src/lib/document/runtime/source.svelte';
 import { companyId, documentFixture, membershipId } from '../../support/document';
 import { controlledClient } from '../../support/transport';
@@ -54,7 +54,7 @@ function fixture(count = 12, sourceReady = true) {
 		detailStatus: (id) => session.detailStatus(id)
 	}));
 	session.configurePreloading(data.structure.templateSourceFingerprint);
-	network.publish('playbookItems:currentStructure', data.structure);
+	network.publish('playbook/items:currentStructure', data.structure);
 	cleanups.push(() => {
 		session.destroy();
 		templateSource.destroy();
@@ -109,30 +109,31 @@ it('shares one-shot source reads across audiences and keeps structures until the
 	const releaseMounted = rep.retainReads();
 	const releaseBuyer = buyer.retainReads();
 	await settle();
-	const structures = network.live('playbookItems:currentStructure');
-	expect(network.live('templateSources:authoringSource')).toHaveLength(1);
+	const structures = network.live('playbook/items:currentStructure');
+	expect(network.live('templates/sources:authoringSource')).toHaveLength(1);
 	expect(structures.map((read) => read.args)).toEqual([{ audience: 'rep' }, { audience: 'buyer' }]);
 	expect(network.onUpdate).toHaveBeenCalledTimes(3);
 	const data = documentFixture();
-	network.publish('templateSources:authoringSource', {
+	network.publish('templates/sources:authoringSource', {
 		blocks: data.blocks,
+		templateSourceId: data.structure.templateSourceId,
 		templateSourceFingerprint: data.structure.templateSourceFingerprint
 	});
 	await settle();
-	expect(network.live('templateSources:authoringSource')).toHaveLength(0);
+	expect(network.live('templates/sources:authoringSource')).toHaveLength(0);
 	const reads = network.onUpdate.mock.calls.length;
 	releaseRoute();
 	releaseRoute();
 	releaseMounted();
 	releaseBuyer();
 	await settle();
-	expect(network.live('playbookItems:currentStructure')).toEqual(structures);
+	expect(network.live('playbook/items:currentStructure')).toEqual(structures);
 	const releaseAgain = rep.retainReads();
 	expect(network.onUpdate).toHaveBeenCalledTimes(reads);
 	releaseAgain();
 	sessions.forEach((session) => session.destroy());
-	expect(network.live('playbookItems:currentStructure')).toHaveLength(0);
-	expect(network.live('templateSources:authoringSource')).toHaveLength(0);
+	expect(network.live('playbook/items:currentStructure')).toHaveLength(0);
+	expect(network.live('templates/sources:authoringSource')).toHaveLength(0);
 	expect(network.mutation).not.toHaveBeenCalled();
 });
 
@@ -194,7 +195,7 @@ it('a formerly warm instruction waits for its current revision rather than prese
 		contentRevision: 2,
 		instructions: { summary: 'Current guidance' }
 	};
-	f.network.publish('playbookItems:currentStructure', {
+	f.network.publish('playbook/items:currentStructure', {
 		...f.data.structure,
 		authoringGeneration: 2,
 		items: f.data.structure.items.map((head, i) => (i ? head : { ...head, contentRevision: 2 }))
@@ -256,7 +257,14 @@ it('prioritizes nearby demand, renews the reporter after same-templateSource ref
 	expect(f.network.details()[0].args.ids).toEqual(nearby);
 	f.session.retryReads();
 	expect(f.session.itemPreload).toBeUndefined();
-	f.network.publish('playbookItems:currentStructure', f.data.structure);
+	f.network.publish('playbook/items:currentStructure', f.data.structure);
+	await settle();
+	f.network.publish('templates/sources:authoringSource', {
+		blocks: f.data.blocks,
+		templateSourceId: f.data.structure.templateSourceId,
+		templateSourceFingerprint: f.data.structure.templateSourceFingerprint
+	});
+	await settle();
 	const renewed = f.session.itemPreload!;
 	expect(renewed).toBeTypeOf('function');
 	expect(renewed).not.toBe(first);
@@ -364,9 +372,9 @@ it('releases speculative work on freeze and detach, and ignores callbacks from r
 	f.detach();
 	expect(f.network.details()).toHaveLength(0);
 	expect(f.session.itemPreload).toBeUndefined();
-	expect(f.network.live('playbookItems:currentStructure')).toHaveLength(1);
+	expect(f.network.live('playbook/items:currentStructure')).toHaveLength(1);
 	f.session.destroy();
-	expect(f.network.live('playbookItems:currentStructure')).toHaveLength(0);
+	expect(f.network.live('playbook/items:currentStructure')).toHaveLength(0);
 	expect(f.network.details()).toHaveLength(0);
 	flushSync();
 });

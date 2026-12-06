@@ -1,14 +1,14 @@
-export type { SourceBlock } from './source-model';
-export type InlineAtom = import('./source-model').ReplacementInline;
+export type { SourceBlock } from './source/source-model';
+export type InlineAtom = import('./source/source-model').ReplacementInline;
 export type DocumentView = 'effective' | 'redline';
 export interface ResolvedRun {
 	text: string;
-	source?: import('./source-model').SourceRange;
+	source?: import('./source/source-model').SourceRange;
 	sourceKind?: 'text' | 'reference' | 'number';
 	generated?: 'replacement' | 'number' | 'separator' | 'empty-hit-target';
 	revision?: 'removed' | 'added';
 	/** Visual provenance only; generated text is never source-selectable. */
-	visualSource?: import('./source-model').SourceTarget;
+	visualSource?: import('./source/source-model').SourceTarget;
 	/** Discussion address stays invariant between readable redlines and effective text. */
 	discussion?: {
 		origin: NonNullable<ResolvedRun['generatedOrigin']>;
@@ -22,7 +22,7 @@ export interface ResolvedRun {
 export type ResolvedBlock =
 	| {
 			kind: 'paragraph';
-			role: import('./source-model').ParagraphRole;
+			role: import('./source/source-model').ParagraphRole;
 			anchor?: string;
 			/** Legal depth is independent of the flat presentation role. */
 			numberingDepth?: number;
@@ -30,6 +30,6 @@ export type ResolvedBlock =
 			blockKey: string;
 			content: ResolvedRun[];
 			/** Exact source-owned boundaries physically hosted after this output block. */
-			boundariesAfter?: readonly import('./source-index').StructuralBoundary[];
+			boundariesAfter?: readonly import('./source/source-index').StructuralBoundary[];
 	  }
-	| import('./source-model').SourceTable;
+	| import('./source/source-model').SourceTable;

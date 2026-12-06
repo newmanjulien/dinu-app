@@ -1,8 +1,8 @@
 import type { DocumentOverlayItem } from './document-overlay';
-import type { ValidationSourceFacts } from '../document/validation-source';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
 import type { ConcessionSelection } from './model';
 import { createChangeConflictChecker, iterateChangeConflicts } from './conflicts';
-import { complete } from '../document/iteration';
+import { complete } from '../utils/iteration';
 
 export function selectedItems(
 	items: readonly DocumentOverlayItem[],

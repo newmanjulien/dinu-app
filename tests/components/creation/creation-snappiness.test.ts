@@ -1,20 +1,22 @@
+import { fixtureContentWire } from '../../support/content-wire';
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { getFunctionName } from 'convex/server';
+import { getFunctionName, type FunctionArgs } from 'convex/server';
+import type { api } from '../../../src/convex/_generated/api';
 import { DocumentResources } from '../../../src/lib/document/runtime/resources.svelte';
 import { createDocumentWorkspace } from '../../../src/lib/document/runtime/workspace-factory';
-import { ContractEditors } from '../../../src/lib/contract/editors.svelte';
+import { ContractEditors } from '../../../src/lib/contracts/state/editors.svelte';
 import {
 	getContractSnapshotCache,
 	replaceContractCacheScope,
 	contractCacheResources
-} from '../../../src/lib/contract/snapshot-cache';
-import { createCacheScope } from '../../../src/lib/contract/browser-storage';
-import { HubSpotDeals } from '../../../src/lib/hubspot-deals.svelte';
-import { HelpSession } from '../../../src/lib/components/ui/modal/help-session.svelte';
-import Harness from './CreationRouteHarness.svelte';
-import { creationState } from './creation-state.svelte';
-import { csmState } from '../../support/csm-state.svelte';
+} from '../../../src/lib/contracts/snapshot-cache';
+import { createCacheScope } from '../../../src/lib/contracts/browser-storage';
+import { HubSpotDeals } from '../../../src/lib/integrations/state/hubspot-deals.svelte';
+import { HelpSession } from '../../../src/lib/help/session.svelte';
+import Harness from './harnesses/CreationRouteHarness.svelte';
+import { creationState } from './harnesses/creation-state.svelte';
+import { csmState } from '../csm/harnesses/csm-state.svelte';
 import { controlledClient, deferred } from '../../support/transport';
 import { documentFixture, readyContract } from '../../support/document';
 import { settle } from '../../support/svelte';
@@ -25,27 +27,33 @@ import { page, screen, setNavigate } from '../../support/navigation.svelte';
 const context = vi.hoisted(() => ({
 	client: undefined as unknown,
 	search: undefined as
-		| Promise<typeof import('../../../src/lib/components/document/DocumentSearchTools.svelte')>
+		| Promise<
+				typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')
+		  >
 		| undefined,
 	saved: undefined as
-		Promise<typeof import('../../../src/lib/components/workspace/SavedContract.svelte')> | undefined
+		Promise<typeof import('../../../src/lib/contracts/components/SavedContract.svelte')> | undefined
 }));
-vi.mock('../../../src/lib/components/document/document-tools', async (original) => ({
-	...(await original<typeof import('../../../src/lib/components/document/document-tools')>()),
+vi.mock('../../../src/lib/document/components/tools/document-tools', async (original) => ({
+	...(await original<typeof import('../../../src/lib/document/components/tools/document-tools')>()),
 	loadDocumentSearch: () =>
-		context.search ?? import('../../../src/lib/components/document/DocumentSearchTools.svelte')
+		context.search ??
+		import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')
 }));
 vi.mock('convex-svelte', () => ({
 	useConvexClient: () => context.client,
 	useQuery: (ref: Parameters<typeof getFunctionName>[0]) => ({
-		data: getFunctionName(ref) === 'templates:currentVersion' ? { versionId: 'version' } : undefined
+		data:
+			getFunctionName(ref) === 'templates/templates:currentVersion'
+				? { versionId: 'version' }
+				: undefined
 	})
 }));
-vi.mock('$lib/auth/destination-code', () => ({
+vi.mock('$lib/workspace/destination-code', () => ({
 	loadContractCreation: () =>
-		import('../../../src/lib/components/workspace/ContractCreation.svelte'),
+		import('../../../src/lib/contracts/components/ContractCreation.svelte'),
 	loadSavedContract: () =>
-		context.saved ?? import('../../../src/lib/components/workspace/SavedContract.svelte')
+		context.saved ?? import('../../../src/lib/contracts/components/SavedContract.svelte')
 }));
 let component: ReturnType<typeof mount> | undefined;
 const cleanups: (() => void)[] = [];
@@ -104,7 +112,7 @@ function fixture({ shared = true, frozen = true } = {}) {
 		queueMicrotask(() => {
 			if (observation.released) return;
 			switch (observation.name) {
-				case 'contracts:state':
+				case 'contracts/contracts:state':
 					observation.update({
 						...saved.contract,
 						buyerName: null,
@@ -113,11 +121,18 @@ function fixture({ shared = true, frozen = true } = {}) {
 						hasUnreadComment: false
 					});
 					break;
-				case 'templateSources:authoringSource':
-					observation.update({ blocks: liveTemplate, templateSourceFingerprint: 'live' });
+				case 'templates/sources:authoringSource':
+					observation.update({
+						blocks: liveTemplate,
+						templateSourceId: 'source',
+						templateSourceFingerprint: 'live'
+					});
 					break;
-				case 'templates:frozenContent':
-					if (frozen) observation.update(saved.snapshot);
+				case 'templates/templates:frozenContent':
+					if (frozen)
+						observation.update(
+							fixtureContentWire(saved.snapshot, saved.contract.templateVersionId)
+						);
 					break;
 			}
 		})
@@ -129,9 +144,9 @@ function fixture({ shared = true, frozen = true } = {}) {
 	const client = {
 		...network.client,
 		mutation: (ref: Parameters<typeof getFunctionName>[0], args: unknown) =>
-			getFunctionName(ref) === 'contracts:create'
+			getFunctionName(ref) === 'contracts/contracts:create'
 				? mutation(ref, args)
-				: getFunctionName(ref) === 'profiles:setHelpHidden'
+				: getFunctionName(ref) === 'accounts/profiles:setHelpHidden'
 					? preference((args as { hidden: boolean }).hidden)
 					: Promise.resolve(null),
 		action,
@@ -155,13 +170,6 @@ function fixture({ shared = true, frozen = true } = {}) {
 	const resources = shared
 		? new DocumentResources(layout.profiles, () => (controls.factory.ready ? factory : undefined))
 		: undefined;
-	const releaseCache = resources
-		? cache.subscribe(
-				(data) => resources.prepare(data),
-				(id) => resources.remove(id),
-				(id) => resources.failedPreparation(id)
-			)
-		: () => {};
 	const editors = new ContractEditors({
 		userId: state.session.userId!,
 		companyId: state.viewer.company.id,
@@ -176,7 +184,6 @@ function fixture({ shared = true, frozen = true } = {}) {
 	editors.configure(true, false, 0);
 	editors.start();
 	cleanups.push(() => {
-		releaseCache();
 		editors.destroy();
 		resources?.destroy();
 		layout.destroy();
@@ -223,8 +230,9 @@ function fixture({ shared = true, frozen = true } = {}) {
 					}
 				]
 			} as (typeof liveTemplate)[number];
-			network.publish('templateSources:authoringSource', {
+			network.publish('templates/sources:authoringSource', {
 				blocks: liveTemplate,
+				templateSourceId: 'source',
 				templateSourceFingerprint: 'changed'
 			});
 		}
@@ -260,7 +268,7 @@ async function create() {
 
 it('submits before host/factory, admits saved before frozen snapshot, then constructs one canonical document', async () => {
 	context.saved = Promise.resolve(
-		await import('../../../src/lib/components/workspace/SavedContract.svelte')
+		await import('../../../src/lib/contracts/components/SavedContract.svelte')
 	);
 	const f = fixture({ frozen: false });
 	f.mount();
@@ -270,7 +278,7 @@ it('submits before host/factory, admits saved before frozen snapshot, then const
 	expect(f.resources!.entries).toHaveLength(0);
 	f.changeLiveTemplate();
 	f.confirm();
-	await drive(() => f.network.live('templates:frozenContent').length === 1);
+	await drive(() => f.network.live('templates/templates:frozenContent').length === 1);
 	expect(document.querySelector('dialog')).not.toBeNull();
 	expect(f.editors.entries).toHaveLength(1);
 	expect(f.editors.entries[0].readable).toBeUndefined();
@@ -280,7 +288,10 @@ it('submits before host/factory, admits saved before frozen snapshot, then const
 	f.controls.factory.ready = true;
 	await settle();
 	expect(f.factory).not.toHaveBeenCalled();
-	f.network.publish('templates:frozenContent', f.saved.snapshot);
+	f.network.publish(
+		'templates/templates:frozenContent',
+		fixtureContentWire(f.saved.snapshot, f.saved.contract.templateVersionId)
+	);
 	await drive(
 		() => !document.querySelector('dialog') && Boolean(document.querySelector('[data-page-number]'))
 	);
@@ -293,15 +304,15 @@ it('submits before host/factory, admits saved before frozen snapshot, then const
 	expect(document.body.textContent).not.toContain('NEW LIVE TEMPLATE');
 	expect(f.editors.entries[0].snapshot).toBe(f.cache.peek(f.saved.id)!.snapshot);
 	expect(entry.workspace.source.renderSource).toBeDefined();
-	expect(f.network.observations.filter((o) => o.name === 'templates:frozenContent')).toHaveLength(
-		1
-	);
+	expect(
+		f.network.observations.filter((o) => o.name === 'templates/templates:frozenContent')
+	).toHaveLength(1);
 	expect(f.mutation).toHaveBeenCalledTimes(1);
 });
 
 it('prepares while saved module is held and reuses real canonical pages through pressure and attachment', async () => {
 	const module =
-		deferred<typeof import('../../../src/lib/components/workspace/SavedContract.svelte')>();
+		deferred<typeof import('../../../src/lib/contracts/components/SavedContract.svelte')>();
 	context.saved = module.promise;
 	const f = fixture();
 	f.controls.runtime.hostReady = true;
@@ -336,7 +347,7 @@ it('prepares while saved module is held and reuses real canonical pages through 
 	await settle();
 	expect(f.resources!.entries).toContain(entry);
 	expect(f.resources!.entries.length).toBeLessThanOrEqual(4);
-	module.resolve(await import('../../../src/lib/components/workspace/SavedContract.svelte'));
+	module.resolve(await import('../../../src/lib/contracts/components/SavedContract.svelte'));
 	await drive(
 		() =>
 			!document.querySelector('dialog') &&
@@ -367,8 +378,11 @@ it('retains confirmed id and leases through frozen/host waits without replaying 
 	await settle();
 	expect(document.querySelector('dialog')).not.toBeNull();
 	expect(f.editors.entries).toHaveLength(1);
-	await drive(() => f.network.live('templates:frozenContent').length > 0);
-	f.network.publish('templates:frozenContent', f.saved.snapshot);
+	await drive(() => f.network.live('templates/templates:frozenContent').length > 0);
+	f.network.publish(
+		'templates/templates:frozenContent',
+		fixtureContentWire(f.saved.snapshot, f.saved.contract.templateVersionId)
+	);
 	await drive(() => screen.destination.kind === 'saved');
 	expect(document.querySelector('dialog')).not.toBeNull();
 	f.controls.runtime.error = 'Host unavailable';
@@ -395,9 +409,9 @@ it('retries a rejected frozen read with the confirmed id and lease before one ca
 	const operation = f.mutation.mock.calls[0][1];
 	f.changeLiveTemplate();
 	f.confirm();
-	await drive(() => f.network.live('templates:frozenContent').length === 1);
+	await drive(() => f.network.live('templates/templates:frozenContent').length === 1);
 	const editor = f.editors.entries[0];
-	const frozenRead = f.network.live('templates:frozenContent')[0];
+	const frozenRead = f.network.live('templates/templates:frozenContent')[0];
 	expect(document.querySelector('dialog')).not.toBeNull();
 	expect(f.resources!.hasOpening(f.saved.id)).toBe(true);
 	expect(f.factory).not.toHaveBeenCalled();
@@ -427,12 +441,23 @@ it('retries a rejected frozen read with the confirmed id and lease before one ca
 	[...document.querySelectorAll<HTMLButtonElement>('button')]
 		.find((button) => button.textContent?.trim() === 'Try again')!
 		.click();
-	await drive(() => f.network.live('templates:frozenContent').length === 1);
-	const retryRead = f.network.live('templates:frozenContent')[0];
+	await drive(() => f.network.live('templates/templates:frozenContent').length === 1);
+	const retryRead = f.network.live('templates/templates:frozenContent')[0];
 	expect(retryRead).not.toBe(frozenRead);
-	expect(retryRead.args).toEqual(frozenRead.args);
+	const originalArgs = frozenRead.args as FunctionArgs<
+		typeof api.templates.templates.frozenContent
+	>;
+	const retryArgs = retryRead.args as FunctionArgs<typeof api.templates.templates.frozenContent>;
+	expect(retryArgs).toEqual({
+		...originalArgs,
+		hints: { ...originalArgs.hints, now: expect.any(Number) }
+	});
+	expect(retryArgs.hints!.now).toBeGreaterThanOrEqual(originalArgs.hints!.now);
 	expect(f.resources!.hasOpening(f.saved.id)).toBe(true);
-	f.network.publish('templates:frozenContent', f.saved.snapshot);
+	f.network.publish(
+		'templates/templates:frozenContent',
+		fixtureContentWire(f.saved.snapshot, f.saved.contract.templateVersionId)
+	);
 	await drive(() => Boolean(f.resources!.entries[0]?.workspace.viewer.layoutPrepared));
 	const entry = f.resources!.entries[0];
 	expect(entry.id).toBe(f.saved.id);
@@ -450,7 +475,7 @@ it('retries a rejected frozen read with the confirmed id and lease before one ca
 		})
 	);
 	expect(
-		f.network.observations.filter((read) => read.name === 'templates:frozenContent')
+		f.network.observations.filter((read) => read.name === 'templates/templates:frozenContent')
 	).toHaveLength(2);
 	expect(f.mutation).toHaveBeenCalledTimes(1);
 });
@@ -492,7 +517,7 @@ it('keeps uncertain retries on the exact operation/input and never recreates aft
 
 it('keeps opening ownership through a saved-module failure and retry after admission', async () => {
 	const module =
-		deferred<typeof import('../../../src/lib/components/workspace/SavedContract.svelte')>();
+		deferred<typeof import('../../../src/lib/contracts/components/SavedContract.svelte')>();
 	context.saved = module.promise;
 	const f = fixture();
 	f.controls.runtime.hostReady = true;
@@ -528,7 +553,8 @@ it('releases the keyed resource on authoritative rejection and reacquires only a
 	f.confirm();
 	await drive(() => Boolean(f.resources!.entries[0]?.workspace.viewer.layoutPrepared));
 	const entry = f.resources!.entries[0];
-	for (const read of f.network.live('contracts:state')) read.error(new Error('Access revoked'));
+	for (const read of f.network.live('contracts/contracts:state'))
+		read.error(new Error('Access revoked'));
 	await settle();
 	expect(f.resources!.entries).not.toContain(entry);
 	expect(f.resources!.hasOpening(f.saved.id)).toBe(false);
@@ -549,13 +575,16 @@ it('creates one local canonical viewer when shared preparation is disabled', asy
 	f.mount();
 	await create();
 	f.confirm();
-	await drive(() => f.network.live('templates:frozenContent').length === 1);
+	await drive(() => f.network.live('templates/templates:frozenContent').length === 1);
 	expect(document.querySelector('dialog')).not.toBeNull();
 	expect(
 		document.querySelector('main[aria-label="Contract document"] [data-page-number]')
 	).not.toBeNull();
 	f.controls.runtime.hostReady = true;
-	f.network.publish('templates:frozenContent', f.saved.snapshot);
+	f.network.publish(
+		'templates/templates:frozenContent',
+		fixtureContentWire(f.saved.snapshot, f.saved.contract.templateVersionId)
+	);
 	await drive(
 		() => !document.querySelector('dialog') && Boolean(document.querySelector('[data-page-number]'))
 	);
@@ -579,7 +608,6 @@ function installed(
 		companyReadGranted: true,
 		removal: null,
 		quotes: {
-			installationId: null,
 			epoch: 0,
 			installed: false,
 			connected: false,
@@ -598,7 +626,7 @@ function picker(f: ReturnType<typeof fixture>) {
 	});
 }
 function eligibility(f: ReturnType<typeof fixture>, linkedDealIds: string[] = []) {
-	const read = f.network.live('hubspotDeals:eligibility').at(-1)!;
+	const read = f.network.live('hubspot/deals:eligibility').at(-1)!;
 	expect(read).toBeDefined();
 	const args = read.args as unknown as {
 		accountId: string;
@@ -684,7 +712,7 @@ it.each(['names-first', 'eligibility-first'] as const)(
 			names.resolve(page);
 			await drive(() => Boolean(dealButton()));
 		}
-		await drive(() => f.network.live('hubspotDeals:eligibility').length > 0);
+		await drive(() => f.network.live('hubspot/deals:eligibility').length > 0);
 		expect(dealButton()?.disabled).toBe(true);
 		const old = eligibility(f);
 		await settle();
@@ -759,12 +787,14 @@ it.each(['names-first', 'eligibility-first'] as const)(
 it('owns first functioning help above saved module/host/frozen snapshot, and preserves focus and dismissal through arrival and retry', async () => {
 	const f = fixture({ frozen: false });
 	const search =
-		deferred<typeof import('../../../src/lib/components/document/DocumentSearchTools.svelte')>();
+		deferred<
+			typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')
+		>();
 	context.search = search.promise;
 	f.state.preferences.helpPreferences.contract = false;
 	screen.destination = { kind: 'saved', id: f.saved.id };
 	const savedModule =
-		deferred<typeof import('../../../src/lib/components/workspace/SavedContract.svelte')>();
+		deferred<typeof import('../../../src/lib/contracts/components/SavedContract.svelte')>();
 	context.saved = savedModule.promise;
 	f.mount();
 	await settle();
@@ -785,10 +815,13 @@ it('owns first functioning help above saved module/host/frozen snapshot, and pre
 	await settle();
 	expect(modal.textContent).toContain('Could not save your preference');
 	checkbox.focus();
-	savedModule.resolve(await import('../../../src/lib/components/workspace/SavedContract.svelte'));
+	savedModule.resolve(await import('../../../src/lib/contracts/components/SavedContract.svelte'));
 	f.controls.runtime.hostReady = true;
 	f.controls.factory.ready = true;
-	f.network.publish('templates:frozenContent', f.saved.snapshot);
+	f.network.publish(
+		'templates/templates:frozenContent',
+		fixtureContentWire(f.saved.snapshot, f.saved.contract.templateVersionId)
+	);
 	await drive(() =>
 		Boolean(
 			f.resources?.entries.find((entry) => entry.id === f.saved.id)?.workspace.viewer
@@ -806,7 +839,9 @@ it('owns first functioning help above saved module/host/frozen snapshot, and pre
 	f.controls.runtime.error = '';
 	await settle();
 	expect(document.querySelector('dialog')).toBeNull();
-	search.resolve(await import('../../../src/lib/components/document/DocumentSearchTools.svelte'));
+	search.resolve(
+		await import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')
+	);
 	await settle();
 	const help = document.querySelector<HTMLButtonElement>('[aria-label="How Dinu works"]');
 	expect(help).not.toBeNull();
@@ -820,12 +855,12 @@ it('waits for resolved preference before saved admission and makes A→B→A sep
 	f.state.preferences.helpPreferences.contract = undefined as unknown as boolean;
 	screen.destination = { kind: 'saved', id: f.saved.id };
 	const module =
-		deferred<typeof import('../../../src/lib/components/workspace/SavedContract.svelte')>();
+		deferred<typeof import('../../../src/lib/contracts/components/SavedContract.svelte')>();
 	context.saved = module.promise;
 	f.mount();
 	await settle();
 	expect(document.querySelector('dialog')).toBeNull();
-	module.resolve(await import('../../../src/lib/components/workspace/SavedContract.svelte'));
+	module.resolve(await import('../../../src/lib/contracts/components/SavedContract.svelte'));
 	await settle();
 	expect(f.editors.entries[0].attachments).toBe(1);
 	f.state.preferences.helpPreferences.contract = false;
@@ -863,7 +898,7 @@ it('closes naming before automatic help and never reopens it on same-opening sav
 	const f = fixture();
 	f.state.preferences.helpPreferences.contract = false;
 	const module =
-		deferred<typeof import('../../../src/lib/components/workspace/SavedContract.svelte')>();
+		deferred<typeof import('../../../src/lib/contracts/components/SavedContract.svelte')>();
 	context.saved = module.promise;
 	f.mount();
 	await create();
@@ -882,7 +917,7 @@ it('closes naming before automatic help and never reopens it on same-opening sav
 	document.querySelector<HTMLButtonElement>('[aria-label="Close modal"]')!.click();
 	await settle();
 	expect(document.querySelector('dialog')).toBeNull();
-	context.saved = import('../../../src/lib/components/workspace/SavedContract.svelte');
+	context.saved = import('../../../src/lib/contracts/components/SavedContract.svelte');
 	[...document.querySelectorAll('button')]
 		.find((button) => button.textContent?.trim() === 'Try again')!
 		.click();
@@ -894,7 +929,7 @@ it('closes naming before automatic help and never reopens it on same-opening sav
 it('handles hidden preference once, fences transport-old writes, and confirms checkbox through the subscription', async () => {
 	const f = fixture();
 	screen.destination = { kind: 'saved', id: f.saved.id };
-	context.saved = import('../../../src/lib/components/workspace/SavedContract.svelte');
+	context.saved = import('../../../src/lib/contracts/components/SavedContract.svelte');
 	f.mount();
 	await settle();
 	expect(document.querySelector('dialog')).toBeNull();
@@ -1017,7 +1052,7 @@ it.each([
 		f.state.viewer.company.deletion = { status: 'deleting', ownedByViewer: true };
 		screen.destination = { kind: 'saved', id: f.saved.id };
 		context.saved = Promise.resolve(
-			await import('../../../src/lib/components/workspace/SavedContract.svelte')
+			await import('../../../src/lib/contracts/components/SavedContract.svelte')
 		);
 		const configured = vi.spyOn(HelpSession.prototype, 'configure');
 		const automatic = HelpSession.prototype.considerAutomatic;

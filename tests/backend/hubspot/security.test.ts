@@ -1,8 +1,9 @@
+import { reserveOAuthState } from '../../../src/convex/hubspot/lib/oAuth';
 import { insertTestConnection, readTestConnection } from '../../support/hubspot-credentials';
 import { fixtureOperationId } from '../../support/operation';
 // @vitest-environment edge-runtime
 import { describe, expect, it, vi } from 'vitest';
-import { sha256 } from '../../../src/convex/operationReceipts';
+import { sha256 } from '../../../src/convex/platform/operationReceipts';
 import {
 	api,
 	internal,
@@ -33,7 +34,7 @@ async function outsider(f: Awaited<ReturnType<typeof fixture>>) {
 			email: auth.email,
 			name: 'Outside'
 		});
-		const companyId = await db.insert('company', {
+		const companyId = await db.insert('companies', {
 			hasRepInstructions: false,
 			name: 'Other company',
 			ownerProfileId: profileId
@@ -53,8 +54,8 @@ const tokens = {
 };
 async function reservedState(f: Awaited<ReturnType<typeof fixture>>, state = 'state-one') {
 	const hash = await sha256(state);
-	await f.t.mutation(internal.hubspotOAuth.reserve, { hash });
-	return { hash, id: await f.t.mutation(internal.hubspotOAuth.claim, { hash }) };
+	await f.t.run((ctx) => reserveOAuthState(ctx, hash));
+	return { hash, id: await f.t.mutation(internal.hubspot.oAuth.claim, { hash }) };
 }
 
 describe('integration authorization', () => {
@@ -63,11 +64,15 @@ describe('integration authorization', () => {
 			other = await outsider(f);
 		const fetcher = vi.fn();
 		vi.stubGlobal('fetch', fetcher);
-		const args = { membershipId: f.owner.membershipId, search: '' };
-		await expect(f.root.action(api.hubspotDeals.list, args)).rejects.toThrow('Log in');
-		await expect(other.client.action(api.hubspotDeals.list, args)).rejects.toThrow('access');
+		const args = {
+			membershipId: f.owner.membershipId,
+			expectedConnectionId: f.connectionId,
+			search: ''
+		};
+		await expect(f.root.action(api.hubspot.deals.list, args)).rejects.toThrow('Log in');
+		await expect(other.client.action(api.hubspot.deals.list, args)).rejects.toThrow('access');
 		await expect(
-			f.t.action(api.hubspotDeals.list, { ...args, membershipId: other.membershipId })
+			f.t.action(api.hubspot.deals.list, { ...args, membershipId: other.membershipId })
 		).rejects.toThrow('access');
 		expect(fetcher).not.toHaveBeenCalled();
 	});
@@ -78,7 +83,7 @@ describe('integration authorization', () => {
 		await markUnavailable(f);
 		const before = await currentContract(f);
 		await expect(
-			other.client.mutation(internal.hubspotDeals.commit, {
+			other.client.mutation(internal.hubspot.deals.commit, {
 				...f.creation,
 				membershipId: other.membershipId,
 				contractId: f.id,
@@ -104,10 +109,11 @@ describe('integration authorization', () => {
 			});
 		});
 		await expect(
-			other.client.mutation(internal.hubspotDeals.commit, {
+			other.client.mutation(internal.hubspot.deals.commit, {
 				...f.creation,
 				membershipId: other.membershipId,
 				connectionId: otherConnection,
+				expectedConnectionId: otherConnection,
 				contractId: f.id,
 				expectedGeneration: 1,
 				dealId: '202',
@@ -115,7 +121,7 @@ describe('integration authorization', () => {
 			})
 		).rejects.toThrow('deleted');
 		await expect(
-			other.client.query(internal.contractExports.prepare, {
+			other.client.query(internal.exports.contracts.prepare, {
 				membershipId: other.membershipId,
 				id: f.id,
 				operationId: fixtureOperationId('download'),
@@ -128,7 +134,7 @@ describe('integration authorization', () => {
 		const f = await fixture();
 		await readyExport(f);
 		await markUnavailable(f);
-		await f.repClient.mutation(internal.hubspotDeals.commit, {
+		await f.repClient.mutation(internal.hubspot.deals.commit, {
 			...f.creation,
 			membershipId: f.rep.membershipId,
 			contractId: f.id,
@@ -139,7 +145,7 @@ describe('integration authorization', () => {
 		expect(await currentContract(f)).toMatchObject({
 			hubspot: { dealId: '202', availability: 'available' }
 		});
-		const prepared = await f.repClient.query(internal.contractExports.prepare, {
+		const prepared = await f.repClient.query(internal.exports.contracts.prepare, {
 			membershipId: f.rep.membershipId,
 			id: f.id,
 			operationId: fixtureOperationId('download'),
@@ -149,9 +155,8 @@ describe('integration authorization', () => {
 	});
 	it('returns installation status without exposing credentials', async () => {
 		const f = await fixture();
-		expect(await f.t.query(api.hubspotConnections.status, {})).toEqual({
+		expect(await f.t.query(api.hubspot.connections.status, {})).toEqual({
 			quotes: {
-				installationId: null,
 				epoch: 0,
 				installed: false,
 				connected: false,
@@ -174,11 +179,11 @@ describe('integration authorization', () => {
 describe('OAuth installation authority', () => {
 	it('allows only admins to start installation and binds expiring, single-use state to its initiator', async () => {
 		const f = await fixture();
-		await expect(f.repClient.action(api.hubspotOAuth.start, {})).rejects.toThrow(
+		await expect(f.repClient.mutation(api.hubspot.oAuth.start, {})).rejects.toThrow(
 			'You do not have permission to perform this action.'
 		);
 		expect(await f.t.run(({ db }) => db.query('hubspotOAuthStates').collect())).toEqual([]);
-		const start = await f.t.action(api.hubspotOAuth.start, {}),
+		const start = await f.t.mutation(api.hubspot.oAuth.start, {}),
 			url = new URL(start.url);
 		expect(url.searchParams.get('state')).toBe(start.state);
 		expect(url.searchParams.get('redirect_uri')).toBe('https://dinu.example/api/hubspot/callback');
@@ -187,14 +192,14 @@ describe('OAuth installation authority', () => {
 		expect(stored?.hash).not.toBe(start.state);
 		const hash = await sha256(start.state);
 		await f.t.run(({ db }) => db.patch('memberships', f.rep.membershipId, { role: 'admin' }));
-		await expect(f.repClient.mutation(internal.hubspotOAuth.claim, { hash })).rejects.toThrow(
+		await expect(f.repClient.mutation(internal.hubspot.oAuth.claim, { hash })).rejects.toThrow(
 			'expired'
 		);
-		await f.t.mutation(internal.hubspotOAuth.claim, { hash });
-		await expect(f.t.mutation(internal.hubspotOAuth.claim, { hash })).rejects.toThrow('expired');
-		await f.t.mutation(internal.hubspotOAuth.reserve, { hash: 'expiring' });
+		await f.t.mutation(internal.hubspot.oAuth.claim, { hash });
+		await expect(f.t.mutation(internal.hubspot.oAuth.claim, { hash })).rejects.toThrow('expired');
+		await f.t.run((ctx) => reserveOAuthState(ctx, 'expiring'));
 		vi.setSystemTime(NOW + 10 * 60_000 + 1);
-		await expect(f.t.mutation(internal.hubspotOAuth.claim, { hash: 'expiring' })).rejects.toThrow(
+		await expect(f.t.mutation(internal.hubspot.oAuth.claim, { hash: 'expiring' })).rejects.toThrow(
 			'expired'
 		);
 	});
@@ -203,21 +208,21 @@ describe('OAuth installation authority', () => {
 			first = await reservedState(f),
 			competing = await reservedState(f, 'competing');
 		await expect(
-			f.t.mutation(internal.hubspotOAuth.commit, {
+			f.t.mutation(internal.hubspot.oAuth.commit, {
 				stateId: first.id,
 				accountId: 'other-account',
 				scopes: [],
 				tokens
 			})
 		).rejects.toThrow('original HubSpot account');
-		await f.t.mutation(internal.hubspotOAuth.commit, {
+		await f.t.mutation(internal.hubspot.oAuth.commit, {
 			stateId: first.id,
 			accountId: '12345',
 			scopes: ['oauth'],
 			tokens
 		});
 		await expect(
-			f.t.mutation(internal.hubspotOAuth.commit, {
+			f.t.mutation(internal.hubspot.oAuth.commit, {
 				stateId: first.id,
 				accountId: '12345',
 				scopes: ['oauth'],
@@ -225,7 +230,7 @@ describe('OAuth installation authority', () => {
 			})
 		).rejects.toThrow('expired');
 		await expect(
-			f.t.mutation(internal.hubspotOAuth.commit, {
+			f.t.mutation(internal.hubspot.oAuth.commit, {
 				stateId: competing.id,
 				accountId: '12345',
 				scopes: ['oauth'],
@@ -241,7 +246,7 @@ describe('OAuth installation authority', () => {
 	it('rejects an installation missing scopes and prevents reuse of its authorization code', async () => {
 		const f = await fixture(),
 			state = 'missing-scopes';
-		await f.t.mutation(internal.hubspotOAuth.reserve, { hash: await sha256(state) });
+		await f.t.run(async (ctx) => reserveOAuthState(ctx, await sha256(state)));
 		const fetcher = vi.fn(async (input: string) =>
 			input.endsWith('/token')
 				? json({ access_token: 'synthetic', refresh_token: 'synthetic', expires_in: 3600 })
@@ -249,11 +254,11 @@ describe('OAuth installation authority', () => {
 		);
 		vi.stubGlobal('fetch', fetcher);
 		await expect(
-			f.t.action(api.hubspotOAuth.finish, { state, code: 'synthetic-code' })
+			f.t.action(api.hubspot.oAuth.finish, { state, code: 'synthetic-code' })
 		).rejects.toThrow('missing required permissions');
 		expect(fetcher).toHaveBeenCalledTimes(2);
 		await expect(
-			f.t.action(api.hubspotOAuth.finish, { state, code: 'synthetic-code' })
+			f.t.action(api.hubspot.oAuth.finish, { state, code: 'synthetic-code' })
 		).rejects.toThrow('expired');
 		expect(fetcher).toHaveBeenCalledTimes(2);
 		expect((await f.t.run(({ db }) => readTestConnection(db, f.connectionId)))?.generation).toBe(1);
@@ -275,8 +280,9 @@ describe('deal picker', () => {
 		);
 		vi.stubGlobal('fetch', fetcher);
 		for (const search of ['', 'Closed']) {
-			const result = await f.t.action(api.hubspotDeals.list, {
+			const result = await f.t.action(api.hubspot.deals.list, {
 				membershipId: f.owner.membershipId,
+				expectedConnectionId: f.connectionId,
 				search
 			});
 			expect(result.deals).toEqual([{ id: '1', name: 'Closed won' }]);

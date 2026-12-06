@@ -1,0 +1,29 @@
+<script lang="ts">
+	import IntegrationCatalogLayout from './IntegrationCatalogLayout.svelte';
+	import WorkspacePresentationReporter from '$lib/workspace/components/WorkspacePresentationReporter.svelte';
+	import { useIntegrationCatalog } from '$lib/integrations/state/catalog.svelte';
+
+	const catalog = useIntegrationCatalog();
+	let search = $state('');
+	const query = $derived(search.trim().toLowerCase());
+	const entries = $derived(
+		catalog.entries.filter((entry) =>
+			`${entry.name} ${entry.summary}`.toLowerCase().includes(query)
+		)
+	);
+</script>
+
+<WorkspacePresentationReporter outcome="success" />
+
+<IntegrationCatalogLayout {entries} loading={false} bind:search>
+	{#snippet notice()}
+		{#if catalog.error}
+			<p role="alert" class="mb-3 text-xs">
+				Couldn’t check installation. <button
+					class="cursor-pointer underline"
+					onclick={() => catalog.retry()}>Try again</button
+				>
+			</p>
+		{/if}
+	{/snippet}
+</IntegrationCatalogLayout>

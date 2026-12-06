@@ -1,6 +1,6 @@
 import { PlaybookValidationError } from './validation-error';
-import type { SourceBlock } from '../document/source-model';
-import { CompiledDocument } from '../document/compiled-document';
+import type { SourceBlock } from '../document/source/source-model';
+import { CompiledDocument } from '../document/compose/compiled-document';
 import { PlaybookGeometryIndex } from './geometry-index';
 import type { TemplateItem } from './model';
 import { playbookStructure } from './structure';

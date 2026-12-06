@@ -11,16 +11,16 @@ import { identity, initializeViewer } from '../../support/contract-data';
 const modules = import.meta.glob('../../../src/convex/**/*.*s');
 function liveAccount(client: {
 	query: (
-		query: typeof api.accounts.viewer,
+		query: typeof api.accounts.accounts.viewer,
 		args: {}
-	) => Promise<FunctionReturnType<typeof api.accounts.viewer>>;
-	mutation: (mutation: typeof api.profiles.initialize, args: {}) => Promise<null>;
+	) => Promise<FunctionReturnType<typeof api.accounts.accounts.viewer>>;
+	mutation: (mutation: typeof api.accounts.profiles.initialize, args: {}) => Promise<null>;
 }) {
 	const preparation = new AccountPreparation();
 	return async () => {
-		const viewer = await client.query(api.accounts.viewer, {});
-		await preparation.initialize(viewer, 1, () => client.mutation(api.profiles.initialize, {}));
-		return client.query(api.accounts.viewer, {});
+		const viewer = await client.query(api.accounts.accounts.viewer, {});
+		await preparation.initialize(viewer, 1, () => client.mutation(api.accounts.profiles.initialize, {}));
+		return client.query(api.accounts.accounts.viewer, {});
 	};
 }
 
@@ -72,7 +72,7 @@ it('reads returning accounts and provisions missing state once without restartin
 	const provisioned = await prepareNew();
 	expect(Boolean(provisioned && !provisioned.needsInitialization)).toBe(true);
 	await prepareNew();
-	expect(newMutation).toHaveBeenCalledExactlyOnceWith(api.profiles.initialize, {});
+	expect(newMutation).toHaveBeenCalledExactlyOnceWith(api.accounts.profiles.initialize, {});
 });
 
 it('scopes consolidated Home assistance to the authenticated membership and excludes advisory hints from admission', async () => {
@@ -80,10 +80,10 @@ it('scopes consolidated Home assistance to the authenticated membership and excl
 	await t.run(async (ctx) => {
 		await initializeViewer(ctx);
 	});
-	const viewer = await t.query(api.accounts.viewer, {});
+	const viewer = await t.query(api.accounts.accounts.viewer, {});
 	expect(viewer).not.toHaveProperty('hasCreatedContract');
 	expect(viewer).not.toHaveProperty('colleaguesInvited');
-	const bootstrap = await t.query(api.accounts.homeBootstrap, {});
+	const bootstrap = await t.query(api.accounts.accounts.homeBootstrap, {});
 	expect(bootstrap.viewer).toEqual(viewer);
 	const home = bootstrap.home!;
 	expect(home.scope).toEqual({
@@ -92,12 +92,12 @@ it('scopes consolidated Home assistance to the authenticated membership and excl
 		companyId: viewer!.company!.id
 	});
 	expect(home).toMatchObject({ search: '', cursor: null, numItems: 24 });
-	const hints = await t.query(api.accounts.setupHints, {});
+	const hints = await t.query(api.accounts.accounts.setupHints, {});
 	expect(hints).toEqual({ complete: false, nextStep: 'template', contractId: null });
 	expect(bootstrap.setup).toEqual({ membershipId: viewer!.membership!.id, progress: hints });
 	await expect(
 		t
 			.withIdentity({ ...identity, subject: 'other', tokenIdentifier: 'other' })
-			.query(api.accounts.setupHints, {})
+			.query(api.accounts.accounts.setupHints, {})
 	).rejects.toThrow();
 });

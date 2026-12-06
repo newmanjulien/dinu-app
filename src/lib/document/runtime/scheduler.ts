@@ -1,4 +1,5 @@
 import { recordSchedulerWindow, type SchedulerWindowSample } from './render-perf';
+import { createBrowserSchedulerTransport, type SchedulerTransport } from './scheduler-transport';
 
 export type RenderPriority = 'foreground' | 'background' | 'alternative';
 export type Priority = () => RenderPriority;
@@ -25,7 +26,10 @@ interface Slice {
 
 /** Shared CPU/DOM slices. Priority is read at dispatch, so navigation promotes queued work. */
 export class DocumentScheduler {
-	constructor(private admitted: (priority: RenderPriority) => boolean = () => true) {}
+	constructor(
+		private admitted: (priority: RenderPriority) => boolean = () => true,
+		private transport: SchedulerTransport = createBrowserSchedulerTransport()
+	) {}
 	#queue: Slice[] = [];
 	#nextOrder = 0;
 	#scheduled?: { mode: DispatchMode; cancel: () => void };
@@ -136,7 +140,9 @@ export class DocumentScheduler {
 			this.#dispatch(mode);
 		};
 		let cancel: () => void;
-		if (mode === 'paced') {
+		if (mode === 'immediate') {
+			cancel = this.transport.post(dispatch);
+		} else if (mode === 'paced') {
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			const frame = requestAnimationFrame(() => {
 				timer = setTimeout(dispatch, 0);
@@ -155,7 +161,7 @@ export class DocumentScheduler {
 			});
 			cancel = () => window.cancelIdleCallback(id);
 		} else {
-			const id = setTimeout(dispatch, mode === 'immediate' ? 0 : 50);
+			const id = setTimeout(dispatch, 50);
 			cancel = () => clearTimeout(id);
 		}
 		this.#scheduled = { mode, cancel };
@@ -226,6 +232,7 @@ export class DocumentScheduler {
 		this.#destroyed = true;
 		this.#scheduled?.cancel();
 		this.#scheduled = undefined;
+		this.transport.destroy();
 		if (!this.#busy) this.#finishWindow();
 		if (this.#listening) document.removeEventListener('visibilitychange', this.#visibility);
 		for (const slice of this.#queue) {

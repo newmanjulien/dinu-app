@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BuyerDownload } from '../../../src/lib/buyer/download.svelte';
+import { BuyerDownload } from '../../../src/lib/buyer/state/download.svelte';
 import { downloadWord } from '../../../src/lib/document/export/download';
 import { deferred } from '../../support/transport';
 
+vi.mock('$env/dynamic/public', () => ({
+	env: { PUBLIC_CONVEX_SITE_URL: 'https://test.convex.site' }
+}));
 vi.mock('../../../src/lib/document/export/download', () => ({ downloadWord: vi.fn() }));
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -34,11 +37,14 @@ describe('buyer download ownership', () => {
 		await f.download.start();
 		expect(f.fetcher).toHaveBeenCalledTimes(1);
 		expect(f.fetcher).toHaveBeenCalledWith(
-			`/api/buyer/${buyerCode}/download`,
+			'https://test.convex.site/buyer/download',
 			expect.objectContaining({
 				method: 'POST',
 				cache: 'no-store',
-				body: JSON.stringify({ displayIdentity: f.state.displayed.displayIdentity })
+				body: JSON.stringify({
+					token: buyerCode,
+					displayIdentity: f.state.displayed.displayIdentity
+				})
 			})
 		);
 		f.result.resolve(response());

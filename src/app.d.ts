@@ -3,12 +3,18 @@ import type { AuthObject } from '@clerk/backend';
 declare global {
 	namespace App {
 		interface Locals {
+			contentHints?: readonly import('$lib/data/content-hint-codec').ContentHintScope[];
 			auth?: () => AuthObject;
-			buyerPageCredential?: () => Promise<import('$lib/server/buyer-token').BuyerCredential>;
+			workspaceRequest?: import('$lib/server/workspace/request').WorkspaceRequest | null;
+			initialRouteData?: import('$lib/server/workspace/initial-route').InitialRouteData | null;
+			buyerPageCredential?: () => Promise<import('$lib/server/buyer/token').BuyerCredential>;
 		}
 		interface PageData {
-			workspaceHints?: import('$lib/auth/workspace-hint-cookie').WorkspaceHintSeed | null;
-			startup?: Promise<import('$lib/auth/startup-data').StartupData | null> | null;
+			workspaceLoading?: import('$lib/workspace/loading').WorkspaceLoadingFrame;
+			initialRouteData?: import('$lib/server/workspace/initial-route').InitialRouteData | null;
+			layoutHints?: import('$lib/workspace/layout-hint-cookie').LayoutHint | null;
+			buyerBootstrap?: Promise<import('$lib/buyer/startup').BuyerStartup | null> | null;
+			buyerContent?: Promise<import('$lib/buyer/startup').BuyerStartupContent | null> | null;
 		}
 	}
 }

@@ -1,6 +1,7 @@
 import type { ParagraphFragment, TableFragment } from './types';
 import {
 	LAYOUT_COORDINATE_TOLERANCE as EPSILON,
+	type GeometryDetail,
 	type ParagraphLayoutProfile,
 	type ParagraphBounds,
 	type TableLayoutProfile
@@ -17,13 +18,54 @@ function margins(style: CSSStyleDeclaration) {
 	};
 }
 
+/** Shared only by a bounds attempt and its immediate fallback; never escapes readParagraph. */
+class ParagraphRead {
+	#style?: CSSStyleDeclaration;
+	#leaves?: readonly HTMLElement[];
+	constructor(readonly element: HTMLElement) {}
+	get style(): CSSStyleDeclaration {
+		return (this.#style ??= getComputedStyle(this.element));
+	}
+	get leaves(): readonly HTMLElement[] {
+		return (this.#leaves ??= [
+			...this.element.querySelectorAll<HTMLElement>('[data-document-token]')
+		]);
+	}
+}
+
+export function readParagraph(
+	element: HTMLElement,
+	fragment: ParagraphFragment,
+	detail: 'exact'
+): ParagraphLayoutProfile;
+export function readParagraph(
+	element: HTMLElement,
+	fragment: ParagraphFragment,
+	detail: GeometryDetail,
+	fallback: 'exact' | 'defer'
+): ParagraphBounds | undefined;
+/** No visitor or DOM write occurs inside this call. A later exact upgrade starts a fresh read. */
+export function readParagraph(
+	element: HTMLElement,
+	fragment: ParagraphFragment,
+	detail: GeometryDetail,
+	fallback: 'exact' | 'defer' = 'exact'
+): ParagraphBounds | undefined {
+	const read = new ParagraphRead(element);
+	if (detail === 'bounds') {
+		const bounds = readParagraphBounds(read, fragment);
+		if (bounds || fallback === 'defer') return bounds;
+	}
+	return readParagraphProfile(read, fragment);
+}
+
 /** Whole placement is supported only by the production inline paragraph structure.
  * No line boxes or token boundaries are derived from this height read. */
-export function readParagraphBounds(
-	element: HTMLElement,
+function readParagraphBounds(
+	read: ParagraphRead,
 	fragment: ParagraphFragment
 ): ParagraphBounds | undefined {
-	const style = getComputedStyle(element);
+	const { element, style } = read;
 	if (
 		!element.matches(
 			fragment.role === 'title'
@@ -49,7 +91,7 @@ export function readParagraphBounds(
 		parseFloat(style.lineHeight) <= 0
 	)
 		return undefined;
-	const leaves = [...element.querySelectorAll<HTMLElement>('[data-document-token]')];
+	const leaves = read.leaves;
 	if (leaves.length !== fragment.tokens.length) return undefined;
 	for (let index = 0; index < leaves.length; index++) {
 		const leaf = leaves[index];
@@ -93,15 +135,16 @@ export function readParagraphBounds(
 /** Reads text leaves, not wrapper bounds (which can include multiple lines).
  * DOM order is the unconditional marker's index in the whole prepared paragraph.
  */
-export function readParagraphProfile(
-	element: HTMLElement,
+function readParagraphProfile(
+	read: ParagraphRead,
 	fragment: ParagraphFragment
 ): ParagraphLayoutProfile {
+	const { element } = read;
 	requireLayout(
 		element.matches(fragment.role === 'title' ? 'h1' : fragment.role === 'heading' ? 'h2' : 'p'),
 		'missing text element'
 	);
-	const style = getComputedStyle(element);
+	const style = read.style;
 	requireLayout(
 		[style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth].every(
 			(value) => parseFloat(value) === 0
@@ -112,7 +155,7 @@ export function readParagraphProfile(
 	const contentHeight = bounds.height;
 	const lineHeight = parseFloat(style.lineHeight);
 	requireLayout(Number.isFinite(lineHeight) && lineHeight > 0, 'paragraph line height');
-	const leaves = [...element.querySelectorAll<HTMLElement>('[data-document-token]')];
+	const leaves = read.leaves;
 	requireLayout(leaves.length === fragment.tokens.length, 'paragraph token markers');
 	const range = element.ownerDocument.createRange();
 	const observed: { top: number; startToken: number; endToken: number }[] = [];

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocumentScheduler } from '../../src/lib/document/runtime/scheduler';
+import { createTimerSchedulerTransport } from '../../src/lib/document/runtime/scheduler-transport';
 
 describe('scheduling work', () => {
 	let scheduler: DocumentScheduler;
@@ -17,7 +18,7 @@ describe('scheduling work', () => {
 			},
 			cancelIdleCallback: (id: number) => idle.delete(id)
 		});
-		scheduler = new DocumentScheduler();
+		scheduler = new DocumentScheduler(undefined, createTimerSchedulerTransport());
 	});
 
 	function dispatchIdle() {

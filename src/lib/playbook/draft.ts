@@ -1,4 +1,4 @@
-import type { DeepReadonly } from '../immutable';
+import type { DeepReadonly } from '../utils/immutable';
 import { semanticTarget } from './content';
 import type {
 	BuyerExplanation,

@@ -15,7 +15,7 @@ export const PAGE_FORMAT = {
 } as const;
 
 // Bump when production typography, fragment markup or geometry CSS changes.
-export const LAYOUT_EPOCH = `document-layout-v10:${JSON.stringify([PAGE_FORMAT, DOCUMENT_FORMAT])}`;
+export const LAYOUT_EPOCH = `document-layout-v11:${JSON.stringify([PAGE_FORMAT, DOCUMENT_FORMAT])}`;
 export function pageCapacity(pageIndex: number): number {
 	return (
 		PAGE_FORMAT.height -

@@ -1,5 +1,5 @@
 import { v, type Infer } from 'convex/values';
-import { sourcePoint } from '../document/source-validators';
+import { sourcePoint } from '../document/source/source-validators';
 
 export const discussionPoint = v.union(
 	v.object({ kind: v.literal('source'), point: sourcePoint }),
@@ -36,7 +36,7 @@ export const discussionAccess = v.union(
 	v.object({ kind: v.literal('buyer'), token: v.string() }),
 	v.object({
 		kind: v.literal('seller'),
-		id: v.id('savedContracts')
+		id: v.id('contracts')
 	})
 );
 export type DiscussionAccess = Infer<typeof discussionAccess>;
@@ -104,6 +104,8 @@ export const writeResult = v.object({
 	messageId: v.id('discussionMessages')
 });
 export type DiscussionWriteResult = Infer<typeof writeResult>;
+
+export const MAX_MARK_SEEN_BATCH = 100;
 
 export const seenMessages = v.array(
 	v.object({ messageId: v.id('discussionMessages'), revision: v.number() })

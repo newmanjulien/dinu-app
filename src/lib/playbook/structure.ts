@@ -1,6 +1,6 @@
-import type { DeepReadonly } from '../immutable';
+import type { DeepReadonly } from '../utils/immutable';
 import type { Id } from '../../convex/_generated/dataModel';
-import { hasMeaningfulReplacement } from '../document/replacement-content';
+import { hasMeaningfulReplacement } from '../document/compose/replacement-content';
 import type {
 	ContractChange,
 	RepInstructionRecord,
@@ -43,7 +43,7 @@ export type StructureItem<ItemId extends string = Id<'playbookItems'>> = ItemStr
 };
 export type OwnedStructureItem = StructureItem & {
 	_id: Id<'playbookItems'>;
-	companyId: Id<'company'>;
+	companyId: Id<'companies'>;
 };
 export type AuthoringWatermark = {
 	templateSourceFingerprint: string;
@@ -68,7 +68,7 @@ type ItemIdentity = Pick<
 export type TemplateItemRecord = ItemIdentity & TemplateItem;
 type DetailIdentity = {
 	_id: Id<'playbookItems'>;
-	companyId: Id<'company'>;
+	companyId: Id<'companies'>;
 	currentRevisionId: Id<'playbookItemRevisions'>;
 	lastOperation?: { id: string; callerId: Id<'profiles'> };
 	renderKey: string;

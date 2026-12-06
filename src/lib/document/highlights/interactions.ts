@@ -1,4 +1,4 @@
-import type { AnnotationActivation } from '../annotation-anchor';
+import type { AnnotationActivation } from '../annotations/annotation-anchor';
 import type { DocumentHighlightController } from './controller';
 import { countOverlayWork } from '../runtime/render-perf';
 import { SELECTION_GESTURE, type GestureNotice } from '../selection/document-selection';
@@ -54,13 +54,11 @@ export class DocumentGestureInteractions {
 	#unsubscribe: () => void;
 	#hoverFrame: number | undefined;
 	#customClick = false;
-	#hoverItem: string | undefined;
 
 	constructor(
 		stage: HTMLElement,
 		highlights: DocumentHighlightController,
-		onIntent: (intent: DocumentGestureIntent) => void,
-		private onItemIntent?: (itemId: string) => void
+		onIntent: (intent: DocumentGestureIntent) => void
 	) {
 		this.#stage = stage;
 		this.#highlights = highlights;
@@ -68,18 +66,6 @@ export class DocumentGestureInteractions {
 		const options = { signal: this.#events.signal };
 		stage.addEventListener('pointerdown', this.#down, options);
 		stage.addEventListener('pointermove', this.#hoverMove, options);
-		stage.addEventListener(
-			'focusin',
-			(event) => {
-				const owner =
-					event.target instanceof Element
-						? event.target.closest<HTMLElement>('[data-item-id]')
-						: null;
-				if (this.#annotationsEnabled() && owner?.dataset.itemId)
-					this.onItemIntent?.(owner.dataset.itemId);
-			},
-			options
-		);
 		stage.addEventListener('pointerleave', this.#leave, options);
 		stage.addEventListener('click', this.#click, options);
 		stage.addEventListener(SELECTION_GESTURE, this.#selectionGesture, options);
@@ -119,16 +105,12 @@ export class DocumentGestureInteractions {
 	#canActivate(owner: HTMLElement) {
 		return owner.dataset.discussionId !== undefined
 			? owner.dataset.discussionId !== 'composer' && Boolean(this.#policy.discussionActivation)
-			: this.#policy.clauseActivation;
+			: this.#policy.clauseActivation && owner.getAttribute('aria-disabled') !== 'true';
 	}
 
 	#stageElementAt(x: number, y: number) {
 		const element = document.elementFromPoint(x, y);
 		return element && this.#stage.contains(element) ? element : null;
-	}
-
-	#clauseOwnerAt(x: number, y: number) {
-		return this.#stageElementAt(x, y)?.closest<HTMLElement>('.playbook-trigger') ?? null;
 	}
 
 	#hit(x: number, y: number) {
@@ -143,24 +125,14 @@ export class DocumentGestureInteractions {
 			: null;
 	}
 
-	#ownerAt(x: number, y: number) {
-		const owner = this.#clauseOwnerAt(x, y);
-		return this.#hit(x, y) ?? owner;
-	}
-
 	#setHover(owner: HTMLElement | null) {
-		const itemId = owner?.dataset.itemId;
-		if (itemId !== this.#hoverItem) {
-			this.#hoverItem = itemId;
-			if (itemId) this.onItemIntent?.(itemId);
-		}
 		const annotationId = owner?.dataset.annotationId ?? null;
 		this.#highlights.setHoveredAnnotationId(annotationId);
 		this.#stage.toggleAttribute('data-clause-hover', annotationId !== null);
 	}
 
 	#updateHover = () => {
-		if (this.#stage.hasAttribute('data-selection-drag')) return;
+		if (this.#stage.hasAttribute('data-selection-drag') || this.#gesture?.dragged) return;
 		this.#setHover(this.#pointer ? this.#hit(this.#pointer.x, this.#pointer.y) : null);
 	};
 	#scheduleHover = () => {
@@ -184,7 +156,7 @@ export class DocumentGestureInteractions {
 			event.button !== 0
 		)
 			return;
-		const owner = this.#ownerAt(event.clientX, event.clientY);
+		const owner = this.#hit(event.clientX, event.clientY);
 		this.#gesture = {
 			pointerId: event.pointerId,
 			x: event.clientX,
@@ -204,13 +176,17 @@ export class DocumentGestureInteractions {
 		const gesture = this.#gesture;
 		if (
 			gesture?.pointerId === event.pointerId &&
+			!gesture.dragged &&
 			Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > DRAG_DISTANCE
-		)
+		) {
 			gesture.dragged = true;
+			this.#cancelHover();
+			this.#setHover(null);
+		}
 	};
 
 	#hoverMove = (event: PointerEvent) => {
-		if (this.#stage.hasAttribute('data-selection-drag')) return;
+		if (this.#stage.hasAttribute('data-selection-drag') || this.#gesture?.dragged) return;
 		if (!this.#annotationsEnabled() || !event.isPrimary || event.pointerType === 'touch') return;
 		this.#pointer = { x: event.clientX, y: event.clientY };
 		this.#scheduleHover();
@@ -221,7 +197,7 @@ export class DocumentGestureInteractions {
 		const gesture = this.#gesture;
 		if (!gesture || gesture.pointerId !== event.pointerId) return;
 		this.#gesture = null;
-		const owner = this.#ownerAt(event.clientX, event.clientY);
+		const owner = this.#hit(event.clientX, event.clientY);
 		if (
 			gesture.dragged ||
 			event.button !== 0 ||
@@ -300,7 +276,7 @@ export class DocumentGestureInteractions {
 		this.#setHover(null);
 		this.#customClick = notice.kind !== 'start';
 		if (notice.kind === 'click') {
-			const owner = this.#ownerAt(notice.x, notice.y);
+			const owner = this.#hit(notice.x, notice.y);
 			this.#completed = owner
 				? { kind: 'activate-annotation', owner }
 				: { kind: 'activate-background' };

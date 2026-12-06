@@ -2,7 +2,7 @@
 
 The current backend/client model requires a fresh database and matching frontend. No inventory, reset, re-seed, or deployment was performed during the master-plan implementation. The former preservation cutover and compatibility gates are retired; there is no runtime migration or old-client compatibility path.
 
-The [2026-11-06 reset record](production-data-reconciliation.md) is historical evidence, not proof of current target state. [Current architecture](data-model.md) describes the strict schema. Provision/reset and seed the intended target as part of a separately authorized release, reconcile any external provider work, then publish matching backend/frontend and reload clients.
+The [2026-11-06 reset record](archive/production-data-reconciliation.md) is historical evidence, not proof of current target state. [Current architecture](data-model.md) describes the strict schema. Provision/reset and seed the intended target as part of a separately authorized release, reconcile any external provider work, then publish matching backend/frontend and reload clients.
 
 After the release gates are cleared, push to `main` to release Dinu. Vercel builds the website and deploys Convex from
 the same checkout. Automatic deployments from other branches are disabled by
@@ -26,7 +26,7 @@ Clerk issuer `https://expert-seal-1242.clerk.accounts.dev`. Its deletion webhook
 `https://disciplined-squid-496.convex.site/clerk/webhook`. Keep development and
 preview Clerk keys separate from the live production keys.
 
-The target constants in [`scripts/check-deployment.mjs`](../scripts/check-deployment.mjs)
+The target constants in [`scripts/ops/check-deployment.mjs`](../scripts/ops/check-deployment.mjs)
 are shared by both release phases. Convex URLs and the Clerk issuer are derived there.
 
 Vercel **Production** needs these variables:
@@ -71,12 +71,12 @@ standard RS256 signing. The checker also requires `email` to be
 Vercel runs the `buildCommand` in `vercel.json`:
 
 1. Convex selects the production backend and supplies its URL to the build command.
-2. `scripts/check-deployment.mjs preflight` checks production keys, instance,
+2. `scripts/ops/check-deployment.mjs preflight` checks production keys, instance,
    domain, Convex environment, JWT template including required identity claims,
    and OpenID issuer. It does not call the existing webhook endpoint.
 3. `npm run build` runs the existing Svelte/type checks and builds the website.
 4. Convex type-checks and deploys the backend, recording the Git commit SHA.
-5. `scripts/check-deployment.mjs smoke` checks the newly deployed webhook endpoint.
+5. `scripts/ops/check-deployment.mjs smoke` checks the newly deployed webhook endpoint.
    This phase derives its URL from the shared target: Convex's injected
    `PUBLIC_CONVEX_URL` exists only inside the earlier `--cmd` child process.
 6. Vercel publishes the website only after the smoke checks succeed.
@@ -110,6 +110,10 @@ production deployments or deploying Convex separately.
 
 ## Failures and recovery
 
+The [backend function path inventory](backend-function-paths.md) records endpoint moves and scheduled targets affected by the codebase reorganization. Existing queued jobs retain their original function names.
+
+The authored backend mounts a dedicated `emailPool` Workpool (four workers, automatic action retries disabled) alongside the two HubSpot pools and rate limiter. Invitations run inline in V8 and use the renamed `invitations` schema/API. Matching component/API declarations are regenerated at T03; local source edits do not activate these changes on a deployment.
+
 The deployments are not atomic. Convex can update before Vercel publishes, and
 open browser tabs can still use older frontend code. This incompatible release needs a fresh target and matching clients. Confirm the target and provider/scheduler state before publishing; routine build checks do not establish database readiness.
 
@@ -125,67 +129,53 @@ A rollback requires matching code, clients, database, files, and components. Rec
 Local `npm run dev` and `npm run build` are unchanged. Local development continues
 to use its existing configuration rather than the production release checker.
 
-Integration content ships with the website from `src/lib/integrations.ts`; no catalog initialization is required. Before the first static-catalog publication on a target, compare its stored editorial content with the shared code snapshot. Before deploying removal of the former catalog APIs, establish that supported served/open clients no longer need them. If clients remain or their status is uncertain, first publish the static frontend while retaining the old catalog backend/schema, then remove those APIs after client retirement. Legacy stored records need no cleanup for the application to work. See [integration catalog](integrations.md) for the transition and content maintenance.
+Integration content ships with the website from `src/lib/integrations/catalog.ts`; no catalog initialization is required. Before the first static-catalog publication on a target, compare its stored editorial content with the shared code snapshot. Before deploying removal of the former catalog APIs, establish that supported served/open clients no longer need them. If clients remain or their status is uncertain, first publish the static frontend while retaining the old catalog backend/schema, then remove those APIs after client retirement. Legacy stored records need no cleanup for the application to work. See [integration catalog](integrations.md) for the transition and content maintenance.
 
 <a id="backend-ownership-conversion"></a>
 
 ## Clean Playbook-only schema and client cutover
 
-The local model stores flat Playbook `concessions[]` and single `review` state directly on `savedContracts`, auto-syncs `buyerLinks.currentView`, stores anchored buyer-link comments in `discussionThreads`/`discussionMessages`, and uses 2-step `prepare`/`commit` for `wordExports` and `hubspotQuotePushes` with flat 24-hour `operationReceipts`. Materialized contract documents, native change chains, buyer change proposals, `approvalRequests`, `contractOutputs`, and download-acknowledgement journals are removed with no backwards compatibility; deploying to an existing environment requires a clean database reset/re-seed and client reload. Browser storage uses immutable-only disposable cache `dinu:v9` (IndexedDB 18), authoring cache `dinu:workspace-read:v2` (IndexedDB 8) and tab-scoped draft journal `dinu:drafts:v7` (envelope version 1).
+The local model stores flat Playbook `concessions[]` and single `review` state directly on `contracts`, auto-syncs `buyerLinks.currentView`, stores anchored buyer-link comments in `discussionThreads`/`discussionMessages`, and uses 2-step `prepare`/`commit` for `wordExports` and `hubspotQuotePushes` with flat 24-hour `operationReceipts`. Materialized contract documents, native change chains, buyer change proposals, `approvalRequests`, `contractOutputs`, and download-acknowledgement journals are removed with no backwards compatibility; deploying to an existing environment requires a clean database reset/re-seed and client reload. Browser storage uses immutable-only disposable cache `dinu:v9` (IndexedDB 18), authoring cache `dinu:workspace-read:v2` (IndexedDB 8) and tab-scoped draft journal `dinu:drafts:v7` (envelope version 1).
 
 Manual acceptance after database reset and re-seed includes: creating a contract, applying/removing Playbook concessions via `Apply option` / `Remove option`, requesting approval as a rep, approving/declining from left-margin `ReviewTags` as an admin, verifying buyer link auto-sync on zero pending/rejected concessions and contract rename, posting/replying/deleting comments on base text and applied concession text, confirming overlapping concessions silently remove affected comments while unrelated comments survive renumbering, Word download (seller + buyer), and HubSpot Quotes push. Local type/build/tests cannot certify visual/native provider behavior or browser rendering.
 
 Template authoring stores required `authoringGeneration`, `structuralGeneration`, and `validation` directly on `templateVersions`, with `currentTemplate` as a pure `{ companyId, versionId }` pointer; legacy `authoringMigrations` and pointer-clock fallbacks are removed. External integration maintenance retains its own live procedures:
 
-- Cal booking rollout uses the bounded `csmMaintenance:normalize` dry-run/apply
-  populations (`attempts`, `appointments`, `companies`), retaining every unresolved
-  ID/reason and converted-unknown/recovery-enrollment delta. Old receipt/snapshot
-  maintenance APIs are removed. Apply reuses current reducers, schedules GET recovery
-  only, and preserves lease/backoff/review/budget. Missing original proof stays
-  guarded review. A separately authorized complete attempt inventory/apply is required
-  before relying on affected historical initial-setup/support admission, including
-  already-format2 provider-negative failures with missing/invalid sender execution
-  tokens (`canceled`, `unknown`, `pending` or `inProgress`). These convert to guarded
-  unknown/review while retaining lineage and recovery history; only `success`/`failed`
-  execution with the required UID/operator evidence retains negative authority.
-  Deployment alone does not repair stored rows; no live inventory/apply occurred
-  during local implementation. See the [normalization and reviewed-recovery runbook](assisted-template-setup.md#snapshot-and-reference-reconciliation).
-- Before Cal rollout, verify actual numeric event/organizer IDs and API scope. Set
-  `CAL_EVENT_TYPE_ID`, `CAL_ORGANIZER_ID`, `CAL_API_KEY`, dedicated
-  `CAL_METADATA_SIGNING_SECRET`, and delivery-only `CAL_WEBHOOK_SECRET`. Preserve
-  the old delivery key as `CAL_LEGACY_METADATA_SECRET` before rotation; there is no
-  fallback to the current key. Setup/support share one event. Frozen references
-  survive delivery/signing-key changes; signing rotation affects new attempts only.
-- Release matching booking backend/client and retire old tabs; no receipt-protocol
-  negotiation or old context/settlement client API remains. Keep additive historical
-  schema/readers/verifiers until inventories are empty or unresolved obligations
-  safely retained/converted, old scheduled invocations drained and old issued URLs
-  accounted for. Drain wrappers `csmBookings:recoverWebhook` and
-  `csmSetupAppointments:legacyWebhook` only forward into the durable inbox.
-- Initial/replacement setup recovery is sanitized and company-authorized, using
-  original attendee proof. Webhook acknowledgement follows durable local retention,
-  with no provider IO in HTTP. Finite retry/review preserves uncertainty; erased
-  dispatch guards require exact terminal-before-investigation evidence, and positive
-  erased discovery stays closed without personal reconstruction. Appointment
-  cap/overflow resolution requires exhaustive attestation and fresh fenced proof.
-  Template release retires appointment work while retaining history/confirmed facts
-  and independent creation recovery. No provider invitations are cancelled.
-- Confirmed scheduled/cancelled header facts survive failed refresh. Scheduled
-  notices end at the confirmed call end; cancellation lasts until confirmed
-  rebooking/release. There is no unknown-status header. Cold display retains
-  concurrent config/slot GETs and the browser cache. No provider-wide exactly-once
-  or slot reservation is claimed. Live provider/scheduler/key rotation, browser,
-  inventory/apply and env/deployment checks are separate rollout prerequisites,
-  unperformed by local implementation.
-  No old `contractState:normalizeBatch`, `contractDefinitions:backfillProposals`,
-  `operationReceipts:migrateLegacy` or their removed retirement endpoints should be invoked.
-  Booking maintenance and external-delivery release checks above are still required
-  where their stored populations exist. Run any live operation only under its own authorized
-  target/rehearsal/recovery procedure.
+- The CSM redesign now uses `csmBookings` and singleton `calAvailabilityCache`,
+  with matching client APIs and a fresh-database cutover. Old Cal attempt,
+  appointment, evidence, preparation and erasure-guard tables, historical
+  normalization/review endpoints and scheduled drain wrappers have been removed.
+  Existing scheduled jobs retain their original names; reconcile the actual
+  target before publishing. No compatibility migration or live operation was
+  performed during local implementation/review.
+- Cal requires actual numeric `CAL_EVENT_TYPE_ID` and `CAL_ORGANIZER_ID`,
+  `CAL_API_KEY`, dedicated `CAL_METADATA_SIGNING_SECRET`, and matching delivery-only
+  `CAL_WEBHOOK_SECRET`. Setup/support share exactly one native Google Meet
+  integration location. Split conferencing and legacy metadata keys are not
+  supported. Changing metadata keys or scope changes verification of existing
+  associations; rotation continuity is not implemented.
+- The sender makes one POST with no slots preflight or conferencing PATCH.
+  Ambiguous outcomes stay blocked and use bounded GET-only recovery. The UTC
+  server cache fetches configuration before slots and fences concurrent refreshes.
+  Signed webhook commits validate numeric scope, strict instants and association;
+  local revision/UID/provider-time fences reject stale facts. Completed setup
+  qualification and pending uploads survive the end of a call. Release cannot
+  be reversed by later cancellation. See [the CSM contract](delegation.md) and
+  [pending-template release procedure](assisted-template-setup.md).
+- Native Cal configuration, live webhook fields/metadata propagation, scheduler
+  behavior, SaaS error timing and browser acceptance remain separate evidence.
+  Review completion does not imply automated verification, provider acceptance
+  or deployment authorization; use [the architecture ledger](architecture-redesign-plan.md).
+
+Removed contract/receipt migration endpoints are also unavailable: do not invoke
+`contracts/lib/state:normalizeBatch`, `contractDefinitions:backfillProposals` or
+`platform/operationReceipts:migrateLegacy` from historical procedures. Other
+external-delivery release procedures retain their own target and authorization
+requirements.
 
 ## Verification
 
-Before release, run `node --check scripts/check-deployment.mjs`,
+Before release, run `node --check scripts/ops/check-deployment.mjs`,
 `npm run verify` and `npx tsc --noEmit -p src/convex/tsconfig.json`.
 These verify script syntax, the existing lifecycle/performance/integration checks,
 frontend/backend type checks and the production build. They do not automatically

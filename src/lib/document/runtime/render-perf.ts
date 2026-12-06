@@ -1,7 +1,7 @@
 import { dev } from '$app/environment';
 import { env } from '$env/dynamic/public';
-import { describeDestination } from '$lib/auth/routes';
-import type { DocumentDomain } from '../domain/document-domain';
+import { describeDestination } from '$lib/workspace/routes';
+import type { DocumentDomain } from '../domain';
 import type { LayoutProfileMetrics } from '../pagination/profiler';
 
 const enabled = () => dev || env.PUBLIC_DOCUMENT_PERF === '1';

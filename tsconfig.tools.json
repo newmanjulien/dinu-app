@@ -14,8 +14,9 @@
 		"resolveJsonModule": true,
 		"allowImportingTsExtensions": true,
 		"paths": {
-			"$lib/*": ["./src/lib/*"]
+			"$lib/*": ["./src/lib/*"],
+			"$convex/*": ["./src/convex/*"]
 		}
 	},
-	"include": ["scripts/**/*.mjs", "scripts/**/*.ts", "svelte.config.js", "vitest*.config.ts"]
+	"include": ["scripts/**/*.mjs", "scripts/**/*.ts", "svelte.config.js", "vitest.config.ts", "tests/vitest.*.config.ts"]
 }

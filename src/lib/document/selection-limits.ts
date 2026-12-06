@@ -1,2 +1,0 @@
-export const MAX_SELECTED_CONCESSIONS = 1024;
-export const MAX_APPLICATION_ID_LENGTH = 300;

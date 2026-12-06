@@ -1,6 +1,6 @@
 import type { RepInstruction } from '../../src/lib/playbook/model';
 import type { MutationCtx } from '../../src/convex/_generated/server';
-import type { SourceBlock } from '../../src/lib/document/source-model';
+import type { SourceBlock } from '../../src/lib/document/source/source-model';
 
 export const block: SourceBlock = {
 	kind: 'paragraph',
@@ -58,7 +58,7 @@ export async function initializeViewer(ctx: MutationCtx) {
 		email: identity.email,
 		name: 'Rep'
 	});
-	const companyId = await ctx.db.insert('company', {
+	const companyId = await ctx.db.insert('companies', {
 		hasRepInstructions: false,
 		name: 'Synthetic company',
 		ownerProfileId: id,

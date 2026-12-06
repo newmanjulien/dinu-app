@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
 import { expect, it, vi, afterEach } from 'vitest';
 import { getFunctionName } from 'convex/server';
-import { load as home } from '../../src/routes/(workspace)/contracts/+page.server';
-import { load as invitation } from '../../src/routes/(entry)/invitation/+page.server';
+import { loadInitialWorkspaceRoute } from '../../src/lib/server/workspace/initial-route';
+import { load as workspaceLayoutLoad } from '../../src/routes/(app)/(workspace)/+layout.server';
+import { load as invitation } from '../../src/routes/(app)/(entry)/invitation/+page.server';
 const requests = vi.hoisted(() => ({
 	pending: new Map<string, { resolve: (value: unknown) => void; signal: AbortSignal }>()
 }));
@@ -35,19 +37,31 @@ afterEach(() => {
 });
 it('returns Contracts HTML immediately with one bounded, scoped bootstrap stream', async () => {
 	vi.useFakeTimers();
-	const event = {
+	const event = () => ({
 		locals: { auth: () => ({ sessionId: 's', userId: 'u', getToken: async () => 't' }) },
-		isDataRequest: false
-	} as any;
-	const result = home(event) as any;
-	expect(result).not.toBeInstanceOf(Promise);
-	await Promise.resolve();
-	await Promise.resolve();
-	expect([...requests.pending.keys()]).toEqual(['accounts:homeBootstrap']);
+		isDataRequest: false,
+		route: { id: '/(app)/(workspace)/contracts' },
+		url: new URL('https://test.local/contracts'),
+		params: {},
+		request: { signal: new AbortController().signal },
+		setHeaders: vi.fn()
+	});
+	const loadHome = async () => {
+		const current = event();
+		const initialRouteData = await loadInitialWorkspaceRoute(current as any);
+		return workspaceLayoutLoad({
+			...current,
+			locals: { ...current.locals, initialRouteData }
+		} as any) as any;
+	};
+	const result = await loadHome();
+	expect(result.initialRouteData.pathname).toBe('/contracts');
+	await vi.advanceTimersByTimeAsync(0);
+	expect([...requests.pending.keys()]).toEqual(['accounts/accounts:homeBootstrap']);
 	requests.pending
-		.get('accounts:homeBootstrap')!
+		.get('accounts/accounts:homeBootstrap')!
 		.resolve({ viewer: null, home: null, setup: null });
-	expect(await result.startup).toEqual({
+	expect(await result.initialRouteData.startup).toEqual({
 		viewer: null,
 		home: null,
 		setup: null,
@@ -55,19 +69,19 @@ it('returns Contracts HTML immediately with one bounded, scoped bootstrap stream
 		sessionId: 's'
 	});
 	requests.pending.clear();
-	const stalled = home(event) as any;
-	await Promise.resolve();
-	await Promise.resolve();
-	expect(requests.pending.get('accounts:homeBootstrap')!.signal.aborted).toBe(false);
+	const stalled = await loadHome();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(requests.pending.get('accounts/accounts:homeBootstrap')!.signal.aborted).toBe(false);
 	await vi.advanceTimersByTimeAsync(5_001);
-	expect(await stalled.startup).toBeNull();
-	expect(requests.pending.get('accounts:homeBootstrap')!.signal.aborted).toBe(true);
+	expect(await stalled.initialRouteData.startup).toBeNull();
+	expect(requests.pending.get('accounts/accounts:homeBootstrap')!.signal.aborted).toBe(true);
 });
 it('streams an anonymous invitation and bounds a service that ignores cancellation', async () => {
 	vi.useFakeTimers();
 	const result = invitation({
 		url: new URL(`https://test.local/invitation?invitation=${'x'.repeat(43)}`),
 		locals: {},
+		request: { signal: new AbortController().signal },
 		setHeaders: vi.fn()
 	} as any) as any;
 	expect(result).not.toBeInstanceOf(Promise);
@@ -77,5 +91,40 @@ it('streams an anonymous invitation and bounds a service that ignores cancellati
 	expect(await result.previewRequest).toEqual({
 		preview: null,
 		error: 'Unable to load this invitation. Please try again.'
+	});
+});
+
+it('eliminates warm-nav __data.json stalls by omitting page.server files, skipping data requests, and avoiding url reads in authenticated workspace layout load', async () => {
+	expect(existsSync('src/routes/(app)/(workspace)/contracts/+page.server.ts')).toBe(false);
+	expect(
+		existsSync('src/routes/(app)/(workspace)/contracts/(document)/[id]/+page.server.ts')
+	).toBe(false);
+	expect(existsSync('src/routes/(app)/(workspace)/template/+page.server.ts')).toBe(false);
+
+	const dataNav = await loadInitialWorkspaceRoute({
+		isDataRequest: true,
+		route: { id: '/(app)/(workspace)/contracts' },
+		url: new URL('https://test.local/contracts'),
+		params: {},
+		locals: { auth: () => ({ sessionId: 's', userId: 'u', getToken: async () => 't' }) },
+		request: { signal: new AbortController().signal }
+	} as any);
+	expect(dataNav).toBeNull();
+	expect(requests.pending.size).toBe(0);
+
+	const result = workspaceLayoutLoad({
+		locals: {
+			auth: () => ({ sessionId: 's', userId: 'u', getToken: async () => 't' }),
+			initialRouteData: null
+		},
+		get url(): URL {
+			throw new Error('Authenticated workspace layout load must not read event.url');
+		},
+		setHeaders: vi.fn()
+	} as any);
+	expect(result).toEqual({
+		workspaceIdentity: { userId: 'u', sessionId: 's' },
+		layoutHints: null,
+		initialRouteData: null
 	});
 });

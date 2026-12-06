@@ -1,5 +1,5 @@
-import type { Address } from './numbering';
-import type { SourceIndex } from './source-index';
+import type { Address } from './numbering/numbering';
+import type { SourceIndex } from './source/source-index';
 
 type ReferenceRangeIndex = Pick<SourceIndex, 'numberingItems' | 'blockOrdinals'>;
 

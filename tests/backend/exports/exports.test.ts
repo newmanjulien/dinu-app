@@ -5,7 +5,7 @@ import {
 	api,
 	internal,
 	fixture,
-	exportDelivery,
+	exportEvent,
 	readyExport,
 	currentContract,
 	events,
@@ -26,7 +26,7 @@ describe('Word export delivery and file lifetime', () => {
 		const attempt = await readyExport(f, 'download');
 		const first = {
 			attempt: await f.t.run(({ db }) => db.get('wordExports', attempt._id)),
-			delivery: await exportDelivery(f, attempt._id)
+			delivery: await exportEvent(f, attempt._id)
 		};
 		expect(first).toMatchObject({
 			attempt: { createdAt: NOW },
@@ -37,7 +37,7 @@ describe('Word export delivery and file lifetime', () => {
 		]);
 		vi.setSystemTime(NOW + 60_000);
 		const contract = await currentContract(f);
-		const retry = await f.t.mutation(internal.contractExports.commit, {
+		const retry = await f.t.mutation(internal.exports.contracts.commit, {
 			membershipId: f.owner.membershipId,
 			id: f.id,
 			operationId: fixtureOperationId('download'),
@@ -46,7 +46,15 @@ describe('Word export delivery and file lifetime', () => {
 			size: attempt.size,
 			expectedTemplateVersionId: contract.root.templateVersionId,
 			expectedStateRevision: contract.root.stateRevision,
-			expectedTitle: contract.root.title
+			expectedTitle: contract.root.title,
+			expectedDestination: contract.hubspot
+				? {
+						connectionId: contract.hubspot.connectionId,
+						accountId: contract.hubspot.accountId,
+						dealId: contract.hubspot.dealId,
+						generation: contract.hubspot.generation
+					}
+				: undefined
 		});
 		expect(retry.filename).toBe(attempt.filename);
 		expect((await events(f)).filter((e) => e.kind === 'downloaded')).toHaveLength(1);
@@ -55,7 +63,7 @@ describe('Word export delivery and file lifetime', () => {
 	it('adds no attachment hold or CRM activity for an unlinked download', async () => {
 		const f = await fixture();
 		await f.t.run(({ db }) => db.delete('hubspotConnections', f.connectionId));
-		const created = await f.t.mutation(api.contracts.create, {
+		const created = await f.t.mutation(api.contracts.contracts.create, {
 			membershipId: f.owner.membershipId,
 			title: 'Manual',
 			operationId: fixtureOperationId('manual')
@@ -63,7 +71,7 @@ describe('Word export delivery and file lifetime', () => {
 		if (created.status !== 'created') throw new Error('Manual creation failed');
 		f.id = created.id;
 		const attempt = await readyExport(f);
-		expect(await exportDelivery(f, attempt._id)).toBeNull();
+		expect(await exportEvent(f, attempt._id)).toBeNull();
 		expect(attempt.expiresAt).toBe(NOW + HOUR + 15 * 60_000);
 		expect((await events(f)).map((e) => e.kind)).toEqual(['created']);
 	});
@@ -86,38 +94,42 @@ describe('Word export delivery and file lifetime', () => {
 			fileId: '301'
 		});
 		const stored = (await f.t.run(({ db }) => db.get('wordExports', attempt._id)))!;
-		const delivery = await exportDelivery(f, attempt._id);
-		expect(delivery?.remoteFileId).toBe('301');
+		const delivery = await exportEvent(f, attempt._id);
+		expect(delivery?.fileId).toBe('301');
 		expect(delivery?.attachmentUntil).toBeUndefined();
 		expect(stored.expiresAt).toBe(NOW + HOUR + 15 * 60_000);
 		vi.setSystemTime(stored.expiresAt! - 1);
-		await f.t.mutation(internal.contractExports.expire, {});
+		await f.t.mutation(internal.exports.contracts.expire, {});
 		expect(await f.t.run(async ({ storage }) => Boolean(await storage.get(attempt.fileId!)))).toBe(
 			true
 		);
 		vi.setSystemTime(stored.expiresAt!);
-		await f.t.mutation(internal.contractExports.expire, {});
+		await f.t.mutation(internal.exports.contracts.expire, {});
 		expect(await f.t.run(({ storage }) => storage.get(attempt.fileId!))).toBeNull();
 		expect(await f.t.run(({ db }) => db.get('wordExports', attempt._id))).toMatchObject({
 			sha256: attempt.sha256
 		});
 		expect((await f.t.run(({ db }) => db.get('wordExports', attempt._id)))?.fileId).toBeUndefined();
-		expect((await exportDelivery(f, attempt._id))?.remoteFileId).toBe('301');
+		expect((await exportEvent(f, attempt._id))?.fileId).toBe('301');
 	});
 
 	it('refuses commit if the saved contract changes between prepare and commit', async () => {
 		const f = await fixture();
-		const prepared = await f.t.query(internal.contractExports.prepare, {
+		const prepared = await f.t.query(internal.exports.contracts.prepare, {
 			membershipId: f.owner.membershipId,
 			id: f.id,
 			operationId: fixtureOperationId('stale-commit'),
 			expectedStateRevision: 0
 		});
 		if (prepared.kind !== 'generate') throw new Error('Expected generate');
-		await f.t.mutation(api.contracts.save, application(f));
+		await f.t.mutation(api.contracts.contracts.save, application(f));
 		const fileId = await f.t.run(({ storage }) => storage.store(new Blob([bytes])));
+		await f.t.mutation(internal.platform.storageOwnership.register, {
+			fileId,
+			owner: { kind: 'company', companyId: f.owner.companyId }
+		});
 		await expect(
-			f.t.mutation(internal.contractExports.commit, {
+			f.t.mutation(internal.exports.contracts.commit, {
 				membershipId: f.owner.membershipId,
 				id: f.id,
 				operationId: fixtureOperationId('stale-commit'),
@@ -126,7 +138,8 @@ describe('Word export delivery and file lifetime', () => {
 				size: bytes.byteLength,
 				expectedTemplateVersionId: prepared.templateVersionId,
 				expectedStateRevision: prepared.stateRevision,
-				expectedTitle: prepared.title
+				expectedTitle: prepared.title,
+				expectedDestination: prepared.destination
 			})
 		).rejects.toThrow('The saved contract changed.');
 	});
@@ -187,7 +200,7 @@ describe('private File reconciliation', () => {
 		expect(first).toMatchObject({ status: 'uncertain', observation: { position: 5 } });
 		expect(note).toBeUndefined();
 		expect(fetcher.mock.calls.length).toBeLessThanOrEqual(12);
-		await f.t.mutation(internal.hubspotDelivery.completed, {
+		await f.t.mutation(internal.hubspot.delivery.completed, {
 			workId: queued.workId,
 			context: { id: download._id, execution: queued.execution },
 			result: { kind: 'success', returnValue: null }

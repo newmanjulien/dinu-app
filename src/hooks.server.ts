@@ -2,9 +2,13 @@ import { env as privateEnv } from '$env/dynamic/private';
 import { env } from '$env/dynamic/public';
 import { withClerkHandler } from 'svelte-clerk/server';
 import { redirect, type Handle } from '@sveltejs/kit';
-import { CLERK_AUTH_URLS, LOGIN_PATH, isAccountEntryPath } from '$lib/auth/navigation';
+import { sequence } from '@sveltejs/kit/hooks';
+import { hasClerkAuthCookie } from '$lib/auth/clerk-cookies';
+import { CLERK_AUTH_URLS, isAccountEntryPath, loginHref } from '$lib/workspace/navigation';
 import { isBuyerPath } from '$lib/buyer/urls';
-import { buyerPageCredential } from '$lib/server/buyer-token';
+import { buyerPageCredential } from '$lib/server/buyer/token';
+import { initialRouteStreamHandle } from '$lib/server/workspace/initial-route';
+import { CONTENT_HINT_COOKIE, readContentHintCookie } from '$lib/data/content-hint-codec';
 
 const callbackParameters = [
 	'__clerk_handshake',
@@ -17,12 +21,14 @@ const callbackParameters = [
 	'__clerk_redirect_url',
 	'__session'
 ];
-export const handle: Handle = async ({ event, resolve }) => {
+
+const authAndEdgeHandle: Handle = async ({ event, resolve }) => {
+	event.locals.contentHints = readContentHintCookie(event.cookies.get(CONTENT_HINT_COOKIE));
 	const buyerPage = isBuyerPath(event.url.pathname);
 	if (buyerPage || event.url.pathname.startsWith('/api/buyer/')) {
 		if (buyerPage)
 			event.locals.buyerPageCredential = () =>
-				buyerPageCredential(event.request, event.url.origin, event.fetch);
+				buyerPageCredential(event.request, event.cookies, event.url.origin);
 		const response = await resolve(event);
 		response.headers.set('Cache-Control', 'private, no-store');
 		response.headers.set('Referrer-Policy', 'no-referrer');
@@ -36,22 +42,24 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 	// Cookie presence selects a route only. Protected loads still verify identity.
 	const hasAuthArtifacts =
-		event.request.headers.has('authorization') ||
-		event.cookies
-			.getAll()
-			.some(({ name }) => /^(?:__session|__refresh|__client_uat|__clerk_)/.test(name));
+		event.request.headers.has('authorization') || hasClerkAuthCookie(event.cookies.getAll());
 	if (
 		!callback &&
 		!hasAuthArtifacts &&
-		['/', '/contracts'].includes(event.url.pathname) &&
+		(event.route.id?.startsWith('/(app)/(workspace)') ||
+			event.route.id?.startsWith('/(app)/(onboarding)')) &&
 		event.request.method === 'GET' &&
 		event.request.headers.get('sec-fetch-dest') === 'document'
 	)
-		redirect(303, LOGIN_PATH);
+		redirect(303, loginHref(event.url.pathname + event.url.search));
+	const jwtKey = privateEnv.CLERK_JWT_KEY?.replace(/\\n/g, '\n');
 	return withClerkHandler({
 		publishableKey: env.PUBLIC_CLERK_PUBLISHABLE_KEY,
 		secretKey: privateEnv.CLERK_SECRET_KEY,
+		...(jwtKey ? { jwtKey } : {}),
 		...CLERK_AUTH_URLS,
 		authorizedParties: [event.url.origin]
 	})({ event, resolve });
 };
+
+export const handle: Handle = sequence(authAndEdgeHandle, initialRouteStreamHandle);

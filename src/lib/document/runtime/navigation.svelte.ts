@@ -1,6 +1,6 @@
 import { afterNavigate, beforeNavigate, disableScrollHandling, onNavigate } from '$app/navigation';
 import { page } from '$app/state';
-import { describeRoute } from '$lib/auth/routes';
+import { describeRoute } from '$lib/workspace/routes';
 import { revealInDocumentViewport } from '$lib/document/document-viewport';
 import { getContext, onMount, setContext, tick, untrack } from 'svelte';
 import type { DocumentSectionHandle } from './section.svelte';
@@ -46,6 +46,44 @@ function freshDestination(url: URL): DocumentNavigationIntent {
 	};
 }
 
+function canReplayInitialBatch(destination: DocumentNavigationIntent) {
+	return (
+		destination.kind === 'restore' ||
+		(destination.kind === 'fresh' && destination.vertical?.kind === 'top')
+	);
+}
+
+function scrollReady(
+	viewer: DocumentViewerState,
+	destination: DocumentNavigationIntent,
+	viewport: HTMLElement | undefined
+) {
+	if (viewer.layoutPrepared) return true;
+	if (!canReplayInitialBatch(destination)) return false;
+	// A later restore or resize may need more height than the captured initial batch.
+	// Keep that intent pending instead of clearing it after a clamped partial scroll.
+	if (
+		destination.kind === 'restore' &&
+		(!viewport || viewport.scrollHeight - viewport.clientHeight < destination.scroll.y)
+	)
+		return false;
+	const batch = viewer.firstPagesReady;
+	const revision = viewer.mountedDomRevision;
+	const display = viewer.exactDisplay;
+	return Boolean(
+		batch &&
+		revision &&
+		display &&
+		batch.pages.length &&
+		batch.generation === revision.generation &&
+		batch.layoutEpoch === revision.layoutEpoch &&
+		batch.generation === display.generation &&
+		batch.layoutEpoch === display.layoutEpoch &&
+		batch.source === display.source &&
+		batch.pages.every((page, index) => page === revision.pages[index])
+	);
+}
+
 /** Replay the router's intended scroll position once deferred document DOM exists. */
 class DocumentNavigation {
 	pending = $state.raw<DocumentNavigationIntent>();
@@ -88,7 +126,28 @@ class DocumentNavigation {
 	cancel() {
 		this.pending = undefined;
 	}
-	#ready(surface: ForegroundDocument) {
+	/** The current owner's intended position, before the deferred DOM can restore it. */
+	initialScrollTop(viewer: DocumentViewerState, identity: object): number | undefined {
+		const surface = this.current;
+		const destination = this.pending;
+		if (
+			!surface ||
+			surface.viewer !== viewer ||
+			surface.identity !== identity ||
+			surface.identity !== surface.currentIdentity() ||
+			!surface.active() ||
+			!surface.section.active ||
+			!destination ||
+			destination.href !== page.url.href
+		)
+			return undefined;
+		return destination.kind === 'restore'
+			? destination.scroll.y
+			: destination.kind === 'fresh' && destination.vertical?.kind === 'top'
+				? 0
+				: undefined;
+	}
+	#ready(surface: ForegroundDocument, destination: DocumentNavigationIntent) {
 		const viewport = surface.section.viewport;
 		const stage = surface.viewer.documentStageElement;
 		return Boolean(
@@ -98,20 +157,24 @@ class DocumentNavigation {
 			surface.section.active &&
 			surface.placed() &&
 			surface.viewer.pagesVisible &&
-			surface.viewer.layoutPrepared &&
+			scrollReady(surface.viewer, destination, viewport) &&
 			viewport?.isConnected &&
 			stage &&
 			viewport.contains(stage)
 		);
 	}
 	visible(surface: ForegroundDocument, destination: DocumentNavigationIntent) {
-		if (this.pending !== destination || page.url.href !== destination.href || !this.#ready(surface))
+		if (
+			this.pending !== destination ||
+			page.url.href !== destination.href ||
+			!this.#ready(surface, destination)
+		)
 			return;
 		void tick().then(() => {
 			if (
 				this.pending !== destination ||
 				page.url.href !== destination.href ||
-				!this.#ready(surface)
+				!this.#ready(surface, destination)
 			)
 				return;
 			const scroller = surface.section.viewport!;
@@ -154,7 +217,7 @@ export function setDocumentNavigation() {
 			surface.section.active &&
 			surface.placed() &&
 			surface.viewer.pagesVisible &&
-			surface.viewer.layoutPrepared &&
+			scrollReady(surface.viewer, destination, surface.section.viewport) &&
 			surface.section.viewport &&
 			surface.viewer.documentStageElement
 		)

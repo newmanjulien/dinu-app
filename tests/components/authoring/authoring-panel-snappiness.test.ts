@@ -1,22 +1,23 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import Harness from './AuthoringSnappinessHarness.svelte';
-import { TemplateAuthoringSession } from '../../../src/lib/playbook/template-authoring-session.svelte';
-import { TemplateSource } from '../../../src/lib/playbook/template-source.svelte';
-import { csmState } from '../../support/csm-state.svelte';
+import Harness from './harnesses/AuthoringSnappinessHarness.svelte';
+import { TemplateAuthoringSession } from '../../../src/lib/playbook/state/template-authoring-session.svelte';
+import { TemplateSource } from '../../../src/lib/playbook/state/template-source.svelte';
+import { csmState } from '../csm/harnesses/csm-state.svelte';
 import { companyId, documentFixture, membershipId } from '../../support/document';
 import { controlledClient } from '../../support/transport';
 import { settle } from '../../support/svelte';
 
 vi.mock(
-	'$lib/components/document/DocumentViewer.svelte',
-	() => import('./AuthoringSnappinessViewer.svelte')
+	'$lib/document/components/viewer/DocumentViewer.svelte',
+	() => import('./harnesses/AuthoringSnappinessViewer.svelte')
 );
 vi.mock(
-	'$lib/components/workspace/WorkspaceChrome.svelte',
-	() => import('../../support/CsmChrome.svelte')
+	'$lib/workspace/components/chrome/WorkspaceChrome.svelte',
+	() => import('../csm/harnesses/CsmChrome.svelte')
 );
 let component: ReturnType<typeof mount> | undefined, session: TemplateAuthoringSession;
+let buyerSession: TemplateAuthoringSession | undefined;
 let templateSource: TemplateSource | undefined;
 beforeEach(() => {
 	vi.stubGlobal('matchMedia', () => ({
@@ -28,6 +29,7 @@ beforeEach(() => {
 afterEach(async () => {
 	if (component) await unmount(component);
 	session?.destroy();
+	buyerSession?.destroy();
 	templateSource?.destroy();
 	document.body.innerHTML = '';
 });
@@ -41,6 +43,7 @@ async function fixture() {
 		network = controlledClient();
 	const sourcePayload = {
 		blocks: data.blocks,
+		templateSourceId: data.structure.templateSourceId,
 		templateSourceFingerprint: data.structure.templateSourceFingerprint
 	};
 	templateSource = new TemplateSource(network.client, membershipId);
@@ -53,13 +56,21 @@ async function fixture() {
 		registerEditor: () => () => {}
 	});
 	session.start();
+	buyerSession = new TemplateAuthoringSession({
+		templateSource,
+		client: network.client,
+		membershipId,
+		companyId,
+		audience: 'buyer',
+		registerEditor: () => () => {}
+	});
 	component = mount(Harness, {
 		target: document.body,
-		props: { state: csmState(), authoring: session }
+		props: { state: csmState(), authoring: session, buyerAuthoring: buyerSession }
 	});
 	await settle();
-	network.publish('templateSources:authoringSource', sourcePayload);
-	network.publish('playbookItems:currentStructure', data.structure);
+	network.publish('templates/sources:authoringSource', sourcePayload);
+	network.publish('playbook/items:currentStructure', data.structure);
 	await settle();
 	return { data, network };
 }

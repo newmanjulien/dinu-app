@@ -1,3 +1,5 @@
+import { fixtureContent } from '../../support/content-wire';
+import type { TemplateContent } from '../../../src/lib/templates/model';
 import { fixtureOperationId } from '../../support/operation';
 import { isRepItem, type TemplateItem } from '../../../src/lib/playbook/model';
 function repItem<T extends TemplateItem>(item: T) {
@@ -6,20 +8,22 @@ function repItem<T extends TemplateItem>(item: T) {
 }
 // @vitest-environment edge-runtime
 import { convexTest } from 'convex-test';
+import workpool from '@convex-dev/workpool/test';
+import rateLimiter from '@convex-dev/rate-limiter/test';
 import { describe, expect, it } from 'vitest';
 import { api, internal } from '../../../src/convex/_generated/api';
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import type { MutationCtx } from '../../../src/convex/_generated/server';
-import { create } from '../../../src/convex/contracts';
-import { contractNotification } from '../../../src/convex/emailNotifications';
-import { hydrateHead } from '../../../src/convex/playbookItemRevisions';
+import { create } from '../../../src/convex/contracts/contracts';
+import { contractNotification } from '../../../src/convex/email/lib/notifications';
+import { hydrateHead } from '../../../src/convex/playbook/lib/itemRevisions';
 import schema from '../../../src/convex/schema';
+import { currentPointer } from '../../../src/convex/templates/lib/pointer';
 import {
-	currentPointer,
 	readLiveSnapshot,
-	readVersion,
 	saveTemplateVersion
-} from '../../../src/convex/templates';
+} from '../../../src/convex/templates/lib/versionWrites';
+import { readVersion } from '../../../src/convex/templates/lib/versionReads';
 import { item as baseItem, block, identity, initializeViewer } from '../../support/contract-data';
 const item: typeof baseItem = {
 	...baseItem,
@@ -34,20 +38,26 @@ const item: typeof baseItem = {
 
 const modules = import.meta.glob('../../../src/convex/**/*.*s');
 async function emptyFixture() {
-	const t = convexTest(schema, modules).withIdentity(identity);
+	const root = convexTest(schema, modules);
+	workpool.register(root, 'emailPool');
+	rateLimiter.register(root);
+	const t = root.withIdentity(identity);
 	const { profileId, companyId, membershipId } = await t.run(initializeViewer);
 	return { t, profileId, companyId, membershipId };
 }
 async function finishTemplate(
 	t: Awaited<ReturnType<typeof emptyFixture>>['t'],
-	companyId: Id<'company'>
+	companyId: Id<'companies'>
 ) {
-	const setup = await t.mutation(internal.operator.bootstrap, {
+	const setup = await t.mutation(internal.platform.operator.bootstrap, {
 		companyId,
 		blocks: [block],
 		items: [{ ...item, approvalPolicy: { kind: 'required' as const, instructions: 'Ask first.' } }]
 	});
-	await t.mutation(internal.authoringValidation.certify, { companyId, versionId: setup.versionId });
+	await t.mutation(internal.templates.authoringValidation.certify, {
+		companyId,
+		versionId: setup.versionId
+	});
 	return setup.versionId;
 }
 async function fixture() {
@@ -69,31 +79,34 @@ async function prepareApproval(
 		membershipId,
 		itemId
 	}: Pick<Awaited<ReturnType<typeof fixture>>, 't' | 'membershipId' | 'itemId'>,
-	id: Id<'savedContracts'>
+	id: Id<'contracts'>
 ) {
-	await t.mutation(api.contracts.save, {
+	await t.mutation(api.contracts.contracts.save, {
 		membershipId,
 		id,
 		selections: { [itemId]: 'preferred' } as Record<Id<'playbookItems'>, string>,
 		expectedStateRevision: 0,
 		operationId: fixtureOperationId('save')
 	});
-	const state = await t.query(api.contracts.state, { id });
+	const state = await t.query(api.contracts.contracts.state, { id });
 	if (!state) throw new Error('Contract missing');
-	await t.mutation(api.approvals.request, {
+	await t.mutation(api.contracts.approvals.request, {
 		membershipId,
 		id,
 		expectedGeneration: state.review.generation,
 		operationId: fixtureOperationId('request-approval')
 	});
-	const updated = await t.query(api.contracts.state, { id });
+	const updated = await t.query(api.contracts.contracts.state, { id });
 	const deliveryId = updated?.review.request?.deliveryId;
 	if (!deliveryId) throw new Error('approval delivery missing');
-	const delivery = await t.mutation(internal.emailDeliveries.prepare, {
+	const row = await t.run(({ db }) => db.get('emailDeliveries', deliveryId));
+	if (!row) throw new Error('approval delivery missing');
+	const delivery = await t.mutation(internal.email.deliveries.claimForDispatch, {
 		id: deliveryId,
-		attempt: 1
+		attempt: 1,
+		execution: row.execution.token
 	});
-	if (!delivery) throw new Error('approval delivery unavailable');
+	if (delivery?.status !== 'ready') throw new Error('approval delivery unavailable');
 	const event = delivery.event;
 	if (event.kind !== 'approval') throw new Error('wrong delivery kind');
 	return { event, state: updated! };
@@ -114,13 +127,13 @@ describe('immutable template creation', () => {
 	it('saves instruction changes once and preserves old content and deleted receipts', async () => {
 		const { t, itemId, companyId, membershipId } = await fixture();
 		const first = await finishTemplate(t, companyId);
-		const created = await t.mutation(api.contracts.create, {
+		const created = await t.mutation(api.contracts.contracts.create, {
 			membershipId,
 			title: 'Buyer',
 			operationId
 		});
 		if (created.status !== 'created') throw new Error('creation failed');
-		const saved = await t.mutation(api.playbookItems.saveTemplateItem, {
+		const saved = await t.mutation(api.playbook.items.saveTemplateItem, {
 			membershipId,
 			id: itemId,
 			item: {
@@ -131,7 +144,7 @@ describe('immutable template creation', () => {
 			operationId: templateOperationId
 		});
 		expect(saved.status).toBe('saved');
-		await t.mutation(api.playbookItems.saveTemplateItem, {
+		await t.mutation(api.playbook.items.saveTemplateItem, {
 			membershipId,
 			id: itemId,
 			item,
@@ -139,25 +152,27 @@ describe('immutable template creation', () => {
 			operationId: templateOperationId
 		});
 		expect(await t.run(({ db }) => db.query('templateVersions').collect())).toHaveLength(2);
-		const state = await t.query(api.contracts.state, { id: created.id });
+		const state = await t.query(api.contracts.contracts.state, { id: created.id });
 		const loaded = state && {
 			contract: state,
-			snapshot: await t.query(api.templates.frozenContent, {
-				versionId: state.templateVersionId
-			})
+			snapshot: await fixtureContent<TemplateContent>(
+				await t.query(api.templates.templates.frozenContent, {
+					versionId: state.templateVersionId
+				})
+			)
 		};
 		expect(loaded && repItem(loaded.snapshot.items[0]).approvalPolicy).toEqual({
 			kind: 'required',
 			instructions: 'Ask first.'
 		});
 		expect(created.contract.templateVersionId).toBe(first);
-		const retry = await t.mutation(api.contracts.create, {
+		const retry = await t.mutation(api.contracts.contracts.create, {
 			membershipId,
 			title: 'Buyer',
 			operationId
 		});
 		expect(retry).toEqual(created);
-		const next = await t.mutation(api.contracts.create, {
+		const next = await t.mutation(api.contracts.contracts.create, {
 			membershipId,
 			title: 'Next',
 			operationId: fixtureOperationId('next')
@@ -165,22 +180,22 @@ describe('immutable template creation', () => {
 		expect(next.status).toBe('created');
 		if (next.status !== 'created') throw new Error('creation failed');
 		expect(next.contract.templateVersionId).not.toBe(first);
-		await t.mutation(api.contracts.remove, { membershipId, id: created.id });
+		await t.mutation(api.contracts.contracts.remove, { membershipId, id: created.id });
 		expect(
-			await t.mutation(api.contracts.create, {
+			await t.mutation(api.contracts.contracts.create, {
 				membershipId,
 				title: 'Buyer',
 				operationId
 			})
 		).toEqual({ status: 'deleted' });
 		expect(await t.run((ctx) => readVersion(ctx, first, companyId))).toEqual(loaded?.snapshot);
-		await t.mutation(api.playbookItems.deleteTemplateItem, {
+		await t.mutation(api.playbook.items.deleteTemplateItem, {
 			membershipId,
 			id: itemId,
 			audience: 'rep',
 			expectedContentRevision: 2
 		});
-		await t.mutation(api.playbookItems.deleteTemplateItem, {
+		await t.mutation(api.playbook.items.deleteTemplateItem, {
 			membershipId,
 			id: itemId,
 			audience: 'rep',
@@ -227,7 +242,7 @@ describe('immutable template creation', () => {
 					if (typeof value !== 'function') return value;
 					return (...args: unknown[]) => {
 						if (['insert', 'patch', 'replace', 'delete'].includes(String(key))) {
-							if (args[0] === 'savedContracts') counts.rootWrites++;
+							if (args[0] === 'contracts') counts.rootWrites++;
 							else if (args[0] === 'contractDirectory') counts.directoryWrites++;
 							else counts.writes++;
 						}
@@ -264,13 +279,13 @@ describe('immutable template creation', () => {
 	});
 	it('refuses first-link creation when saving advances beyond the flushed revision', async () => {
 		const { t, membershipId, itemId } = await fixture();
-		const created = await t.mutation(api.contracts.create, {
+		const created = await t.mutation(api.contracts.contracts.create, {
 			membershipId,
 			title: 'Buyer',
 			operationId
 		});
 		if (created.status !== 'created') throw new Error('creation failed');
-		const saved = await t.mutation(api.contracts.save, {
+		const saved = await t.mutation(api.contracts.contracts.save, {
 			membershipId,
 			id: created.id,
 			selections: { [itemId]: 'preferred' } as Record<Id<'playbookItems'>, string>,
@@ -279,7 +294,7 @@ describe('immutable template creation', () => {
 		});
 		expect(saved.status).toBe('saved');
 		await expect(
-			t.mutation(internal.buyerLinks.capture, {
+			t.mutation(internal.buyer.links.capture, {
 				membershipId,
 				id: created.id,
 				operationId: fixtureOperationId('first-link'),
@@ -287,12 +302,14 @@ describe('immutable template creation', () => {
 				token: 'Ab3Cd4Ef5Gh6I'
 			})
 		).rejects.toThrow('The saved contract changed.');
-		expect((await t.query(api.contracts.state, { id: created.id }))?.buyerLink).toBeNull();
+		expect(
+			(await t.query(api.contracts.contracts.state, { id: created.id }))?.buyerLink
+		).toBeNull();
 	});
 	it('captures approval statuses against shared versions; blocks company holds', async () => {
 		const { t, itemId, companyId, membershipId } = await fixture();
 		await finishTemplate(t, companyId);
-		const created = await t.mutation(api.contracts.create, {
+		const created = await t.mutation(api.contracts.contracts.create, {
 			membershipId,
 			title: 'Buyer',
 			operationId
@@ -313,36 +330,27 @@ describe('immutable template creation', () => {
 			}
 		});
 		await t.run(({ db }) => db.patch('memberships', membershipId, { role: 'admin' }));
-		const holdId = await t.run(async ({ db }) => {
-			await db.patch('company', companyId, {
+		await t.run(async ({ db }) => {
+			await db.patch('companies', companyId, {
 				deletion: {
 					status: 'deleting',
 					inFlight: false,
+					executionId: 'hold',
+					requestedAt: Date.now(),
 					issuer: identity.issuer,
 					clerkId: identity.subject
 				}
 			});
-			return db.insert('companyDeletions', {
-				companyId,
-				issuer: identity.issuer,
-				clerkId: identity.subject,
-				executionId: 'hold',
-				requestedAt: Date.now(),
-				status: 'deleting',
-				inFlight: false,
-				phase: 'invitations',
-				cleanupGeneration: 0
-			});
 		});
 		await expect(
-			t.mutation(api.contracts.create, {
+			t.mutation(api.contracts.contracts.create, {
 				membershipId,
 				title: 'Buyer',
 				operationId: fixtureOperationId('blocked')
 			})
 		).rejects.toThrow('paused');
 		await expect(
-			t.mutation(api.playbookItems.deleteTemplateItem, {
+			t.mutation(api.playbook.items.deleteTemplateItem, {
 				membershipId,
 				id: itemId,
 				audience: 'rep',
@@ -350,8 +358,7 @@ describe('immutable template creation', () => {
 			})
 		).rejects.toThrow('paused');
 		await t.run(async (ctx) => {
-			await ctx.db.delete('companyDeletions', holdId);
-			await ctx.db.patch('company', companyId, { deletion: undefined });
+			await ctx.db.patch('companies', companyId, { deletion: undefined });
 			await saveTemplateVersion(ctx, companyId, await readLiveSnapshot(ctx, companyId));
 		});
 		expect((await t.run((ctx) => currentPointer(ctx, companyId)))?.versionId).not.toBe(
@@ -361,14 +368,14 @@ describe('immutable template creation', () => {
 	it('keeps saved versions readable for saving and approval after live item deletion', async () => {
 		const { t, itemId, companyId, membershipId } = await fixture();
 		await finishTemplate(t, companyId);
-		const created = await t.mutation(api.contracts.create, {
+		const created = await t.mutation(api.contracts.contracts.create, {
 			membershipId,
 			title: 'Buyer',
 			operationId
 		});
 		if (created.status !== 'created') throw new Error('creation failed');
 		const id = created.id;
-		await t.mutation(api.playbookItems.deleteTemplateItem, {
+		await t.mutation(api.playbook.items.deleteTemplateItem, {
 			membershipId,
 			id: itemId,
 			audience: 'rep',
@@ -376,9 +383,11 @@ describe('immutable template creation', () => {
 		});
 		expect(
 			(
-				await t.query(api.templates.frozenContent, {
-					versionId: (await t.query(api.contracts.state, { id }))!.templateVersionId
-				})
+				await fixtureContent<TemplateContent>(
+					await t.query(api.templates.templates.frozenContent, {
+						versionId: (await t.query(api.contracts.contracts.state, { id }))!.templateVersionId
+					})
+				)
 			).items[0]._id
 		).toBe(itemId);
 		// Rep selections enter review; admin selections are automatically approved.
@@ -400,7 +409,7 @@ describe('immutable template creation', () => {
 		const { t, itemId, companyId, membershipId } = await fixture();
 		const first = await finishTemplate(t, companyId);
 		await expect(
-			t.mutation(api.playbookItems.saveTemplateItem, {
+			t.mutation(api.playbook.items.saveTemplateItem, {
 				membershipId,
 				id: itemId,
 				item: {
@@ -433,7 +442,7 @@ describe('immutable template creation', () => {
 		const first = await finishTemplate(t, companyId);
 		const [bootstrap, authoring] = await Promise.allSettled([
 			finishTemplate(t, companyId),
-			t.mutation(api.playbookItems.saveTemplateItem, {
+			t.mutation(api.playbook.items.saveTemplateItem, {
 				membershipId,
 				id: itemId,
 				item: { ...item, approvalPolicy: { kind: 'required' as const, instructions: 'Newest' } },

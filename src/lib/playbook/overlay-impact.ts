@@ -1,10 +1,10 @@
-import type { DeepReadonly } from '../immutable';
+import type { DeepReadonly } from '../utils/immutable';
 import { crossesBoundary, targetContainers, targetPosition } from '../document/ranges';
-import { hasMeaningfulReplacement } from '../document/replacement-content';
-import { pointPosition } from '../document/source-index';
-import type { SourceTarget } from '../document/source-model';
-import { replacementParagraphs } from '../document/structural-changes';
-import type { ValidationSourceFacts } from '../document/validation-source';
+import { hasMeaningfulReplacement } from '../document/compose/replacement-content';
+import { pointPosition } from '../document/source/source-index';
+import type { SourceTarget } from '../document/source/source-model';
+import { replacementParagraphs } from '../document/compose/structural-changes';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
 import type { ConcessionSelection, ContractChange } from './model';
 
 export interface OverlayImpactItem {

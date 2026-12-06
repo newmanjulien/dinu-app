@@ -199,14 +199,16 @@ its sequential z, aa, ab labels.
 
 The setup page first shows Julien's introduction and the existing setup calendar
 inline. A provider-confirmed native setup booking is required before the optional
-uploader appears. Unresolved creation/replacement and uncertain targets block fresh
+uploader appears. Unresolved creation and uncertain outcomes block fresh
 booking work while preserving owned receipt recovery. A call ending alone preserves
 qualification. Cancellation before release returns to booking and retains any pending
-file; confirmed exact replacement restores waiting/upload. A user without a DOCX can
+file; confirmed rebooking restores waiting/upload. A user without a DOCX can
 simply wait for their call. Help opens only on request.
 
 The uploader sends the original DOCX to authenticated `POST /template-setup/upload`,
-with membership and filename. The backend derives admin access and checks confirmed
+passing membership and URL-encoded filename in `X-Membership-Id` and `X-Filename`
+headers under allowlisted CORS and `templateUpload` rate limiting (checked before
+reading the body). The backend derives admin access and checks confirmed
 setup qualification, available company and absence of an active template/history at
 both authorization and final adoption. Body/hash/type/size bounds and parser validation
 remain enforced. Error diagnostics do not replace a prior pending upload. A document
@@ -219,8 +221,9 @@ issues. No public mutation accepts client-generated source blocks or activates t
 
 The existing upload card shows checking, then the reactive status shows the saved
 filename and “Waiting for Julien”. “Choose another file” uses the same uploader; a
-failed replacement keeps the previous file. Admin-only `templateSetup.status`
-returns booking/intake/upload/waiting/released plus bounded pending metadata. It exposes
+failed replacement keeps the previous file. Admin-only `templates.setup.status`
+returns booking/intake/upload/waiting/released with shared booking progress, a
+caller-private receipt and bounded pending metadata. It exposes
 neither source content nor download URLs. Reps redirect to `/contracts`.
 Requests retain their 30-second token/body deadline and abort on leaving the page;
 identity, transport, membership and navigation guards reject stale upload results.
@@ -242,17 +245,19 @@ the same uploader/hash/parser; reuse does not renew retention. Parser `docx-11` 
 one paragraph kind with required title/heading/body roles, keeps non-title headings
 flat and recognizes canonical title/clause-depth/table styles. Genuine empty
 paragraphs remain source; empty table-gap artifacts do not. Imports run in an
-internal Node action. Cleanup dispatch is independent of parsing success.
+internal Node action. The upload registers a five-minute company-owned pending-file claim before invoking the parser. Successful adoption or a concurrent identical-source replay consumes that claim atomically. Parser errors and diagnostics without adoption discard only pending bytes; cleanup failure cannot replace the upload outcome.
 
 Expiry clears only the matching pending pointer and drains original/source chunks,
 validation chunks and certificates through bounded jobs with a recurring recovery
 sweep. Replaced sources use the same drain. Active sources are protected from old
 expiry jobs. A source in any state owns its original until its row is removed;
 uploader departure, cancellation and rebooking do not erase company-owned uploads.
-A daily bounded all-kind sweep removes unreferenced files left by interrupted upload
-or export after a 24-hour grace, using the shared transactional
-[file ownership policy](company-deletion.md#retention-and-ownership). Originals for
-released sources remain until company deletion.
+Fifteen-minute maintenance drains five-minute unadopted storage claims in bounded
+fixed-cutoff pages under the [file ownership policy](company-deletion.md#retention-and-ownership).
+The storage-wide orphan sweep is removed. Registration failure gets best-effort deletion,
+but abrupt termination between storing and registering can leave an undiscoverable blob.
+Originals for released sources remain until company deletion. I10 storage changes
+await R05/T05; native failure orders remain unverified.
 
 Active template source blocks are stored once. Each template version references that
 template source and a complete manifest from stable rule IDs to immutable full rule
@@ -290,3 +295,5 @@ parsing, before building the normalized tree. Expanded element/attribute names
 are charged before constructing normalized names, so namespace expansion consumes
 the same character budget. Shared source validation enforces
 storage array limits; source and playbook item limits leave room for Convex wrappers.
+
+I11 makes hash reuse a query-only fast path; the prepare mutation still rechecks reuse before atomic adoption. New pending sources persist certified validation facts from the already-computed source index, so release reuses certification without another source validation pass. Fifteen-minute pending-source maintenance discovers the ninety-day deadline; only replaced sources receive immediate cleanup jobs. Seed certification and certificate consolidation remain separate pending T05 budget evidence. Native source-plus-fact write boundaries remain unverified.

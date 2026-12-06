@@ -123,7 +123,7 @@
 					disabled={!dismissible}
 					onclick={requestClose}
 				>
-					<XIcon aria-hidden="true" class="size-[18px]" weight="regular" />
+					<XIcon aria-hidden="true" class="size-[18px]" />
 				</IconButton>
 			{/if}
 		</header>

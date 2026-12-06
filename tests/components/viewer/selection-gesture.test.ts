@@ -1,20 +1,17 @@
-import {
-	SelectionSurface,
-	mountSelectionPage
-} from '../../../src/lib/document/selection/selection-surface';
-import { iterateSelectionDocument } from '../../../src/lib/document/selection/selection-model';
-import { complete } from '../../../src/lib/document/iteration';
+import { SelectionSurface, mountSelectionPage } from '../../../src/lib/document/selection/surface';
+import { iterateSelectionDocument } from '../../../src/lib/document/selection/model';
+import { complete } from '../../../src/lib/utils/iteration';
 import type { PreparedBlock } from '../../../src/lib/document/pagination/prepare';
 import type { InlineToken } from '../../../src/lib/document/pagination/types';
 import type { RenderSnapshot } from '../../../src/lib/document/runtime/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSourceIndex } from '../../../src/lib/document/source-index';
+import { buildSourceIndex } from '../../../src/lib/document/source/source-index';
 import { importDomSelection } from '../../../src/lib/document/selection/dom-selection';
 import {
 	captureNativeSelection,
 	createSelectionInteraction,
 	type CapturedNativeSelection
-} from '../../../src/lib/document/selection/selection-gesture';
+} from '../../../src/lib/document/selection/gesture';
 
 function setupInteraction(
 	root: HTMLElement,

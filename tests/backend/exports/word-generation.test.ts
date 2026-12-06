@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { composeExport } from '../../../src/lib/document/export/content';
-import type { SourceBlock } from '../../../src/lib/document/source-model';
-import { generateWord } from '../../../src/lib/server/document/export/word';
+import { composeExport } from '../../../src/lib/server/docx/export/content';
+import type { SourceBlock } from '../../../src/lib/document/source/source-model';
+import { generateWord } from '../../../src/lib/server/docx/word';
 import { elements, readDocx, textContent } from './docx';
 
 const blocks: SourceBlock[] = [

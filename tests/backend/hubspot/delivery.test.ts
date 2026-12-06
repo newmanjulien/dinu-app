@@ -7,7 +7,7 @@ import {
 	internal,
 	fixture,
 	currentContract,
-	exportDelivery,
+	exportEvent,
 	event,
 	enqueue,
 	claim,
@@ -159,8 +159,8 @@ describe('ambiguous provider writes', () => {
 		expect(fetcher.mock.calls.filter(([input]) => path(input) === '/files/v3/files')).toHaveLength(
 			1
 		);
-		expect(await exportDelivery(f, attempt._id)).toMatchObject({
-			remoteFileId: '301'
+		expect(await exportEvent(f, attempt._id)).toMatchObject({
+			fileId: '301'
 		});
 	});
 });
@@ -172,8 +172,8 @@ describe('execution and credential fences', () => {
 			path(input) === '/crm/v3/objects/notes' ? json({ id: '204' }) : deal()
 		);
 		vi.stubGlobal('fetch', fetcher);
-		await f.t.mutation(internal.hubspotDelivery.pump, {});
-		// Let Workpool finish before advancing to the future lease watchdogs.
+		await f.t.mutation(internal.hubspot.delivery.pump, {});
+		// Let Workpool complete before advancing to any future recovery work.
 		await vi.waitFor(async () => {
 			const delivered = await event(f);
 			expect(delivered).toMatchObject({ status: 'sent', noteId: '204' });
@@ -190,13 +190,13 @@ describe('execution and credential fences', () => {
 		const f = await fixture(),
 			owned = await claim(f);
 		vi.setSystemTime(NOW + 5 * 60_000);
-		await f.t.mutation(internal.hubspotDelivery.settle, {
+		await f.t.mutation(internal.hubspot.delivery.settle, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
 			outcome: 'unavailable'
 		});
-		expect(await f.t.run(({ db }) => db.query('hubspotLinkBlocks').collect())).toEqual([]);
+		expect((await event(f)).linkUnavailable).toBeUndefined();
 		expect(await currentContract(f)).toMatchObject({
 			hubspot: { availability: 'available' }
 		});
@@ -226,14 +226,14 @@ describe('execution and credential fences', () => {
 		vi.setSystemTime(NOW + 60_000);
 		const owned = await claim(f);
 		await f.t.run(({ db }) => patchTestConnection(db, f.connectionId, { generation: 3 }));
-		await f.t.mutation(internal.hubspotDelivery.settle, {
+		await f.t.mutation(internal.hubspot.delivery.settle, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 2,
 			outcome: 'unavailable'
 		});
 		expect(
-			await f.t.mutation(internal.hubspotConnections.reconnect, {
+			await f.t.mutation(internal.hubspot.connections.reconnect, {
 				id: f.connectionId,
 				companyId: f.owner.companyId,
 				accountId: '12345',
@@ -247,28 +247,28 @@ describe('execution and credential fences', () => {
 			status: 'connected',
 			generation: 3
 		});
-		expect(await f.t.run(({ db }) => db.query('hubspotLinkBlocks').collect())).toHaveLength(0);
+		expect((await event(f)).linkUnavailable).toBeUndefined();
 	});
 	it('rejects stale claims and dispatches, then ignores completion and settlement from the replaced owner', async () => {
 		const f = await fixture(),
 			owned = await claim(f);
 		const before = await event(f);
 		expect(
-			await f.t.mutation(internal.hubspotDelivery.claim, {
+			await f.t.mutation(internal.hubspot.delivery.claim, {
 				id: owned._id,
 				execution: owned.execution,
 				claim: 'duplicate'
 			})
 		).toBeNull();
 		expect(
-			await f.t.mutation(internal.hubspotDelivery.claim, {
+			await f.t.mutation(internal.hubspot.delivery.claim, {
 				id: owned._id,
 				execution: 'old-execution',
 				claim: 'stale'
 			})
 		).toBeNull();
 		expect(
-			await f.t.mutation(internal.hubspotDelivery.dispatch, {
+			await f.t.mutation(internal.hubspot.delivery.dispatch, {
 				id: owned._id,
 				claim: 'stale',
 				generation: 1,
@@ -286,25 +286,25 @@ describe('execution and credential fences', () => {
 		);
 		const replacement = await event(f);
 		await complete(f, owned);
-		await f.t.mutation(internal.hubspotDelivery.settle, {
+		await f.t.mutation(internal.hubspot.delivery.settle, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
 			outcome: 'unavailable'
 		});
 		expect(await event(f)).toEqual(replacement);
-		expect(await f.t.run(({ db }) => db.query('hubspotLinkBlocks').collect())).toEqual([]);
+		expect((await event(f)).linkUnavailable).toBeUndefined();
 	});
 	it('settles positive historical Note evidence after relinking without touching the replacement', async () => {
 		const f = await fixture(),
 			owned = await claim(f);
-		const dispatchId = await f.t.mutation(internal.hubspotDelivery.dispatch, {
+		const dispatchId = await f.t.mutation(internal.hubspot.delivery.dispatch, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
 			kind: 'note'
 		});
-		await f.t.mutation(internal.hubspotDelivery.settle, {
+		await f.t.mutation(internal.hubspot.delivery.settle, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
@@ -334,14 +334,14 @@ describe('execution and credential fences', () => {
 	it('requires matching dispatch identity and a remote ID before accepting positive settlement', async () => {
 		const f = await fixture(),
 			owned = await claim(f);
-		await f.t.mutation(internal.hubspotDelivery.dispatch, {
+		await f.t.mutation(internal.hubspot.delivery.dispatch, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
 			kind: 'note'
 		});
 		const before = await event(f);
-		await f.t.mutation(internal.hubspotDelivery.settle, {
+		await f.t.mutation(internal.hubspot.delivery.settle, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
@@ -349,7 +349,7 @@ describe('execution and credential fences', () => {
 			dispatchId: 'wrong',
 			remoteId: 'note'
 		});
-		await f.t.mutation(internal.hubspotDelivery.settle, {
+		await f.t.mutation(internal.hubspot.delivery.settle, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
@@ -361,13 +361,13 @@ describe('execution and credential fences', () => {
 	it('retains an ambiguous write when a read fails and when definitely-unsent authority belongs to another dispatch', async () => {
 		const f = await fixture(),
 			owned = await claim(f);
-		const dispatchId = await f.t.mutation(internal.hubspotDelivery.dispatch, {
+		const dispatchId = await f.t.mutation(internal.hubspot.delivery.dispatch, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
 			kind: 'note'
 		});
-		await f.t.mutation(internal.hubspotDelivery.settle, {
+		await f.t.mutation(internal.hubspot.delivery.settle, {
 			id: owned._id,
 			claim: owned.claim!,
 			generation: 1,
@@ -381,14 +381,14 @@ describe('execution and credential fences', () => {
 		const f = await fixture(),
 			owned = await claim(f);
 		vi.setSystemTime(NOW + 5 * 60_000 + 29_999);
-		await f.t.mutation(internal.hubspotDelivery.pump, { status: 'working' });
+		await f.t.mutation(internal.hubspot.delivery.pump, { status: 'working' });
 		expect((await event(f)).execution).toBe(owned.execution);
 		vi.setSystemTime(NOW + 5 * 60_000 + 30_001);
-		await f.t.mutation(internal.hubspotDelivery.pump, { status: 'working' });
+		await f.t.mutation(internal.hubspot.delivery.pump, { status: 'working' });
 		expect((await event(f)).execution).not.toBe(owned.execution);
 		expect((await event(f)).claim).toBeUndefined();
 		expect(
-			await f.t.mutation(internal.hubspotDelivery.dispatch, {
+			await f.t.mutation(internal.hubspot.delivery.dispatch, {
 				id: owned._id,
 				claim: owned.claim!,
 				generation: 1,
@@ -536,10 +536,12 @@ describe('bounded resumable reconciliation', () => {
 		);
 		const fetcher = vi.fn(async () => json({ results: [] }));
 		vi.stubGlobal('fetch', fetcher);
-		await f.t.mutation(internal.hubspotDelivery.pump, { status: 'uncertain' });
+		// The waiting worker checks the original horizon before any provider request.
+		const queued = await send(f);
+		await complete(f, queued);
 		expect(await event(f)).toMatchObject({ status: 'attention', dispatchedAt: NOW - 24 * HOUR });
 		expect(fetcher).not.toHaveBeenCalled();
-		await f.t.mutation(internal.hubspotOperations.recover, {
+		await f.t.mutation(internal.hubspot.operations.recover, {
 			id: row._id,
 			disposition: 'reconcile',
 			evidence: 'support-ticket-123'

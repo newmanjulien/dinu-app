@@ -2,9 +2,9 @@ import { mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { reactive } from '../../support/observers.svelte';
 import { settle } from '../../support/svelte';
-import type { ContractBuyerLink } from '../../../src/lib/contract/saved';
+import type { ContractBuyerLink } from '../../../src/lib/contracts/saved';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import Harness from './BuyerLinkBarHarness.svelte';
+import Harness from './harnesses/BuyerLinkBarHarness.svelte';
 
 vi.mock('convex-svelte', () => ({ useConvexClient: () => ({}) }));
 

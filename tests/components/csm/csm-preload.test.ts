@@ -1,27 +1,33 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import Harness from './CsmHarness.svelte';
+import Harness from './harnesses/CsmHarness.svelte';
 import { controlledClient, deferred } from '../../support/transport';
-import { csmState } from '../../support/csm-state.svelte';
+import { csmState } from './harnesses/csm-state.svelte';
 import { page, navigating, setNavigate } from '../../support/navigation.svelte';
-import type { Availability } from '../../../src/lib/components/chrome/csm-availability';
+import type { Availability } from '../../../src/lib/csm/state/availability.svelte';
 import type { ConvexClient, OptimisticLocalStore } from 'convex/browser';
 
 const context = vi.hoisted(() => ({ client: undefined as unknown, getToken: vi.fn() }));
 vi.mock('convex-svelte', () => ({ useConvexClient: () => context.client }));
-vi.mock('$lib/hubspot-deals.svelte', () => ({
+vi.mock('$lib/integrations/state/hubspot-deals.svelte', () => ({
 	useHubSpotDeals: () => ({ connection: { data: undefined, error: undefined, isLoading: true } })
 }));
 vi.mock('svelte-clerk', () => ({
 	useClerkContext: () => ({ session: { getToken: context.getToken } })
 }));
-vi.mock('$lib/components/chrome/AppHeader.svelte', () => import('../../support/CsmChrome.svelte'));
-vi.mock('$lib/components/chrome/AppStatus.svelte', () => import('../../support/CsmChrome.svelte'));
 vi.mock(
-	'$lib/components/chrome/WorkspaceSaveStatus.svelte',
-	() => import('../../support/CsmChrome.svelte')
+	'$lib/workspace/components/chrome/AppHeader.svelte',
+	() => import('./harnesses/CsmChrome.svelte')
 );
-vi.mock('$lib/components/chrome/workspace-feedback.svelte', () => ({
+vi.mock(
+	'$lib/workspace/components/chrome/AppStatus.svelte',
+	() => import('./harnesses/CsmChrome.svelte')
+);
+vi.mock(
+	'$lib/workspace/components/chrome/WorkspaceSaveStatus.svelte',
+	() => import('./harnesses/CsmChrome.svelte')
+);
+vi.mock('$lib/workspace/state/chrome/workspace-feedback.svelte', () => ({
 	getWorkspaceFeedback: () => ({ document: null })
 }));
 const now = +new Date('2026-11-06T12:00:00Z');
@@ -29,14 +35,22 @@ const start = '2026-11-07T12:00:00.000Z';
 const ready: Availability = {
 	status: 'ready',
 	slots: [{ start, end: '2026-11-07T12:30:00.000Z' }],
-	duration: 30
+	duration: 30,
+	minimumBookingNotice: 0,
+	slotsFetchedAt: now,
+	refreshing: false
 };
 let network: ReturnType<typeof controlledClient>;
 let setupStatus: unknown;
-let setupAttempt: unknown;
+let setupReceipt: unknown;
 let frames: Map<number, FrameRequestCallback>;
 let mounted: ReturnType<typeof mount>[];
-let action: ReturnType<typeof vi.fn>;
+let availabilitySubscribe: ReturnType<
+	typeof vi.fn<
+		(observation: { update: (value: unknown) => void; error: (error: Error) => void }) => void
+	>
+>;
+let action = vi.fn(async () => null);
 let mutation = vi.fn<
 	(reference: unknown, args: { operationId: string }, options?: unknown) => Promise<unknown>
 >(async () => null);
@@ -70,7 +84,7 @@ async function paint() {
 }
 function route(path: string) {
 	page.url = new URL(path, 'https://test.local');
-	page.route.id = '/(workspace)' + path;
+	page.route.id = '/(app)/(workspace)' + path;
 	page.state = {};
 }
 function button(label: string) {
@@ -86,21 +100,27 @@ function attach(state = csmState()) {
 	return state;
 }
 function receipt(value: unknown) {
-	setupAttempt = value;
-	network.publish('csmBookings:attempt', value);
-	network.publish('csmBookings:setupOpening', { progress: sharedSetup(), attempt: value });
+	setupReceipt = value;
+	network.publish('csm/bookings:current', value);
+	network.publish('templates/setup:status', {
+		...(setupStatus as object),
+		progress: sharedSetup(),
+		receipt: value
+	});
 }
 function sharedSetup() {
-	const status = setupStatus as { kind: string; booking?: { state: string } };
-	return {
-		state: status.kind === 'booking' ? (status.booking?.state ?? 'unavailable') : 'completed'
-	};
+	const status = setupStatus as { kind: string; progress?: { state: string } };
+	return status.kind === 'booking'
+		? (status.progress ?? { state: 'ready' })
+		: { state: 'completed' };
 }
 function setup(value: unknown) {
 	setupStatus = value;
-	network.publish('templateSetup:status', value);
-	network.publish('csmBookings:setupStatus', sharedSetup());
-	network.publish('csmBookings:setupOpening', { progress: sharedSetup(), attempt: setupAttempt });
+	network.publish('templates/setup:status', {
+		...(value as object),
+		progress: sharedSetup(),
+		receipt: setupReceipt
+	});
 }
 const pending = {
 	filename: 'contract.docx'
@@ -124,13 +144,12 @@ async function close() {
 	button('Close modal').click();
 	await settle();
 }
-function unresolved(state = 'unknown', error: string | null = null) {
+function unresolved(status = 'submitting', error: string | null = 'uncertain') {
 	return {
 		id: 'attempt',
 		operationId: 'synthetic-operation',
 		mode: 'support',
-		state,
-		requestedStart: start,
+		status,
 		start,
 		timeZone: 'UTC',
 		error
@@ -158,19 +177,25 @@ beforeEach(() => {
 	HTMLDialogElement.prototype.close = function () {
 		this.open = false;
 	};
-	setupStatus = { kind: 'booking', booking: { kind: 'initial', state: 'ready' }, pending: null };
-	setupAttempt = null;
+	setupStatus = { kind: 'booking', progress: { state: 'ready' }, pending: null };
+	setupReceipt = null;
 	mounted = [];
-	action = vi.fn(async () => ready);
+	availabilitySubscribe = vi.fn((observation) => observation.update(ready));
+	action.mockReset();
+	action.mockResolvedValue(null);
 	mutation.mockReset();
 	mutation.mockResolvedValue(null);
 	network = controlledClient((observation) => {
-		if (observation.name === 'templateSetup:status') observation.update(setupStatus);
-		if (observation.name === 'csmBookings:setupStatus') observation.update(sharedSetup());
-		if (observation.name === 'csmBookings:setupOpening')
-			observation.update({ progress: sharedSetup(), attempt: setupAttempt });
+		if (observation.name === 'templates/setup:status')
+			observation.update({
+				...(setupStatus as object),
+				progress: sharedSetup(),
+				receipt: setupReceipt
+			});
+		if (observation.name === 'csm/bookings:cachedAvailability') availabilitySubscribe(observation);
 	});
 	context.client = {
+		query: vi.fn(async () => ready),
 		action,
 		mutation: ((reference, args, options) => {
 			const store = {
@@ -204,50 +229,56 @@ it('renders no support widget before template release, and keeps post-release he
 	const state = csmState();
 	state.viewer.templateReady = false;
 	state.preferences.supportWidgetCollapsed = true;
-	action.mockRejectedValue(new Error('optional failure'));
+	availabilitySubscribe.mockImplementation((observation) =>
+		observation.error(new Error('optional failure'))
+	);
 	attach(state);
 	await paint();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	expect(document.querySelector('.widget-action')).toBeNull();
 	route('/contracts');
 	await paint();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	expect(document.querySelector('.widget-action')).toBeNull();
 	state.viewer.templateReady = true;
 	await paint();
 	await imports();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	expect(button('Expand support widget')).toBeDefined();
 	expect(document.querySelector('dialog[open]')).toBeNull();
 	button('Expand support widget').click();
 	await settle();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	state.revision++;
 	await paint();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	route('/integrations');
 	await paint();
 	route('/contracts');
 	await paint();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	document.querySelector('.widget-action')!.dispatchEvent(new Event('pointerenter'));
 	await settle();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	expect(document.querySelector('dialog[open]')).toBeNull();
 	await open();
-	// The failed first dialog read is retried by the mounted booking owner.
-	expect(action).toHaveBeenCalledTimes(2);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
+	receipt(null);
+	await settle();
+	button('Retry').click();
+	await settle();
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(2);
 });
 it('waits for an unblocked owner to warm times and a fresh usable receipt to enable submission', async () => {
 	const state = csmState();
 	state.session.blocked = true;
 	attach(state);
 	await paint();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	state.session.blocked = false;
 	await paint();
 	await open();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 	const slot = document.querySelector<HTMLButtonElement>('.slot-button')!;
 	expect(slot).not.toBeNull();
 	expect(slot.disabled).toBe(true);
@@ -258,7 +289,7 @@ it('waits for an unblocked owner to warm times and a fresh usable receipt to ena
 	slot.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 	await settle();
 	expect(mutation).not.toHaveBeenCalled();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 	receipt(null);
 	await settle();
 	expect(slot.disabled).toBe(false);
@@ -266,11 +297,13 @@ it('waits for an unblocked owner to warm times and a fresh usable receipt to ena
 	await settle();
 	expect(button('Book')).toBeDefined();
 	await close();
+	expect(network.live('csm/bookings:cachedAvailability')).toHaveLength(0);
 	await open();
-	expect(action).toHaveBeenCalledTimes(1);
+	// Re-attaches live subscription while retaining the warm UTC snapshot across reopen.
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(2);
 	expect(document.querySelector<HTMLButtonElement>('.slot-button')!.disabled).toBe(true);
-	expect(network.live('csmBookings:attempt')).toHaveLength(1);
-	network.live('csmBookings:attempt')[0].error(new Error('Receipt failed'));
+	expect(network.live('csm/bookings:current')).toHaveLength(1);
+	network.live('csm/bookings:current')[0].error(new Error('Receipt failed'));
 	await settle();
 	expect(document.querySelector('.booking')!.textContent).toContain('status couldn’t load');
 	expect(document.querySelector('.slot-button')).toBeNull();
@@ -280,17 +313,18 @@ it('initially collapsed support stays idle until opening and unresolved receipt 
 	attach(state);
 	await paint();
 	await imports();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	await open();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 	receipt({ ...unresolved(), mode: 'support' });
 	await settle();
+	expect(network.live('csm/bookings:cachedAvailability')).toHaveLength(0);
 	await close();
 	await open();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 	receipt({ ...unresolved('failed', 'conflict'), mode: 'support' });
 	await settle();
-	expect(action).toHaveBeenCalledTimes(2);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(2);
 });
 it.each(['/template', '/contracts/new'])(
 	'books before optional upload on /template/setup, waits durably, and updates help availability on release to %s',
@@ -302,11 +336,10 @@ it.each(['/template', '/contracts/new'])(
 		attach(state);
 		await paint();
 		await settle();
-		expect(action).toHaveBeenCalledTimes(1);
-		expect(action.mock.calls[0][1]).toMatchObject({ mode: 'setup' });
+		expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 		expect(document.querySelector('input[type=file]')).toBeNull();
 		expect(document.querySelector('dialog[open]')).toBeNull();
-		receipt({ ...unresolved('booked'), mode: 'setup' });
+		receipt({ ...unresolved('scheduled'), mode: 'setup' });
 		await settle();
 		// A private success callback alone cannot reveal upload controls.
 		expect(document.querySelector('input[type=file]')).toBeNull();
@@ -319,11 +352,12 @@ it.each(['/template', '/contracts/new'])(
 		await settle();
 		vi.setSystemTime(now + 120_001);
 		const order: string[] = [],
-			calendar = deferred<Availability>(),
 			upload = deferred<Response>();
-		action.mockImplementation(() => {
+		let pendingCalendar:
+			{ update: (value: unknown) => void; error: (error: Error) => void } | undefined;
+		availabilitySubscribe.mockImplementation((observation) => {
 			order.push('calendar');
-			return calendar.promise;
+			pendingCalendar = observation;
 		});
 		vi.stubGlobal(
 			'fetch',
@@ -363,7 +397,7 @@ it.each(['/template', '/contracts/new'])(
 		await imports();
 		expect(document.querySelector('dialog[open]')).toBeNull();
 		await open();
-		calendar.resolve(ready);
+		pendingCalendar!.update(ready);
 		await settle();
 		expect(order).toEqual(['upload', 'calendar']);
 		expect(page.url.pathname).toBe(path);
@@ -371,21 +405,24 @@ it.each(['/template', '/contracts/new'])(
 );
 it('replaces the cache on transport change and ignores prior late work', async () => {
 	route('/contracts');
-	const old = deferred<Availability>();
-	action.mockReturnValue(old.promise);
+	let firstObservation:
+		{ update: (value: unknown) => void; error: (error: Error) => void } | undefined;
+	availabilitySubscribe.mockImplementation((observation) => {
+		firstObservation = observation;
+	});
 	const state = csmState();
 	attach(state);
 	await paint();
 	await open();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 	state.session.transportGeneration++;
-	action.mockResolvedValue(ready);
+	availabilitySubscribe.mockImplementation((observation) => observation.update(ready));
 	await paint();
 	expect(document.querySelector('dialog[open]')).toBeNull();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 	await open();
-	expect(action).toHaveBeenCalledTimes(2);
-	old.resolve({ ...ready, slots: [] });
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(2);
+	firstObservation!.update({ ...ready, slots: [] });
 	await settle();
 	expect(document.querySelector('.slot-button')).not.toBeNull();
 });
@@ -424,7 +461,7 @@ it('repeated uploads on /template/setup never render support or trigger calendar
 	button('Choose a different file').click();
 	await settle();
 	await upload();
-	expect(action).not.toHaveBeenCalled();
+	expect(availabilitySubscribe).not.toHaveBeenCalled();
 	expect(mutation).not.toHaveBeenCalled();
 	expect(page.url.pathname).toBe('/template/setup');
 	expect(document.querySelector('.widget-action')).toBeNull();
@@ -436,7 +473,7 @@ it('submission invalidates before waiting and preserves expanded widget after bo
 	await open();
 	receipt(null);
 	await settle();
-	const commit = deferred<{ attemptId: string; operationId: string }>();
+	const commit = deferred<{ bookingId: string; operationId: string }>();
 	mutation.mockReturnValue(commit.promise);
 	document.querySelector<HTMLButtonElement>('.slot-button')!.click();
 	await settle();
@@ -445,22 +482,22 @@ it('submission invalidates before waiting and preserves expanded widget after bo
 	const args = mutation.mock.calls[0][1];
 	await close();
 	await open();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 	// Adopt the pending receipt from a fresh subscription after reopening.
-	receipt({ ...unresolved('queued'), operationId: args.operationId });
+	receipt({ ...unresolved('submitting'), operationId: args.operationId });
 	await settle();
 	// A mismatched bound receipt cannot clear the advisory unresolved hint.
 	receipt({ ...unresolved('failed', 'conflict'), id: 'another-attempt' });
 	await settle();
 	await close();
 	await open();
-	expect(action).toHaveBeenCalledTimes(1);
-	receipt({ ...unresolved('queued'), operationId: args.operationId });
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
+	receipt({ ...unresolved('submitting'), operationId: args.operationId });
 	await settle();
-	receipt({ ...unresolved('booked'), operationId: args.operationId });
+	receipt({ ...unresolved('scheduled'), operationId: args.operationId });
 	await settle();
 	expect(document.querySelector('dialog[open]')!.textContent).toContain('Your call is booked');
-	commit.resolve({ attemptId: 'attempt', operationId: args.operationId });
+	commit.resolve({ bookingId: 'attempt', operationId: args.operationId });
 	await settle();
 	await close();
 	await imports();
@@ -468,5 +505,5 @@ it('submission invalidates before waiting and preserves expanded widget after bo
 	expect(button('Dismiss support widget')).toBeDefined();
 	document.querySelector('.widget-action')!.dispatchEvent(new Event('pointerenter'));
 	await settle();
-	expect(action).toHaveBeenCalledTimes(1);
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
 });

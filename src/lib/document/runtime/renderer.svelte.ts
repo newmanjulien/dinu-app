@@ -1,10 +1,10 @@
-import type { DeepReadonly } from '$lib/immutable';
-import { iterateSelectionDocument } from '../selection/selection-model';
+import type { DeepReadonly } from '$lib/utils/immutable';
+import { iterateSelectionDocument } from '../selection/model';
 import { tick } from 'svelte';
-import type { CompositionRequest } from '$lib/document/composition-artifacts';
+import type { CompositionRequest } from '$lib/document/compose/composition-artifacts';
 import type { Priority } from './scheduler';
 import type { LayoutProfiles } from '../pagination/profile';
-import type { DocumentCompositionEngine } from '$lib/document/compose';
+import type { DocumentCompositionEngine } from '$lib/document/compose/compose';
 import type { ResolvedBlock } from '$lib/document/model';
 import { DocumentSpacing } from '$lib/document/format';
 import { DocumentArtifacts } from './artifacts';
@@ -17,6 +17,11 @@ import {
 import { iterateReconciledPages } from '../pagination/reconcile';
 import { type LayoutProfiler, StaleLayoutProfileError } from '../pagination/profiler';
 import { type PreparedBlock } from '../pagination/prepare';
+import {
+	initialRevealPageCount,
+	readInitialRevealGeometry,
+	type InitialRevealGeometry
+} from './initial-reveal';
 import {
 	countStartupWork,
 	createPerfSample,
@@ -45,6 +50,8 @@ interface RenderCurrentInput {
 	priority?: Priority;
 	/** Initial activation can publish exact closed pages; warm updates commit atomically. */
 	progressive?: boolean;
+	/** Read once for this generation's first closed page, before any paint wait. */
+	initialReveal?: () => InitialRevealGeometry;
 }
 interface RenderRequest extends RenderCurrentInput {
 	previewChanges: DeepReadonly<ContractChange[]>;
@@ -53,7 +60,9 @@ interface RenderRequest extends RenderCurrentInput {
 	abort: AbortController;
 	composition?: CompositionRequest;
 	initialBatchPaint?: { epoch: string; promise: Promise<void>; release: () => void };
+	initialBatchDemand?: { promise: Promise<void>; release: () => void };
 	initialBatchHandled?: boolean;
+	initialRevealPages?: number;
 	previousPages?: {
 		layoutEpoch: string;
 		pages: readonly import('../pagination/types').PaginatedPage[];
@@ -68,6 +77,14 @@ export class DocumentRenderController {
 	snapshot = $state.raw<RenderSnapshot | null>(null);
 	pending = $state.raw<RenderJobMeta | null>(null);
 	error = $state.raw<RenderFailure | null>(null);
+	/** Shared pagination/mount target; contains no source, pages or DOM. */
+	#initialReveal = $state.raw<{
+		readonly generation: number;
+		readonly pageCount: number;
+	} | null>(null);
+	get initialReveal() {
+		return this.#initialReveal;
+	}
 	#generation = 0;
 	#next?: RenderRequest;
 	#inflight?: RenderRequest;
@@ -104,6 +121,7 @@ export class DocumentRenderController {
 		this.#protectedGeometry?.profiler.release(this.#protectedGeometry.owner);
 		this.#protectedGeometry = undefined;
 		this.snapshot = null;
+		this.#initialReveal = null;
 		this.#geometry = undefined;
 	}
 	beforeCommit(listener: () => void) {
@@ -139,10 +157,58 @@ export class DocumentRenderController {
 		);
 	}
 	#displayActive = false;
+	#firstRevealOnly = false;
+	/** Idle admission may prepare an exact prefix without authorizing the document tail. */
+	setFirstRevealOnly(value: boolean) {
+		this.#firstRevealOnly = value;
+		if (!value) this.#inflight?.initialBatchDemand?.release();
+	}
+	async #waitForTailDemand(request: RenderRequest) {
+		if (
+			!this.#firstRevealOnly ||
+			request.priority?.() !== 'background' ||
+			!this.pending?.initialBatchReady
+		)
+			return;
+		const signal = request.abort.signal;
+		let release!: () => void;
+		const promise = new Promise<void>((resolve, reject) => {
+			const cancel = () => {
+				signal.removeEventListener('abort', cancel);
+				reject(signal.reason);
+			};
+			release = () => {
+				signal.removeEventListener('abort', cancel);
+				resolve();
+			};
+			if (signal.aborted) cancel();
+			else signal.addEventListener('abort', cancel, { once: true });
+		});
+		request.initialBatchDemand = { promise, release };
+		await promise;
+		request.initialBatchDemand = undefined;
+	}
+	#displayRevealed: { generation: number; layoutEpoch: string } | null = null;
 	/** Parked preparation cannot wait for a physical paint from an absent viewer. */
 	setDisplayActive(active: boolean) {
 		this.#displayActive = active;
-		if (!active) this.#inflight?.initialBatchPaint?.release();
+		if (!active) {
+			this.#displayRevealed = null;
+			this.#inflight?.initialBatchPaint?.release();
+		}
+	}
+	/** DOM reveal controls pacing; it does not acknowledge a later paint opportunity. */
+	setDisplayRevealed(display: { generation: number; layoutEpoch: string } | null): boolean {
+		if (
+			this.#displayRevealed?.generation === display?.generation &&
+			this.#displayRevealed?.layoutEpoch === display?.layoutEpoch
+		)
+			return false;
+		// Retain only the witness, never the caller's source, pages or DOM.
+		this.#displayRevealed = display
+			? { generation: display.generation, layoutEpoch: display.layoutEpoch }
+			: null;
+		return true;
 	}
 	/** Only a flushed, admitted batch from this exact request can acknowledge visibility. */
 	acknowledgeInitialBatchPaint(generation: number, epoch: string) {
@@ -232,6 +298,10 @@ export class DocumentRenderController {
 		this.#recordCancelled(this.#next);
 		this.#next = {
 			...input,
+			initialRevealPages:
+				partial?.initialBatchReady && this.initialReveal?.generation === partial.generation
+					? this.initialReveal.pageCount
+					: undefined,
 			previousPages: partial?.layoutEpoch
 				? { layoutEpoch: partial.layoutEpoch, pages: partial.pages }
 				: undefined,
@@ -241,6 +311,8 @@ export class DocumentRenderController {
 			generation,
 			perf: createPerfSample(generation, input.source.revision)
 		};
+		if (this.#next.initialRevealPages !== undefined)
+			this.#initialReveal = { generation, pageCount: this.#next.initialRevealPages };
 		if (this.#next.perf) this.#next.perf.priority = input.priority?.() ?? 'foreground';
 		if (input.priority?.() === 'background')
 			recordColdStart('background-document-preparation-start');
@@ -263,6 +335,7 @@ export class DocumentRenderController {
 	cancelPending() {
 		this.#abort?.abort(OBSOLETE);
 		this.#abort = undefined;
+		this.#displayRevealed = null;
 		++this.#generation;
 		this.#recordCancelled(this.#next);
 		this.#next = undefined;
@@ -299,6 +372,11 @@ export class DocumentRenderController {
 					this.#geometry = result.geometry;
 					this.#artifacts?.composition.retain(result.resolvedBlocks);
 					const assignedAt = request.perf ? performance.now() : 0;
+					if (!request.progressive && request.initialRevealPages !== undefined)
+						this.#initialReveal = {
+							generation: request.generation,
+							pageCount: request.initialRevealPages
+						};
 					this.snapshot = result.snapshot;
 					this.pending = null;
 					if (request.perf?.priority === 'background')
@@ -433,286 +511,337 @@ export class DocumentRenderController {
 		);
 		let preparing: ReturnType<typeof preparation.iterate> | undefined;
 		let done = false;
-		try {
-			while (!done)
-				await request.profiler.scheduler.run(
-					priority,
-					() => {
-						checkCurrent();
-						const started = performance.now();
-						let composeMs = 0,
-							prepareMs = 0;
-						try {
-							do {
-								if (preparing) {
-									const phaseStart = perf ? performance.now() : 0;
-									let next;
-									try {
-										next = preparing.next();
-									} finally {
-										if (perf) prepareMs += performance.now() - phaseStart;
-									}
-									if (next.done) {
-										prepared.push(next.value);
-										preparing = undefined;
-									}
-								} else {
-									const phaseStart = perf ? performance.now() : 0;
-									let next;
-									try {
-										next = iterator.next();
-									} finally {
-										if (perf) composeMs += performance.now() - phaseStart;
-									}
-									if (next.done) {
-										done = true;
-										break;
-									}
-									if (next.value) {
-										resolvedBlocks.push(next.value);
-										preparing = preparation.iterate(next.value, spacing);
-									}
-								}
-							} while (performance.now() - started < 4);
-						} finally {
-							if (perf) {
-								perf.composeMs += composeMs;
-								perf.prepareMs += prepareMs;
-								perf.maxCompositionSliceMs = Math.max(perf.maxCompositionSliceMs, composeMs);
-								perf.maxTokenPreparationSliceMs = Math.max(
-									perf.maxTokenPreparationSliceMs,
-									prepareMs
-								);
-							}
-						}
-					},
-					request.abort.signal,
-					undefined,
-					'preparation',
-					perf
-				);
-		} finally {
-			iterator.return(undefined);
-			preparing?.return(undefined as never);
-			if (perf) {
-				perf.blocksRecomposed = composer.recomposedBlocks;
-				perf.affectedContainers = composer.affectedContainers;
-				perf.blocksProcessed = preparation.preparedCount;
-				perf.preparedArtifactsReused = preparation.reusedCount;
-				perf.containerArtifactsReused = composer.reusedContainers;
-				perf.resolvedArtifactsReused = composer.reusedResolvedBlocks;
-				perf.tokensProcessed = preparation.tokenCount;
-			}
-		}
-		const addresses = composer.addresses;
-		if (perf) {
-			perf.compositionCompleteAt = performance.now();
-			perf.preparationCompleteAt = performance.now();
-		}
-		checkCurrent();
 		const previousGeometry =
 			this.snapshot?.source.sourceIndex === request.source.sourceIndex &&
 			this.#geometry?.epoch === epoch
 				? this.#geometry
 				: undefined;
-		const local = request.profiler.createRequest(
-			epoch,
-			perf,
-			previousGeometry?.profiles,
-			checkCurrent
-		);
-		const profiles = local.profiles;
-		const checkpoints = [firstCheckpoint(prepared)];
-		const pagination = iterateIncrementalDocument(
-			prepared,
-			profiles,
-			previousGeometry?.history,
-			perf
-		);
-		const pages: import('../pagination/types').PaginatedPage[] = [];
-		const changedPages: number[] = [];
-		let pagesReused = 0;
-		let paginationDone = false;
-		let queued: ReturnType<typeof pagination.next> | undefined;
-		const advance = () => {
-			const started = perf ? performance.now() : 0;
+		let compositionSliceMs = 0,
+			preparationSliceMs = 0;
+		const recordPreparationSlice = (started: number) => {
+			if (!perf) return;
+			perf.preparationSlices++;
+			perf.maxPreparationSliceMs = Math.max(
+				perf.maxPreparationSliceMs,
+				performance.now() - started
+			);
+			perf.maxCompositionSliceMs = Math.max(perf.maxCompositionSliceMs, compositionSliceMs);
+			perf.maxTokenPreparationSliceMs = Math.max(
+				perf.maxTokenPreparationSliceMs,
+				preparationSliceMs
+			);
+		};
+		// Fulfill only the demanded index. Pagination can return this demand from a
+		// profile visitor, but composition/preparation starts after its DOM clears.
+		const prepareUntil = (blockIndex: number, stopAt: number) => {
+			let composeMs = 0,
+				prepareMs = 0;
 			try {
-				return pagination.next();
+				do {
+					checkCurrent();
+					if (done || prepared.length > blockIndex) return;
+					if (preparing) {
+						const phaseStart = perf ? performance.now() : 0;
+						let next;
+						try {
+							next = preparing.next();
+						} finally {
+							if (perf) prepareMs += performance.now() - phaseStart;
+						}
+						if (next.done) {
+							prepared.push(next.value);
+							preparing = undefined;
+						}
+					} else {
+						const phaseStart = perf ? performance.now() : 0;
+						let next;
+						try {
+							next = iterator.next();
+						} finally {
+							if (perf) composeMs += performance.now() - phaseStart;
+						}
+						if (next.done) {
+							done = true;
+							if (perf) {
+								perf.compositionCompleteAt = performance.now();
+								perf.preparationCompleteAt = performance.now();
+							}
+						} else if (next.value) {
+							resolvedBlocks.push(next.value);
+							preparing = preparation.iterate(next.value, spacing);
+						}
+					}
+				} while (performance.now() < stopAt);
 			} finally {
-				if (perf) perf.paginateMs += performance.now() - started;
+				if (perf) {
+					perf.composeMs += composeMs;
+					perf.prepareMs += prepareMs;
+					compositionSliceMs += composeMs;
+					preparationSliceMs += prepareMs;
+					perf.blocksRecomposed = composer.recomposedBlocks;
+					perf.affectedContainers = composer.affectedContainers;
+					perf.blocksProcessed = preparation.preparedCount;
+					perf.preparedArtifactsReused = preparation.reusedCount;
+					perf.containerArtifactsReused = composer.reusedContainers;
+					perf.resolvedArtifactsReused = composer.reusedResolvedBlocks;
+					perf.tokensProcessed = preparation.tokenCount;
+				}
 			}
 		};
-		let reconciliation: ReturnType<typeof iterateReconciledPages> | undefined;
-		const paced = () => Boolean(request.progressive && pages.length && priority() === 'foreground');
 		try {
-			while (!paginationDone || reconciliation) {
+			// Warm prefix/suffix reconciliation needs the complete candidate sequence.
+			// Cold openings instead fulfill preparation demands inside the page loop.
+			while (previousGeometry && !done)
 				await request.profiler.scheduler.run(
 					priority,
 					(deadline) => {
-						checkCurrent();
 						const started = performance.now();
-						const stopAt = Math.min(deadline ?? Infinity, started + 4);
+						compositionSliceMs = preparationSliceMs = 0;
 						try {
-							do {
-								if (reconciliation) {
-									const reconcileStart = perf ? performance.now() : 0;
-									const next = reconciliation.next();
-									if (perf) perf.reconcileMs += performance.now() - reconcileStart;
-									if (next.done) {
-										pages.push(...next.value.pages);
-										changedPages.push(...next.value.changedPages);
-										pagesReused += next.value.pagesReused;
-										reconciliation = undefined;
-										checkCurrent();
-										if (request.progressive && this.pending) {
-											this.pending = {
-												...this.pending,
-												// A retry keeps its already admitted exact prefix while catching up.
-												pages:
-													pages.length < this.pending.pages.length
-														? this.pending.pages
-														: Object.freeze([...pages]),
-												initialBatchReady: this.pending.initialBatchReady || pages.length >= 3
-											};
-											if (pages.length >= 3) this.#publishInitialBatch(request, epoch);
-											if (pages.length === 1 && perf) {
-												perf.firstPageAt = performance.now();
-												recordPerfSample(perf);
-											}
-										}
-										if (request.progressive) return;
-									}
-								} else {
-									const next = queued ?? advance();
-									queued = undefined;
-									if (next.done) {
-										paginationDone = true;
-										break;
-									}
-									if (next.value?.type === 'geometry') {
-										// One missing block plus its heading's required next-line lookahead.
-										const missing = next.value;
-										const resolveStarted = perf ? performance.now() : 0;
-										queued = local.resolve(missing.block, missing.detail, (upgrade) => {
-											let following = advance();
-											if (
-												following.value?.type === 'geometry' &&
-												following.value.block === missing.block &&
-												following.value.detail === 'exact'
-											) {
-												upgrade();
-												following = advance();
-											}
-											return following;
-										});
-
-										if (perf) perf.profileResolveMs += performance.now() - resolveStarted;
-									} else if (next.value?.type === 'page') {
-										checkpoints.push(next.value.next);
-										reconciliation = iterateReconciledPages(
-											[next.value.page],
-											epoch,
-											request.previousPages ?? this.snapshot ?? undefined,
-											pages.length
-										);
-									}
-								}
-							} while (performance.now() < stopAt);
+							prepareUntil(Infinity, Math.min(deadline ?? Infinity, started + 4));
 						} finally {
-							if (perf) {
-								perf.preparationSlices++;
-								perf.maxPreparationSliceMs = Math.max(
-									perf.maxPreparationSliceMs,
-									performance.now() - started
-								);
-							}
+							recordPreparationSlice(started);
 						}
-					},
-					request.abort.signal,
-					paced,
-					'preparation',
-					perf
-				);
-				const initialBatchPaint = request.initialBatchPaint;
-				if (initialBatchPaint) {
-					await initialBatchPaint.promise;
-					request.initialBatchPaint = undefined;
-					checkCurrent();
-				}
-			}
-		} finally {
-			pagination.return();
-			reconciliation?.return({ pages: [], changedPages: [], pagesReused: 0 });
-		}
-		if (!pages.length) throw new Error('Pagination produced no pages.');
-		if (perf) {
-			perf.paginationCompleteAt = performance.now();
-			recordPerfSample(perf);
-		}
-		if (request.progressive && this.pending) {
-			this.pending = { ...this.pending, paginationComplete: true, initialBatchReady: true };
-			this.#publishInitialBatch(request, epoch);
-			if (request.initialBatchPaint) {
-				await request.initialBatchPaint.promise;
-				request.initialBatchPaint = undefined;
-				checkCurrent();
-			}
-		}
-		for (let i = pages.length; i < (this.snapshot?.pages.length ?? 0); i++)
-			changedPages.push(i + 1);
-		if (perf) {
-			perf.pageCount = pages.length;
-			perf.pagesChanged = changedPages.length;
-			perf.pagesReused = pagesReused;
-		}
-		checkCurrent();
-		const history = { blocks: prepared, pages, checkpoints };
-		const geometry = {
-			blocks: prepared,
-			profiles: new Map(prepared.map((block) => [block, profiles.get(block)!])),
-			epoch,
-			owner: Symbol('render-geometry'),
-			history
-		};
-		const selection = iterateSelectionDocument(
-			request.generation,
-			request.source.sourceIndex,
-			prepared,
-			pages
-		);
-		let selectionResult = selection.next();
-		try {
-			while (!selectionResult.done)
-				await request.profiler.scheduler.run(
-					priority,
-					() => {
-						checkCurrent();
-						const started = performance.now();
-						do {
-							selectionResult = selection.next();
-						} while (!selectionResult.done && performance.now() - started < 4);
 					},
 					request.abort.signal,
 					undefined,
 					'preparation',
 					perf
 				);
+			checkCurrent();
+			const local = request.profiler.createRequest(
+				epoch,
+				perf,
+				previousGeometry?.profiles,
+				checkCurrent
+			);
+			const profiles = local.profiles;
+			const checkpoints = [firstCheckpoint(prepared)];
+			const pagination = iterateIncrementalDocument(
+				prepared,
+				profiles,
+				previousGeometry?.history,
+				perf,
+				{ isComplete: () => done }
+			);
+			const pages: import('../pagination/types').PaginatedPage[] = [];
+			const changedPages: number[] = [];
+			let pagesReused = 0;
+			let paginationDone = false;
+			let queued: ReturnType<typeof pagination.next> | undefined;
+			let preparationTarget: number | undefined;
+			const advance = () => {
+				const started = perf ? performance.now() : 0;
+				try {
+					return pagination.next();
+				} finally {
+					if (perf) perf.paginateMs += performance.now() - started;
+				}
+			};
+			let reconciliation: ReturnType<typeof iterateReconciledPages> | undefined;
+			const paced = () =>
+				Boolean(
+					request.progressive &&
+					this.#displayActive &&
+					this.#displayRevealed?.generation === request.generation &&
+					this.#displayRevealed.layoutEpoch === epoch &&
+					priority() === 'foreground'
+				);
+			try {
+				while (!paginationDone || reconciliation) {
+					await request.profiler.scheduler.run(
+						priority,
+						(deadline) => {
+							checkCurrent();
+							const started = performance.now();
+							const stopAt = Math.min(deadline ?? Infinity, started + 4);
+							compositionSliceMs = preparationSliceMs = 0;
+							try {
+								do {
+									if (preparationTarget !== undefined) {
+										prepareUntil(preparationTarget, stopAt);
+										if (done || prepared.length > preparationTarget) preparationTarget = undefined;
+									} else if (reconciliation) {
+										const reconcileStart = perf ? performance.now() : 0;
+										const next = reconciliation.next();
+										if (perf) perf.reconcileMs += performance.now() - reconcileStart;
+										if (next.done) {
+											pages.push(...next.value.pages);
+											changedPages.push(...next.value.changedPages);
+											pagesReused += next.value.pagesReused;
+											reconciliation = undefined;
+											checkCurrent();
+											if (request.initialRevealPages === undefined) {
+												request.initialRevealPages = initialRevealPageCount(
+													request.initialReveal?.() ?? readInitialRevealGeometry()
+												);
+												if (request.progressive)
+													this.#initialReveal = {
+														generation: request.generation,
+														pageCount: request.initialRevealPages
+													};
+											}
+											if (request.progressive && this.pending) {
+												this.pending = {
+													...this.pending,
+													// A retry keeps its already admitted exact prefix while catching up.
+													pages:
+														pages.length < this.pending.pages.length
+															? this.pending.pages
+															: Object.freeze([...pages]),
+													initialBatchReady:
+														this.pending.initialBatchReady ||
+														pages.length >= request.initialRevealPages
+												};
+												if (pages.length >= request.initialRevealPages)
+													this.#publishInitialBatch(request, epoch);
+												if (pages.length === 1 && perf) {
+													perf.firstPageAt = performance.now();
+													recordPerfSample(perf);
+												}
+											}
+											if (request.progressive) return;
+										}
+									} else {
+										const next = queued ?? advance();
+										queued = undefined;
+										if (next.done) {
+											paginationDone = true;
+											break;
+										}
+										if (next.value?.type === 'prepare') {
+											preparationTarget = next.value.blockIndex;
+										} else if (next.value?.type === 'geometry') {
+											// Demand first; nearby bounds misses share only a cost-admitted transaction.
+											const missing = next.value;
+											const resolveStarted = perf ? performance.now() : 0;
+											queued = local.resolve(
+												missing.block,
+												missing.detail,
+												(upgrade) => {
+													let following = advance();
+													if (
+														following.value?.type === 'geometry' &&
+														following.value.block === missing.block &&
+														following.value.detail === 'exact'
+													) {
+														upgrade();
+														following = advance();
+													}
+													return following;
+												},
+												{ blocks: prepared, startIndex: missing.blockIndex, deadline: stopAt }
+											);
+
+											if (perf) perf.profileResolveMs += performance.now() - resolveStarted;
+										} else if (next.value?.type === 'page') {
+											checkpoints.push(next.value.next);
+											reconciliation = iterateReconciledPages(
+												[next.value.page],
+												epoch,
+												request.previousPages ?? this.snapshot ?? undefined,
+												pages.length
+											);
+										}
+									}
+								} while (performance.now() < stopAt);
+							} finally {
+								recordPreparationSlice(started);
+							}
+						},
+						request.abort.signal,
+						paced,
+						'preparation',
+						perf
+					);
+					const initialBatchPaint = request.initialBatchPaint;
+					if (initialBatchPaint) {
+						await initialBatchPaint.promise;
+						request.initialBatchPaint = undefined;
+						checkCurrent();
+					}
+					await this.#waitForTailDemand(request);
+					checkCurrent();
+				}
+			} finally {
+				pagination.return();
+				reconciliation?.return({ pages: [], changedPages: [], pagesReused: 0 });
+			}
+			if (!pages.length) throw new Error('Pagination produced no pages.');
+			if (perf) {
+				perf.paginationCompleteAt = performance.now();
+				recordPerfSample(perf);
+			}
+			if (request.progressive && this.pending) {
+				this.pending = { ...this.pending, paginationComplete: true, initialBatchReady: true };
+				this.#publishInitialBatch(request, epoch);
+				if (request.initialBatchPaint) {
+					await request.initialBatchPaint.promise;
+					request.initialBatchPaint = undefined;
+					checkCurrent();
+				}
+			}
+			for (let i = pages.length; i < (this.snapshot?.pages.length ?? 0); i++)
+				changedPages.push(i + 1);
+			if (perf) {
+				perf.pageCount = pages.length;
+				perf.pagesChanged = changedPages.length;
+				perf.pagesReused = pagesReused;
+			}
+			checkCurrent();
+			// A cold cursor began before its first prepared block existed.
+			checkpoints[0] = firstCheckpoint(prepared);
+			const history = { blocks: prepared, pages, checkpoints };
+			const geometry = {
+				blocks: prepared,
+				profiles: new Map(prepared.map((block) => [block, profiles.get(block)!])),
+				epoch,
+				owner: Symbol('render-geometry'),
+				history
+			};
+			const selection = iterateSelectionDocument(
+				request.generation,
+				request.source.sourceIndex,
+				prepared,
+				pages
+			);
+			let selectionResult = selection.next();
+			try {
+				while (!selectionResult.done)
+					await request.profiler.scheduler.run(
+						priority,
+						() => {
+							checkCurrent();
+							const started = performance.now();
+							do {
+								selectionResult = selection.next();
+							} while (!selectionResult.done && performance.now() - started < 4);
+						},
+						request.abort.signal,
+						undefined,
+						'preparation',
+						perf
+					);
+			} finally {
+				selection.return(undefined as never);
+			}
+			checkCurrent();
+			const snapshot = Object.freeze({
+				id: request.generation,
+				view: this.view,
+				selectionDocument: selectionResult.value!,
+				source: request.source,
+				concessions: request.concessions,
+				previewChanges: request.previewChanges,
+				addresses: composer.addresses,
+				layoutEpoch: epoch,
+				changedPages: Object.freeze(changedPages),
+				pages: Object.freeze(pages)
+			});
+			return { snapshot, geometry, resolvedBlocks };
 		} finally {
-			selection.return(undefined as never);
+			iterator.return(undefined);
+			preparing?.return(undefined as never);
 		}
-		checkCurrent();
-		const snapshot = Object.freeze({
-			id: request.generation,
-			view: this.view,
-			selectionDocument: selectionResult.value!,
-			source: request.source,
-			concessions: request.concessions,
-			previewChanges: request.previewChanges,
-			addresses,
-			layoutEpoch: epoch,
-			changedPages: Object.freeze(changedPages),
-			pages: Object.freeze(pages)
-		});
-		return { snapshot, geometry, resolvedBlocks };
 	}
 }

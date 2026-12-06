@@ -1,6 +1,6 @@
 import type { ResolvedBlock } from '$lib/document/model';
-import type { StructuralBoundary } from '$lib/document/source-index';
-import { complete } from '$lib/document/iteration';
+import type { StructuralBoundary } from '$lib/document/source/source-index';
+import { complete } from '$lib/utils/iteration';
 import { documentFlowRole, DocumentSpacing, type DocumentFlowRole } from '$lib/document/format';
 import { iterateInlineTokens } from './tokenize';
 import type { InlineToken, PageFragment, ParagraphFragment } from './types';

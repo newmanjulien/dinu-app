@@ -1,5 +1,5 @@
-import { CompositionArtifactStore } from '$lib/document/composition-artifacts';
-import { DocumentCompositionEngine } from '$lib/document/compose';
+import { CompositionArtifactStore } from '$lib/document/compose/composition-artifacts';
+import { DocumentCompositionEngine } from '$lib/document/compose/compose';
 import { LayoutPreparationEngine } from '../pagination/prepare';
 import type { DocumentRenderSource } from './types';
 

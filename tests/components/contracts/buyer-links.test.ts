@@ -1,8 +1,8 @@
-import { draft, settle, fixture, buyerLinkFixture } from './fixtures';
+import { draft, settle, fixture, buyerLinkFixture } from './harnesses/fixtures';
 import { getFunctionName } from 'convex/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import { DraftJournal } from '../../../src/lib/contract/draft-recovery.svelte';
+import { DraftJournal } from '../../../src/lib/contracts/state/draft-recovery.svelte';
 import { deferred } from '../../support/transport';
 
 describe('buyer link preparation', () => {
@@ -14,7 +14,7 @@ describe('buyer link preparation', () => {
 		const copying = b.links.copy();
 		await settle();
 		expect(b.query).toHaveBeenCalledOnce();
-		expect(getFunctionName(b.query.mock.calls[0][0])).toBe('contracts:state');
+		expect(getFunctionName(b.query.mock.calls[0][0])).toBe('contracts/contracts:state');
 		expect(b.query.mock.calls[0][1]).toEqual({ id: 'contract-a' });
 		expect(f.client.onUpdate).not.toHaveBeenCalled();
 		expect(f.cache.loadFrozenVersion).not.toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe('buyer link preparation', () => {
 			const copying = b.links.copy();
 			await settle();
 			expect(b.query).toHaveBeenCalledOnce();
-			expect(getFunctionName(b.query.mock.calls[0][0])).toBe('contracts:state');
+			expect(getFunctionName(b.query.mock.calls[0][0])).toBe('contracts/contracts:state');
 			expect(f.writes).toHaveLength(1);
 			expect(b.action).not.toHaveBeenCalled();
 			expect(b.writeText).not.toHaveBeenCalled();

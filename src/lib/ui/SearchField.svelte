@@ -50,7 +50,7 @@
 		aria-invalid={ariaInvalid}
 		{disabled}
 		{readonly}
-		class="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-inherit outline-none placeholder:font-[350] placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden"
+		class="min-w-0 flex-1 text-[13px] outline-none placeholder:font-[350] placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden"
 	/>
 	{#if clearable && value && !readonly}
 		<button

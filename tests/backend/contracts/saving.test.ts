@@ -7,23 +7,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../src/convex/_generated/api';
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import type { MutationCtx } from '../../../src/convex/_generated/server';
-import { writeValidationFacts } from '../../../src/convex/authoringValidation';
+import { writeValidationFacts } from '../../../src/convex/templates/lib/validation';
 import {
 	templateSourceIntegrity,
 	writeTemplateSourceChunks
-} from '../../../src/convex/templateSourceStorage';
-import { writeDirectory } from '../../../src/convex/contractDirectory';
-import { readContract } from '../../../src/convex/contractState';
-import { save } from '../../../src/convex/contracts';
-import { createAuthoringItem } from '../../../src/convex/playbookItemRevisions';
+} from '../../../src/convex/templates/lib/sourceStorage';
+import { writeDirectory } from '../../../src/convex/contracts/lib/directory';
+import { contractFromRoot } from '../../../src/convex/contracts/lib/state';
+import { save } from '../../../src/convex/contracts/contracts';
+import { createAuthoringItem } from '../../../src/convex/playbook/lib/itemRevisions';
+import { revisionJsonBytes } from '../../../src/convex/templates/lib/revisionCapacity';
+import { validateDocumentSource } from '../../../src/lib/document/source/validate-source';
 import schema from '../../../src/convex/schema';
-import { concessionSelectionMap } from '../../../src/lib/contract/changes';
-import { CompiledDocument } from '../../../src/lib/document/compiled-document';
-import { VALIDATION_CODEC_VERSION } from '../../../src/lib/document/validation-codec';
+import { concessionSelectionMap } from '../../../src/lib/contracts/changes';
+import { CompiledDocument } from '../../../src/lib/document/compose/compiled-document';
+import { VALIDATION_CODEC_VERSION } from '../../../src/lib/document/source/validation-codec';
 import { block, identity, initializeViewer, item } from '../../support/contract-data';
 
 // Spy at the real compiler boundary, retaining its implementation.
-vi.mock('../../../src/lib/document/compiled-document', { spy: true });
+vi.mock('../../../src/lib/document/compose/compiled-document', { spy: true });
 const modules = import.meta.glob('../../../src/convex/**/*.*s');
 
 async function fixture(selected = false) {
@@ -53,9 +55,9 @@ async function fixture(selected = false) {
 			companyId,
 			templateSourceId,
 			fingerprint: integrity.fingerprint,
-			blocks: [block]
+			index: validateDocumentSource([block]).index
 		});
-		await db.patch('company', companyId, { templateSourceId });
+		await db.patch('companies', companyId, { templateSourceId });
 		const firstItem = await createAuthoringItem(ctx, { ...item, companyId });
 		const secondItem = await createAuthoringItem(ctx, {
 			...item,
@@ -109,17 +111,17 @@ async function fixture(selected = false) {
 			updatedAt: 123,
 			blockCount: 1,
 			itemCount: 2,
-			snapshotBytes: 0,
-			contentReadBytes: 0,
-			headReadBytes: 0,
-			structureResultBytes: 0,
+			revisionBytes: [firstItem, secondItem].reduce(
+				(sum, item) => sum + revisionJsonBytes(item),
+				0
+			),
 			authoringGeneration: 1,
 			structuralGeneration: 1,
 			validation: { format: VALIDATION_CODEC_VERSION, fingerprint: integrity.fingerprint },
 			items: references,
 			templateSourceId
 		});
-		const id = await db.insert('savedContracts', {
+		const id = await db.insert('contracts', {
 			title: 'Synthetic Buyer',
 			buyer: { kind: 'manual' },
 			companyId,
@@ -132,12 +134,12 @@ async function fixture(selected = false) {
 			savedAt: 123,
 			lastOperation: { id: 'previous-operation', callerId: profileId }
 		});
-		const contract = await readContract(ctx, (await db.get('savedContracts', id))!);
+		const contract = contractFromRoot((await db.get('contracts', id))!);
 		await writeDirectory(ctx, contract);
 		return { id, first, second, foreign, choices };
 	});
 	if (selected)
-		await t.mutation(api.contracts.save, {
+		await t.mutation(api.contracts.contracts.save, {
 			membershipId,
 			id: ids.id,
 			selections: ids.choices,
@@ -149,18 +151,18 @@ async function fixture(selected = false) {
 
 async function persisted(t: Awaited<ReturnType<typeof fixture>>['t'], id: SaveArgs['id']) {
 	return t.run(async (ctx) => {
-		const root = await ctx.db.get('savedContracts', id);
-		return root ? readContract(ctx, root) : null;
+		const root = await ctx.db.get('contracts', id);
+		return root ? contractFromRoot(root) : null;
 	});
 }
 
-type SaveArgs = FunctionArgs<typeof api.contracts.save>;
+type SaveArgs = FunctionArgs<typeof api.contracts.contracts.save>;
 const handler = (
 	save as unknown as {
 		_handler: (
 			ctx: MutationCtx,
 			args: SaveArgs
-		) => Promise<FunctionReturnType<typeof api.contracts.save>>;
+		) => Promise<FunctionReturnType<typeof api.contracts.contracts.save>>;
 	}
 )._handler;
 function observeSave(t: Awaited<ReturnType<typeof fixture>>['t'], args: SaveArgs) {
@@ -185,7 +187,7 @@ function observeSave(t: Awaited<ReturnType<typeof fixture>>['t'], args: SaveArgs
 				return (...values: unknown[]) => {
 					if (key === 'get' && values[0] === 'playbookItemRevisions') counts.snapshotItems++;
 					if (['insert', 'patch', 'replace', 'delete'].includes(String(key))) {
-						if (values[0] === 'savedContracts') counts.rootWrites++;
+						if (values[0] === 'contracts') counts.rootWrites++;
 						else if (values[0] === 'contractDirectory') counts.directoryWrites++;
 						else if (values[0] === 'operationReceipts') counts.receiptWrites++;
 						else counts.writes++;
@@ -209,7 +211,7 @@ describe('saving work', () => {
 	it('acknowledges no-ops and replays without work, but rejects stale competing saves', async () => {
 		const { t, id, choices, membershipId } = await fixture(true);
 		const before = await persisted(t, id);
-		const beforeState = await t.query(api.contracts.state, { id });
+		const beforeState = await t.query(api.contracts.contracts.state, { id });
 		if (!beforeState) throw new Error('Fixture state missing');
 		const args = {
 			membershipId,
@@ -244,7 +246,7 @@ describe('saving work', () => {
 			rootWrites: 0
 		});
 		expect(CompiledDocument).not.toHaveBeenCalled();
-		expect(await t.mutation(api.contracts.save, args)).toEqual(await result);
+		expect(await t.mutation(api.contracts.contracts.save, args)).toEqual(await result);
 		expect(await persisted(t, id)).toEqual(before);
 
 		const changed = {
@@ -254,14 +256,14 @@ describe('saving work', () => {
 			expectedStateRevision: beforeState.stateRevision,
 			operationId: fixtureOperationId('intervening-operation')
 		};
-		const saved = await t.mutation(api.contracts.save, changed);
+		const saved = await t.mutation(api.contracts.contracts.save, changed);
 		const persistedAfterSave = await persisted(t, id);
 		const replay = observeSave(t, changed);
 		expect(await replay.result).toEqual(saved);
 		expect(replay.counts).toEqual(counts);
-		expect(await t.mutation(api.contracts.save, changed)).toEqual(saved);
+		expect(await t.mutation(api.contracts.contracts.save, changed)).toEqual(saved);
 		expect(
-			await t.mutation(api.contracts.save, {
+			await t.mutation(api.contracts.contracts.save, {
 				...changed,
 				operationId: fixtureOperationId('stale')
 			})
@@ -322,7 +324,7 @@ describe('saving work', () => {
 			{ [first]: 'invalid' } as Record<Id<'playbookItems'>, string>
 		]) {
 			await expect(
-				t.mutation(api.contracts.save, {
+				t.mutation(api.contracts.contracts.save, {
 					membershipId,
 					id,
 					selections,
@@ -345,15 +347,15 @@ describe('saving work', () => {
 			operationId: fixtureOperationId('noop')
 		};
 		for (const operationId of ['', '   ', 'x'.repeat(201)])
-			await expect(t.mutation(api.contracts.save, { ...args, operationId })).rejects.toThrow(
-				'Invalid operation identity.'
-			);
+			await expect(
+				t.mutation(api.contracts.contracts.save, { ...args, operationId })
+			).rejects.toThrow('Invalid operation identity.');
 		await expect(
-			t.mutation(api.contracts.save, { ...args, expectedEditRevision: -1 } as never)
+			t.mutation(api.contracts.contracts.save, { ...args, expectedEditRevision: -1 } as never)
 		).rejects.toThrow('Unexpected field `expectedEditRevision`');
 		await t.run(async ({ db }) => {
-			await db.delete('savedContracts', id);
+			await db.delete('contracts', id);
 		});
-		expect(await t.mutation(api.contracts.save, args)).toEqual({ status: 'deleted' });
+		expect(await t.mutation(api.contracts.contracts.save, args)).toEqual({ status: 'deleted' });
 	});
 });

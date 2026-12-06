@@ -9,7 +9,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { api, internal } from '../../src/convex/_generated/api';
 import type { Doc, Id } from '../../src/convex/_generated/dataModel';
 import schema from '../../src/convex/schema';
-import { readContract } from '../../src/convex/contractState';
+import { contractFromRoot } from '../../src/convex/contracts/lib/state';
 import { block, identity, initializeViewer, item } from './contract-data';
 
 export { api, internal, identity };
@@ -49,15 +49,17 @@ export async function fixture({
 	blocks = [block],
 	items = [item]
 }: {
-	blocks?: import('../../src/lib/document/source-model').SourceBlock[];
+	blocks?: import('../../src/lib/document/source/source-model').SourceBlock[];
 	items?: (typeof item)[];
 } = {}) {
 	const root = convexTest(schema, import.meta.glob('../../src/convex/**/*.*s'));
 	rateLimiter.register(root);
-	workpool.register(root, 'hubspotPool');
+	workpool.register(root, 'hubspotInteractivePool');
+	workpool.register(root, 'hubspotBackgroundPool');
+	workpool.register(root, 'emailPool');
 	const t = root.withIdentity(identity);
 	const owner = await t.run(initializeViewer);
-	const setup = await t.mutation(internal.operator.bootstrap, {
+	const setup = await t.mutation(internal.platform.operator.bootstrap, {
 		companyId: owner.companyId,
 		blocks,
 		items: items.map((item) => ({
@@ -65,7 +67,7 @@ export async function fixture({
 			approvalPolicy: { kind: 'required' as const, instructions: 'Ask first.' }
 		}))
 	});
-	await t.mutation(internal.authoringValidation.certify, {
+	await t.mutation(internal.templates.authoringValidation.certify, {
 		companyId: owner.companyId,
 		versionId: setup.versionId
 	});
@@ -94,11 +96,12 @@ export async function fixture({
 		membershipId: owner.membershipId,
 		operationId: fixtureOperationId('create-linked'),
 		dealId: '101',
+		expectedConnectionId: connectionId,
 		connectionId,
 		credentialGeneration: 1,
 		name: 'Original deal & contract'
 	};
-	const created = await t.mutation(internal.hubspotDeals.commit, creation);
+	const created = await t.mutation(internal.hubspot.deals.commit, creation);
 	if (created.status !== 'created') throw new Error('Fixture creation failed');
 	const repIdentity = {
 		...identity,
@@ -153,7 +156,7 @@ export async function enqueue(f: Fixture, id?: Id<'hubspotEvents'>) {
 			before.status !== 'blocked')
 	)
 		throw new Error('Event was not queued');
-	await f.t.mutation(internal.hubspotDelivery.pump, { status: before.status });
+	await f.t.mutation(internal.hubspot.delivery.pump, { status: before.status });
 	const row = await f.t.run(({ db }) =>
 		id ? db.get('hubspotEvents', id) : db.query('hubspotEvents').first()
 	);
@@ -162,11 +165,11 @@ export async function enqueue(f: Fixture, id?: Id<'hubspotEvents'>) {
 }
 export async function send(f: Fixture, id?: Id<'hubspotEvents'>) {
 	const row = await enqueue(f, id);
-	await f.t.action(internal.hubspotSender.send, { id: row._id, execution: row.execution });
+	await f.t.action(internal.hubspot.sender.send, { id: row._id, execution: row.execution });
 	return row;
 }
 export async function complete(f: Fixture, row: Awaited<ReturnType<typeof enqueue>>) {
-	await f.t.mutation(internal.hubspotDelivery.completed, {
+	await f.t.mutation(internal.hubspot.delivery.completed, {
 		workId: row.workId,
 		context: { id: row._id, execution: row.execution },
 		result: { kind: 'success', returnValue: null }
@@ -174,7 +177,7 @@ export async function complete(f: Fixture, row: Awaited<ReturnType<typeof enqueu
 }
 export async function claim(f: Fixture) {
 	const row = await enqueue(f);
-	const owned = await f.t.mutation(internal.hubspotDelivery.claim, {
+	const owned = await f.t.mutation(internal.hubspot.delivery.claim, {
 		id: row._id,
 		execution: row.execution,
 		claim: 'owned-claim'
@@ -195,16 +198,16 @@ export function application(f: Fixture, operationId = 'apply', expectedStateRevi
 
 export async function currentContract(f: Fixture) {
 	return f.t.run(async (ctx) => {
-		const root = await ctx.db.get('savedContracts', f.id);
+		const root = await ctx.db.get('contracts', f.id);
 		if (!root) throw new Error('Fixture contract is missing');
-		return readContract(ctx, root);
+		return contractFromRoot(root);
 	});
 }
 
-export function exportDelivery(f: Fixture, attemptId: Id<'wordExports'>) {
+export function exportEvent(f: Fixture, attemptId: Id<'wordExports'>) {
 	return f.t.run(({ db }) =>
 		db
-			.query('hubspotExportDeliveries')
+			.query('hubspotEvents')
 			.withIndex('by_attemptId', (q) => q.eq('attemptId', attemptId))
 			.unique()
 	);
@@ -216,10 +219,14 @@ export async function readyExport(
 ): Promise<Doc<'wordExports'>> {
 	const contract = await currentContract(f);
 	const fileId = await f.t.run(({ storage }) => storage.store(new Blob([bytes])));
+	await f.t.mutation(internal.platform.storageOwnership.register, {
+		fileId,
+		owner: { kind: 'company', companyId: f.owner.companyId }
+	});
 	const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
 		b.toString(16).padStart(2, '0')
 	).join('');
-	await f.t.mutation(internal.contractExports.commit, {
+	await f.t.mutation(internal.exports.contracts.commit, {
 		membershipId: f.owner.membershipId,
 		id: f.id,
 		operationId: fixtureOperationId(operationId),
@@ -228,7 +235,15 @@ export async function readyExport(
 		size: bytes.byteLength,
 		expectedTemplateVersionId: contract.root.templateVersionId,
 		expectedStateRevision: contract.root.stateRevision,
-		expectedTitle: contract.root.title
+		expectedTitle: contract.root.title,
+		expectedDestination: contract.hubspot
+			? {
+					connectionId: contract.hubspot.connectionId,
+					accountId: contract.hubspot.accountId,
+					dealId: contract.hubspot.dealId,
+					generation: contract.hubspot.generation
+				}
+			: undefined
 	});
 	const rows = await f.t.run(({ db }) =>
 		db
@@ -243,7 +258,7 @@ export async function readyExport(
 
 export async function markUnavailable(f: Fixture) {
 	const row = await claim(f);
-	await f.t.mutation(internal.hubspotDelivery.settle, {
+	await f.t.mutation(internal.hubspot.delivery.settle, {
 		id: row._id,
 		claim: row.claim!,
 		generation: 1,
@@ -252,7 +267,7 @@ export async function markUnavailable(f: Fixture) {
 	return row;
 }
 export function relink(f: Fixture) {
-	return f.t.mutation(internal.hubspotDeals.commit, {
+	return f.t.mutation(internal.hubspot.deals.commit, {
 		...f.creation,
 		operationId: fixtureOperationId('relink'),
 		contractId: f.id,
@@ -263,7 +278,7 @@ export function relink(f: Fixture) {
 }
 
 export async function playbookState(f: Fixture) {
-	const state = await f.t.query(api.contracts.state, {
+	const state = await f.t.query(api.contracts.contracts.state, {
 		id: f.id
 	});
 	if (!state) throw new Error('Fixture contract is missing');

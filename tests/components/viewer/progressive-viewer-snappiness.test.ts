@@ -7,8 +7,8 @@ import {
 	DocumentHighlightController,
 	getDocumentHighlights
 } from '../../../src/lib/document/highlights/controller';
-import * as selection from '../../../src/lib/document/selection/selection-model';
-import { csmState } from '../../support/csm-state.svelte';
+import * as selection from '../../../src/lib/document/selection/model';
+import { csmState } from '../csm/harnesses/csm-state.svelte';
 import { documentFixture } from '../../support/document';
 import { layoutFixture } from '../../support/document-layout';
 import { documentDom } from '../../support/document-dom';
@@ -16,15 +16,16 @@ import { reactive } from '../../support/observers.svelte';
 import { settle } from '../../support/svelte';
 import { deferred } from '../../support/transport';
 import { env } from '../../support/browser-inputs';
-import Harness from './ViewerSnappinessHarness.svelte';
-import { buildSourceIndex } from '../../../src/lib/document/source-index';
+import Harness from './harnesses/ViewerSnappinessHarness.svelte';
+import { buildSourceIndex } from '../../../src/lib/document/source/source-index';
 
 let component: ReturnType<typeof mount> | undefined;
 let dom: ReturnType<typeof documentDom>;
 const cleanups: (() => void)[] = [];
 beforeEach(() => {
 	vi.useFakeTimers();
-	dom = documentDom();
+	// Independent geometry requires the three-page prefix exercised by these cases.
+	dom = documentDom({ viewportHeight: 3000 });
 	Object.assign(env, { PUBLIC_DOCUMENT_PERF: '1' });
 });
 afterEach(async () => {
@@ -174,7 +175,7 @@ it.each(['saved', 'rep', 'buyer'] as const)(
 					.slice(0, 3)
 					.some((page) =>
 						page.querySelector(
-							'.document-highlight--rep-attachment, .document-highlight--buyer-attachment'
+							'[data-highlight-kind="instruction"], [data-highlight-kind="explanation"]'
 						)
 					)
 			)
@@ -182,13 +183,11 @@ it.each(['saved', 'rep', 'buyer'] as const)(
 		const earlyController = controller();
 		const earlyCommits = f.commits.mock.calls.length;
 		const highlightedPage = pages().find((page) =>
-			page.querySelector(
-				'.document-highlight--rep-attachment, .document-highlight--buyer-attachment'
-			)
+			page.querySelector('[data-highlight-kind="instruction"], [data-highlight-kind="explanation"]')
 		)!;
 		const visibleAnnotation = () =>
 			highlightedPage.querySelector(
-				'.document-highlight--rep-attachment, .document-highlight--buyer-attachment'
+				'[data-highlight-kind="instruction"], [data-highlight-kind="explanation"]'
 			);
 		expect(visibleAnnotation()).not.toBeNull();
 		expect(f.renderer.snapshot).toBeNull();

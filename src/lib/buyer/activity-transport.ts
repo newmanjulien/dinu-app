@@ -1,81 +1,10 @@
-import { v, type Infer } from 'convex/values';
 import { parse } from 'convex-helpers/validators';
-import { readTextBody } from '../http-body';
-import { isBuyerCode } from './token';
-import { validTrackingId } from './tracking';
+import { readTextBody } from '../utils/http-body';
+import { activityRequest, validClauseBatch, validOpenOrActive } from './activity-validators';
+import type { BuyerActivityRequest } from './tracking';
 
-export const singleActivityRequest = v.union(
-	v.object({
-		kind: v.literal('active'),
-		token: v.string(),
-		browserId: v.string(),
-		openingId: v.string()
-	}),
-	v.object({
-		kind: v.literal('open'),
-		token: v.string(),
-		browserId: v.string(),
-		openingId: v.string()
-	}),
-	v.object({
-		kind: v.literal('clause'),
-		token: v.string(),
-		browserId: v.string(),
-		openingId: v.string(),
-		eventId: v.string(),
-		sequence: v.number(),
-		itemId: v.string()
-	})
-);
-export const clauseBatchRequest = v.object({
-	kind: v.literal('clauses'),
-	token: v.string(),
-	browserId: v.string(),
-	openingId: v.string(),
-	events: v.array(v.object({ eventId: v.string(), sequence: v.number(), itemId: v.string() }))
-});
-export const activityRequest = v.union(...singleActivityRequest.members, clauseBatchRequest);
-type BuyerActivityRequest = Infer<typeof singleActivityRequest>;
-type ClauseBatchRequest = Infer<typeof clauseBatchRequest>;
-export const MAX_CLAUSE_BATCH = 8;
-
-/** Shape validation is shared with Convex; access remains authoritative at intake. */
-export function validActivity(request: BuyerActivityRequest) {
-	return (
-		isBuyerCode(request.token) &&
-		validTrackingId(request.browserId) &&
-		validTrackingId(request.openingId) &&
-		(request.kind !== 'clause' ||
-			(validTrackingId(request.eventId) &&
-				Number.isSafeInteger(request.sequence) &&
-				request.sequence > 0 &&
-				request.itemId.length > 0 &&
-				request.itemId.length <= 128))
-	);
-}
-
-export function validClauseBatch(request: ClauseBatchRequest) {
-	return (
-		request.events.length > 0 &&
-		request.events.length <= MAX_CLAUSE_BATCH &&
-		request.events.every((event) =>
-			validActivity({
-				kind: 'clause',
-				token: request.token,
-				browserId: request.browserId,
-				openingId: request.openingId,
-				...event
-			})
-		) &&
-		request.events.every((event, index) =>
-			index === 0 ? true : event.sequence > request.events[index - 1].sequence
-		)
-	);
-}
-
-export async function readActivity(
-	request: Request
-): Promise<BuyerActivityRequest | ClauseBatchRequest | null> {
+/** Bounded HTTP intake shared by SvelteKit and Convex; never imported by browser code. */
+export async function readActivity(request: Request): Promise<BuyerActivityRequest | null> {
 	if (!request.headers.get('content-type')?.startsWith('application/json')) return null;
 	const reader = request.body?.getReader();
 	if (!reader) return null;
@@ -87,7 +16,7 @@ export async function readActivity(
 			? validClauseBatch(value)
 				? value
 				: null
-			: validActivity(value)
+			: validOpenOrActive(value)
 				? value
 				: null;
 	} catch {

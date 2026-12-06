@@ -1,57 +1,108 @@
-import { activityBrowser } from '$lib/server/activity-browser';
 import { env } from '$env/dynamic/public';
-import { api } from '../../convex/_generated/api';
-import { readRouteData } from '$lib/server/route-title';
-import type { BuyerPageContext } from '$lib/buyer/seller.svelte';
+import { api } from '$convex/_generated/api';
+import { ensureBuyerCookie } from '$lib/server/cookies';
+import { ServerReadOwner } from '$lib/server/data/request-reads';
+import { contentRequestHints } from '$lib/data/content-hint-codec';
+import {
+	sameBuyerReadIdentity,
+	type BuyerPageContext,
+	type BuyerStartup,
+	type BuyerStartupContent
+} from '$lib/buyer/startup';
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = async ({ cookies, params, locals, request }) => {
-	if (cookies.get('dinu_activity_choices_v1'))
-		cookies.delete('dinu_activity_choices_v1', { path: '/' });
+/**
+ * INVARIANT: Blocking TTFB awaits only `pageContext` (zero templateVersion/source/revision reads).
+ * Heavy `buyerBootstrap` and `buyerContent` stream in parallel under a child `AbortController` and
+ * abort immediately on `account-error`, `unavailable`, or request failure.
+ */
+export const load: LayoutServerLoad = async ({
+	cookies,
+	params,
+	locals,
+	request,
+	url,
+	isDataRequest
+}) => {
 	const token = params.token;
+	let buyerBootstrap: Promise<BuyerStartup | null> | null = null;
+	let buyerContent: Promise<BuyerStartupContent | null> | null = null;
+	let hasAccountSession = false;
 	let resolvedRouteTitle:
 		| {
 				kind: 'current';
 				title: string;
-				audience: 'buyer' | 'seller';
-				templateVersionId: BuyerPageContext['templateVersionId'];
 				context: BuyerPageContext;
 		  }
 		| { kind: 'unavailable' | 'error' | 'account-error'; title: string };
+	const speculativeAbort = new AbortController();
 	try {
 		if (!token || !env.PUBLIC_CONVEX_URL) throw new Error('Buyer link is unavailable.');
-		const credential = await locals.buyerPageCredential?.();
+		const reads = new ServerReadOwner(env.PUBLIC_CONVEX_URL, request.signal);
+		if (!isDataRequest) {
+			buyerBootstrap = reads.stream(
+				(client) => client.query(api.buyer.links.routeBootstrap, { token }),
+				undefined,
+				speculativeAbort.signal
+			);
+			const rawContent = reads.stream(
+				(client) =>
+					client.query(api.buyer.links.routeContent, {
+						token,
+						hints: contentRequestHints(locals.contentHints ?? [])
+					}),
+				undefined,
+				speculativeAbort.signal
+			);
+			buyerContent = buyerBootstrap
+				.then(async (current) => {
+					if (current?.kind !== 'current' || current.identity.token !== token) {
+						speculativeAbort.abort();
+						return null;
+					}
+					const result = await rawContent;
+					return result && sameBuyerReadIdentity(current.identity, result.identity)
+						? { identity: result.identity, content: result.content }
+						: null;
+				})
+				.catch(() => {
+					speculativeAbort.abort();
+					return null;
+				});
+		}
+		const credential = await reads.read(async () => locals.buyerPageCredential?.());
 		if (!credential || credential.kind === 'unknown') {
+			speculativeAbort.abort();
 			resolvedRouteTitle = { kind: 'account-error', title: 'Couldn’t check your account' };
 		} else {
-			const current = await readRouteData(
-				env.PUBLIC_CONVEX_URL,
-				request.signal,
-				(client) => client.query(api.buyerLinks.pageContext, { token }),
-				credential.kind === 'account' ? credential.token : undefined
+			hasAccountSession = credential.kind === 'account';
+			const current = await reads.query(
+				(client) => client.query(api.buyer.links.pageContext, { token }),
+				async () => (credential.kind === 'account' ? credential.token : undefined)
 			);
 			if (current.kind === 'unavailable') {
+				speculativeAbort.abort();
 				resolvedRouteTitle = { kind: 'unavailable', title: 'Link unavailable' };
 			} else if (current.kind === 'account-error') {
+				speculativeAbort.abort();
 				resolvedRouteTitle = { kind: 'account-error', title: 'Couldn’t check your account' };
 			} else {
+				if (current.audience === 'buyer') ensureBuyerCookie(cookies, url.protocol === 'https:');
 				resolvedRouteTitle = {
 					kind: 'current',
-					audience: current.audience,
 					context: current,
-					templateVersionId: current.templateVersionId,
 					title: current.audience === 'seller' ? 'View contract as buyer' : 'Review your contract'
 				};
 			}
 		}
 	} catch {
+		speculativeAbort.abort();
 		resolvedRouteTitle = { kind: 'error', title: 'Couldn’t open contract' };
 	}
 	return {
 		resolvedRouteTitle,
-		hasAccountSession: cookies
-			.getAll()
-			.some(({ name }) => /^(?:__session|__client_uat)(?:_[^=;]+)?$/u.test(name)),
-		activityBrowser: params.token ? activityBrowser(cookies, params.token) : null
+		buyerBootstrap: resolvedRouteTitle.kind === 'current' ? buyerBootstrap : null,
+		buyerContent: resolvedRouteTitle.kind === 'current' ? buyerContent : null,
+		hasAccountSession
 	};
 };

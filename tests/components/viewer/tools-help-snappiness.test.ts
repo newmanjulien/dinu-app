@@ -1,29 +1,28 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BuyerContract } from '../../../src/lib/buyer/contract.svelte';
-import type { Id } from '../../../src/convex/_generated/dataModel';
+import { BuyerContract } from '../../../src/lib/buyer/state/contract.svelte';
 import { createDocumentWorkspace } from '../../../src/lib/document/runtime/workspace-factory';
-import { orderedTools, type ToolStates } from '../../../src/lib/components/document/document-tools';
-import { csmState } from '../../support/csm-state.svelte';
+import { orderedTools, type ToolStates } from '../../../src/lib/document/components/tools/document-tools';
+import { csmState } from '../csm/harnesses/csm-state.svelte';
 import { documentDom } from '../../support/document-dom';
 import { controlledClient, deferred } from '../../support/transport';
 import { settle } from '../../support/svelte';
-import Harness from './ToolsHelpHarness.svelte';
+import Harness from './harnesses/ToolsHelpHarness.svelte';
 
 const context = vi.hoisted(() => ({
 	client: undefined as unknown,
 	search: undefined as
-		| Promise<typeof import('../../../src/lib/components/document/DocumentSearchTools.svelte')>
+		| Promise<typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')>
 		| undefined,
 	starts: [] as string[]
 }));
 vi.mock('convex-svelte', () => ({ useConvexClient: () => context.client }));
-vi.mock('../../../src/lib/components/document/document-tools', async (original) => ({
-	...(await original<typeof import('../../../src/lib/components/document/document-tools')>()),
+vi.mock('../../../src/lib/document/components/tools/document-tools', async (original) => ({
+	...(await original<typeof import('../../../src/lib/document/components/tools/document-tools')>()),
 	loadDocumentSearch: () => {
 		context.starts.push('search');
 		return (
-			context.search ?? import('../../../src/lib/components/document/DocumentSearchTools.svelte')
+			context.search ?? import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')
 		);
 	}
 }));
@@ -58,13 +57,13 @@ function fixture(variant: 'contract' | 'template' | 'buyer-template' | 'buyer' =
 	const state = csmState();
 	state.preferences.helpPreferences.contract = true;
 	const network = controlledClient((read) => {
-		if (read.name === 'hubspotConnections:status') context.starts.push('policy');
+		if (read.name === 'hubspot/connections:status') context.starts.push('policy');
 	});
 	context.client = { ...network.client, mutation: vi.fn(async () => null) };
 	workspace = createDocumentWorkspace({ kind: 'prose', blocks: { data: undefined } });
 	const download = vi.fn();
 	if (variant === 'buyer') {
-		buyer = new BuyerContract('Ab3Cd4Ef5Gh6I', network.client, 'version' as Id<'templateVersions'>);
+		buyer = new BuyerContract('Ab3Cd4Ef5Gh6I', network.client);
 		buyer.allowed = true;
 		buyer.target = document.createElement('div');
 	}
@@ -102,23 +101,23 @@ const connection = (installed: boolean) => ({
 });
 it('starts search and shared policy together, then reveals the ready disabled prefix on both rails in order', async () => {
 	const search =
-		deferred<typeof import('../../../src/lib/components/document/DocumentSearchTools.svelte')>();
+		deferred<typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')>();
 	context.search = search.promise;
 	const f = fixture();
 	await settle();
 	expect(context.starts).toEqual(expect.arrayContaining(['search', 'policy']));
-	expect(f.network.live('hubspotConnections:status')).toHaveLength(1);
+	expect(f.network.live('hubspot/connections:status')).toHaveLength(1);
 	expect(names()).toEqual([['Search'], ['Search']]);
 	expect(
 		document.querySelector<HTMLButtonElement>('[aria-label="Search document"]')!.disabled
 	).toBe(true);
-	search.resolve(await import('../../../src/lib/components/document/DocumentSearchTools.svelte'));
+	search.resolve(await import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte'));
 	await settle();
 	expect(names()).toEqual([['Search'], ['Search']]);
 	expect(
 		document.querySelector<HTMLButtonElement>('[aria-label="Search document"]')!.disabled
 	).toBe(true);
-	f.network.publish('hubspotConnections:status', connection(true));
+	f.network.publish('hubspot/connections:status', connection(true));
 	await settle();
 	expect(names()).toEqual([
 		['Search', 'Download', 'Settings', 'Help'],
@@ -133,17 +132,17 @@ it('starts search and shared policy together, then reveals the ready disabled pr
 });
 it('holds lower tools through reverse readiness and admits all consecutive ready tools in one flush, skipping absent download', async () => {
 	const search =
-		deferred<typeof import('../../../src/lib/components/document/DocumentSearchTools.svelte')>();
+		deferred<typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')>();
 	context.search = search.promise;
 	const f = fixture();
 	await settle();
-	f.network.publish('hubspotConnections:status', connection(false));
+	f.network.publish('hubspot/connections:status', connection(false));
 	await settle();
 	expect(names()).toEqual([
 		['Search', 'Settings', 'Help'],
 		['Search', 'Settings', 'Help']
 	]);
-	search.resolve(await import('../../../src/lib/components/document/DocumentSearchTools.svelte'));
+	search.resolve(await import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte'));
 	await settle();
 	expect(names()).toEqual([
 		['Search', 'Settings', 'Help'],
@@ -154,10 +153,10 @@ it.each(['error', 'timeout'])(
 	'resolves actual shared integration %s to an ordered retry slot and retries the same observation owner',
 	async (kind) => {
 		const f = fixture();
-		for (let i = 0; i < 10 && f.network.live('hubspotConnections:status').length === 0; i++)
+		for (let i = 0; i < 10 && f.network.live('hubspot/connections:status').length === 0; i++)
 			await settle();
 		expect(names()).toEqual([['Search'], ['Search']]);
-		const observation = f.network.live('hubspotConnections:status')[0];
+		const observation = f.network.live('hubspot/connections:status')[0];
 		if (kind === 'error') observation.error(new Error('Integration failed'));
 		else await vi.advanceTimersByTimeAsync(15_001);
 		await settle();
@@ -172,9 +171,9 @@ it.each(['error', 'timeout'])(
 		retry.click();
 		await settle();
 		expect(observation.released).toBe(true);
-		expect(f.network.live('hubspotConnections:status')).toHaveLength(1);
+		expect(f.network.live('hubspot/connections:status')).toHaveLength(1);
 		expect(names()).toEqual([['Search'], ['Search']]);
-		f.network.publish('hubspotConnections:status', connection(false));
+		f.network.publish('hubspot/connections:status', connection(false));
 		await settle();
 		expect(names()).toEqual([
 			['Search', 'Settings', 'Help'],
@@ -185,18 +184,18 @@ it.each(['error', 'timeout'])(
 );
 it('resolves a failed upper search module into retry without starving help, then recovers disabled search', async () => {
 	const search =
-		deferred<typeof import('../../../src/lib/components/document/DocumentSearchTools.svelte')>();
+		deferred<typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')>();
 	context.search = search.promise;
 	const f = fixture();
 	await settle();
-	f.network.publish('hubspotConnections:status', connection(false));
+	f.network.publish('hubspot/connections:status', connection(false));
 	search.reject(new Error('Search download failed'));
 	await settle();
 	expect(names()).toEqual([
 		['Search', 'Settings', 'Help'],
 		['Search', 'Settings', 'Help']
 	]);
-	context.search = import('../../../src/lib/components/document/DocumentSearchTools.svelte');
+	context.search = import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte');
 	await context.search;
 	document.querySelector<HTMLButtonElement>('[aria-label="Retry document search"]')!.click();
 	await settle();
@@ -255,7 +254,7 @@ it.each(['preference', 'manual'] as const)(
 	'preserves public buyer link %s policy with the shared search adapter and page-owned rail',
 	async (kind) => {
 		const search =
-			deferred<typeof import('../../../src/lib/components/document/DocumentSearchTools.svelte')>();
+			deferred<typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')>();
 		context.search = search.promise;
 		fixture('buyer');
 		const configurePreference = (hidden: boolean) =>
@@ -279,7 +278,7 @@ it.each(['preference', 'manual'] as const)(
 			['Search', 'Download', 'Help'],
 			['Search', 'Download', 'Help']
 		]);
-		search.resolve(await import('../../../src/lib/components/document/DocumentSearchTools.svelte'));
+		search.resolve(await import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte'));
 		await settle();
 		expect(names()).toEqual([
 			['Search', 'Download', 'Help'],

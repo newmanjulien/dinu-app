@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import editorialFont from '@fontsource/newsreader/files/newsreader-latin-400-normal.woff2?url';
 	import AuthPatternLayer from './AuthPatternLayer.svelte';
 	import AuthQuotePanel from './AuthQuotePanel.svelte';
 	import ProgressDots from '$lib/ui/ProgressDots.svelte';
@@ -16,12 +17,23 @@
 
 	const quote = {
 		text: 'Dinu cut our sales cycle by 30% and improved rep productivity by 10%.',
-		personName: 'Daniel Brooks',
-		personTitle: 'CRO, Brex',
-		avatarSrc: '/wsp.jpeg',
-		avatarAlt: 'Daniel Brooks'
+		personName: 'Ghazi Masood',
+		personTitle: 'CRO, Replit',
+		avatarSrc: '/replit.png',
+		avatarAlt: 'Ghazi Masood'
 	} satisfies AuthQuote;
 </script>
+
+<svelte:head>
+	<link
+		rel="preload"
+		href={editorialFont}
+		as="font"
+		type="font/woff2"
+		crossorigin="anonymous"
+		media="(min-width: 64rem)"
+	/>
+</svelte:head>
 
 <section
 	data-sveltekit-preload-data="off"
@@ -32,7 +44,7 @@
 		class="min-h-dvh sm:min-h-[calc(100dvh-8px)] lg:grid lg:grid-cols-[minmax(0,50.2%)_minmax(0,1fr)] lg:gap-1"
 	>
 		<main
-			class="relative box-border flex min-h-dvh flex-col bg-white px-6 pt-12 pb-8 sm:min-h-[calc(100dvh-8px)] sm:rounded-xl sm:border-hairline sm:border-edge lg:px-[clamp(40px,8.55vw,248px)] lg:pt-[clamp(56px,8.6vh,138px)] lg:pb-7"
+			class="relative flex min-h-dvh flex-col bg-white px-6 pt-12 pb-8 sm:min-h-[calc(100dvh-8px)] sm:rounded-xl sm:border-hairline sm:border-edge lg:px-[clamp(40px,8.55vw,248px)] lg:pt-[clamp(56px,8.6vh,138px)] lg:pb-7"
 			aria-label="Dinu account entry"
 		>
 			{#if createAccountStep}

@@ -15,7 +15,11 @@ const replacement = {
 	expires_in: 3600
 };
 const list = (f: Awaited<ReturnType<typeof fixture>>) =>
-	f.t.action(api.hubspotDeals.list, { membershipId: f.owner.membershipId, search: '' });
+	f.t.action(api.hubspot.deals.list, {
+		membershipId: f.owner.membershipId,
+		expectedConnectionId: f.connectionId,
+		search: ''
+	});
 
 describe('expired HubSpot credentials', () => {
 	it('exchanges the refresh token once and uses and persists the new credentials for subsequent requests', async () => {
@@ -28,10 +32,10 @@ describe('expired HubSpot credentials', () => {
 				return json(replacement);
 			}
 			expect(init?.headers).toMatchObject({ Authorization: 'Bearer rotated-access' });
-			return json({ results: [{ id: '101', properties: { dealname: 'Original' } }] });
+			return json({ results: [{ id: '202', properties: { dealname: 'Unlinked deal' } }] });
 		});
 		vi.stubGlobal('fetch', fetcher);
-		expect((await list(f)).deals).toEqual([{ id: '101', name: 'Original' }]);
+		expect((await list(f)).deals).toEqual([{ id: '202', name: 'Unlinked deal' }]);
 		await list(f);
 		expect(fetcher.mock.calls.filter(([input]) => input.endsWith('/oauth/v1/token'))).toHaveLength(
 			1
@@ -68,7 +72,9 @@ describe('expired HubSpot credentials', () => {
 		);
 		const first = list(f);
 		await started;
-		await expect(list(f)).rejects.toThrow('429');
+		const refused = expect(list(f)).rejects.toThrow('429');
+		await vi.advanceTimersByTimeAsync(1900);
+		await refused;
 		expect(refresh).toHaveBeenCalledTimes(1);
 		release(json(replacement));
 		await first;
@@ -93,7 +99,9 @@ describe('expired HubSpot credentials', () => {
 			status: 'connected',
 			generation: 1
 		});
-		await expect(list(f)).rejects.toThrow('429');
+		const refused = expect(list(f)).rejects.toThrow('429');
+		await vi.advanceTimersByTimeAsync(1900);
+		await refused;
 		vi.setSystemTime(NOW + 60_001);
 		await list(f);
 		expect(refresh).toHaveBeenCalledTimes(2);

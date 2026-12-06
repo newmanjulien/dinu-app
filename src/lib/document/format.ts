@@ -26,7 +26,7 @@ export type DocumentFlowRole = 'title' | 'heading' | 'contact-start' | 'contact'
 /** Layout hints only: source text, blocks, and selection coordinates stay intact. */
 export function documentFlowRole(block: {
 	kind: 'paragraph' | 'table';
-	role?: import('./source-model').ParagraphRole;
+	role?: import('./source/source-model').ParagraphRole;
 	content?: string;
 }): DocumentFlowRole {
 	if (block.kind === 'table') return 'body';

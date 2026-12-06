@@ -3,9 +3,6 @@ type HintDefinition = {
 };
 
 export const hints = {
-	contractsIntro: {
-		text: 'Create and manage buyer contracts using your company’s template and instructions.'
-	},
 	sellerCommentName: {
 		text: 'Add your name in Settings so buyers see it instead of your email.'
 	},

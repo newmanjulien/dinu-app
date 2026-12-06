@@ -8,7 +8,9 @@ import {
 	measureRevisions,
 	structuralBoundaryHighlight,
 	structuralBoundaryRect,
+	compareIntervalPriority,
 	resolveOverlaps,
+	resolveRectOverlaps,
 	type PageGeometry,
 	type HighlightKind,
 	type MeasuredInterval,
@@ -229,10 +231,6 @@ export class DocumentHighlightController {
 				const number = Number(page.dataset.pageNumber);
 				if (record.type === 'attributes') {
 					if (record.oldValue === element?.getAttribute(record.attributeName!)) continue;
-					if (record.attributeName === 'data-annotation-selected') {
-						this.#paintDirty.add(number);
-						continue;
-					}
 				}
 				geometry.add(number);
 			}
@@ -267,9 +265,19 @@ export class DocumentHighlightController {
 		if (!group && !next.size) return;
 		if (!group)
 			this.#groups.set(name, (group = { kind, ranges: new Map(), owner, rebindFromSource }));
+		const ownerChanged = group.owner !== owner;
 		group.owner = owner;
 		group.rebindFromSource = rebindFromSource;
 		group.pages = includedPages ? new Set(includedPages) : undefined;
+		if (ownerChanged) {
+			for (const record of group.ranges.values()) {
+				for (const number of record.pages) {
+					for (const intervals of this.#pages.get(number)?.groups.get(name)?.values() ?? [])
+						for (const interval of intervals) interval.owner = owner;
+					this.#paintDirty.add(number);
+				}
+			}
+		}
 		if (next.size === group.ranges.size) {
 			const previous = [...group.ranges.values()];
 			if (
@@ -278,10 +286,12 @@ export class DocumentHighlightController {
 						pages = groupRangePages(range, includedPages);
 					return sameRange(range, record) && samePages(pages, record.pages);
 				})
-			)
+			) {
+				if (ownerChanged) this.#schedule();
 				return;
+			}
 		}
-		let changed = false;
+		let changed = ownerChanged;
 		for (const [range, record] of group.ranges) {
 			if (next.has(range)) continue;
 			this.#dropRange(name, group, range, record);
@@ -483,7 +493,7 @@ export class DocumentHighlightController {
 			contributions.set(
 				range,
 				measureRanges([page.geometry], [range], kind).map((interval) =>
-					owner ? { ...interval, owner, annotationIds: [owner.dataset.annotationId!] } : interval
+					owner ? { ...interval, owner } : interval
 				)
 			);
 		}
@@ -683,12 +693,7 @@ export class DocumentHighlightController {
 					.flatMap((ranges) => [...ranges.values()].flat())
 					.filter((interval) => interval.owner)
 			]
-				.sort(
-					(a, b) =>
-						Number(a.owner?.dataset.annotationPriority ?? 0) -
-							Number(b.owner?.dataset.annotationPriority ?? 0) ||
-						(a.owner?.dataset.annotationId ?? '').localeCompare(b.owner?.dataset.annotationId ?? '')
-				)
+				.sort(compareIntervalPriority)
 				.find(
 					(interval) =>
 						interval.owner?.isConnected &&
@@ -929,14 +934,7 @@ export class DocumentHighlightController {
 					characterData: true,
 					attributes: true,
 					attributeOldValue: true,
-					attributeFilter: [
-						'data-annotation-selected',
-						'aria-hidden',
-						'class',
-						'data-revision',
-						'data-annotation-id',
-						'data-annotation-memberships'
-					]
+					attributeFilter: ['aria-hidden', 'class', 'data-revision']
 				});
 		}
 	}
@@ -988,7 +986,8 @@ export class DocumentHighlightController {
 			if (
 				group.kind !== 'authoring-selection' &&
 				group.kind !== 'search-active' &&
-				group.owner !== document.activeElement
+				group.owner !== document.activeElement &&
+				group.owner?.dataset.annotationSelected !== 'true'
 			)
 				continue;
 			for (const record of group.ranges.values())
@@ -1125,8 +1124,10 @@ export class DocumentHighlightController {
 							],
 							this.#hoveredAnnotationId
 						),
-						...[...this.#boundaryGroups.values()].flatMap((group) =>
-							group.rects.filter((rect) => rect.page === number)
+						...resolveRectOverlaps(
+							[...this.#boundaryGroups.values()].flatMap((group) =>
+								group.rects.filter((rect) => rect.page === number)
+							)
 						)
 					];
 					if (!sameHighlights(publication.get(number) ?? EMPTY_HIGHLIGHTS, rects)) {

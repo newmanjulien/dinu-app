@@ -1,10 +1,10 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import type { ContractEditor } from '../../../src/lib/contract/editors.svelte';
-import Workspace from '../../../src/lib/components/workspace/SavedDocumentFrame.svelte';
+import type { ContractEditor } from '../../../src/lib/contracts/state/editors.svelte';
+import Workspace from '../../../src/lib/contracts/components/SavedDocumentFrame.svelte';
 import { downloadWord } from '../../../src/lib/document/export/download';
-import { downloadState } from './download-state.svelte';
+import { downloadState } from './harnesses/download-state.svelte';
 import { deferred } from '../../support/transport';
 import { settle } from '../../support/svelte';
 import { navigating } from '../../support/navigation.svelte';
@@ -15,18 +15,20 @@ vi.mock('convex-svelte', () => ({
 	useConvexClient: () => context.client,
 	useQuery: () => ({ data: null })
 }));
-vi.mock('$lib/auth/account-context.svelte', () => ({ useAccountContext: () => current().auth }));
-vi.mock('$lib/auth/viewer-session.svelte', () => ({
+vi.mock('$lib/auth/state/account-context.svelte', () => ({
+	useAccountContext: () => current().auth
+}));
+vi.mock('$lib/workspace/state/viewer-session.svelte', () => ({
 	useViewerSession: () => current().session,
 	useViewer: () => () => ({
 		membership: { id: 'member', role: 'admin' },
 		company: { id: 'company' }
 	})
 }));
-vi.mock('$lib/auth/workspace-context.svelte', () => ({
+vi.mock('$lib/workspace/state/context.svelte', () => ({
 	getWorkspaceRuntime: () => current().runtime
 }));
-vi.mock('$lib/hubspot-deals.svelte', () => ({
+vi.mock('$lib/integrations/state/hubspot-deals.svelte', () => ({
 	useHubSpotDeals: () => ({ connection: { data: { status: 'uninstalled' } } })
 }));
 vi.mock('$lib/document/runtime/resources.svelte', () => ({
@@ -41,19 +43,25 @@ vi.mock('$lib/document/runtime/workspace-factory', () => ({
 	})
 }));
 vi.mock(
-	'$lib/components/document/DocumentViewerSlot.svelte',
-	() => import('./DownloadViewer.svelte')
+	'$lib/document/components/viewer/DocumentViewerSlot.svelte',
+	() => import('./harnesses/DownloadViewer.svelte')
 );
 vi.mock(
-	'$lib/components/workspace/WorkspaceChrome.svelte',
-	() => import('./DownloadChrome.svelte')
+	'$lib/workspace/components/chrome/WorkspaceChrome.svelte',
+	() => import('./harnesses/DownloadChrome.svelte')
 );
 vi.mock(
-	'$lib/components/workspace/WorkspaceDocumentFeedback.svelte',
-	() => import('./DownloadChrome.svelte')
+	'$lib/workspace/components/chrome/WorkspaceDocumentFeedback.svelte',
+	() => import('./harnesses/DownloadChrome.svelte')
 );
-vi.mock('$lib/buyer/BuyerLinkBar.svelte', () => import('./DownloadEmpty.svelte'));
-vi.mock('$lib/components/playbook/BoxDismissal.svelte', () => import('./DownloadEmpty.svelte'));
+vi.mock(
+	'$lib/buyer/components/BuyerLinkBar.svelte',
+	() => import('./harnesses/DownloadEmpty.svelte')
+);
+vi.mock(
+	'$lib/playbook/components/BoxDismissal.svelte',
+	() => import('./harnesses/DownloadEmpty.svelte')
+);
 vi.mock('$lib/document/export/download', () => ({ downloadWord: vi.fn() }));
 
 let mounted: ReturnType<typeof mount> | undefined;

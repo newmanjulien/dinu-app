@@ -19,7 +19,7 @@
 		'grid place-content-center justify-items-center gap-4 text-center text-sm',
 		layout === 'screen' && 'min-h-dvh bg-page p-8',
 		layout === 'workspace' &&
-			'min-h-[calc(100dvh-var(--app-header-height)-var(--workspace-loading-inset,0px))] p-8',
+			'min-h-[calc(100dvh-var(--app-header-height)-var(--document-bottom-bar-height,0px)-var(--workspace-loading-inset,0px))] p-8',
 		layout === 'section' && 'py-8',
 		className
 	)}

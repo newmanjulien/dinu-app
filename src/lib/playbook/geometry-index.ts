@@ -1,9 +1,10 @@
-import type { DeepReadonly } from '../immutable';
-import type { ValidationSourceFacts } from '../document/validation-source';
-import { targetContainers } from '../document/ranges';
-import { pointPosition } from '../document/source-index';
-import { isTextTarget } from '../document/source-model';
+import type { DeepReadonly } from '../utils/immutable';
+import type { ValidationSourceFacts } from '../document/source/validation-source';
+import { boundaryBreakGroup, shareSourceBoundaryBreak, targetContainers } from '../document/ranges';
+import { pointPosition } from '../document/source/source-index';
+import { isTextTarget } from '../document/source/source-model';
 import {
+	GeometryError,
 	changeCrossesBoundaryTrigger,
 	changeTriggerOwner,
 	playbookGeometryKey,
@@ -19,11 +20,13 @@ interface TriggerEntry {
 	itemId: string;
 	trigger: Trigger;
 	containers: readonly string[];
+	breakGroup?: number;
 }
 interface ChangeEntry {
 	itemId: string;
 	change: DeepReadonly<ChangeStructure>;
 	containers: readonly string[];
+	breakGroup?: number;
 }
 type GeometryItem = DeepReadonly<ItemStructure>;
 interface ItemGeometry {
@@ -33,7 +36,7 @@ interface ItemGeometry {
 	failures: unknown[];
 }
 
-/** Pure, bounded by the current Playbook. Buckets include cross-container Triggers. */
+/** Pure, bounded by the current Playbook. Buckets include cross-container Triggers and break groups. */
 export class PlaybookGeometryIndex {
 	readonly items = new Map<string, ItemGeometry>();
 	readonly triggerIds = new Map<string, Set<TriggerEntry>>();
@@ -41,6 +44,8 @@ export class PlaybookGeometryIndex {
 	version = 0;
 	private triggers = new Map<string, Set<TriggerEntry>>();
 	private changes = new Map<string, Set<ChangeEntry>>();
+	private boundaryTriggers = new Map<number, Set<TriggerEntry>>();
+	private boundaryChanges = new Map<number, Set<ChangeEntry>>();
 	private failures = new Map<string, unknown>();
 	private dirty = new Set<string>();
 	private loadingCertified = false;
@@ -95,16 +100,20 @@ export class PlaybookGeometryIndex {
 		return result;
 	}
 
-	private add<T>(buckets: Map<string, Set<T>>, key: string, entry: T) {
+	private add<K, T>(buckets: Map<K, Set<T>>, key: K, entry: T) {
 		let bucket = buckets.get(key);
 		if (!bucket) buckets.set(key, (bucket = new Set()));
 		bucket.add(entry);
 	}
 
-	private removeEntry<T>(buckets: Map<string, Set<T>>, key: string, entry: T) {
+	private removeEntry<K, T>(buckets: Map<K, Set<T>>, key: K, entry: T) {
 		const bucket = buckets.get(key);
 		bucket?.delete(entry);
 		if (!bucket?.size) buckets.delete(key);
+	}
+
+	private isExcluded(itemId: string, exclude?: string, extraExclude?: string) {
+		return itemId === exclude || (extraExclude !== undefined && itemId === extraExclude);
 	}
 
 	/** Invalid imported entries retain diagnostics and remain replaceable by an editable draft. */
@@ -113,7 +122,14 @@ export class PlaybookGeometryIndex {
 		const trigger = item.trigger;
 		try {
 			validateTriggerRange(this.document.index, trigger.target);
-			compiled.triggers.push({ itemId, trigger, containers: this.containersFor(trigger.target) });
+			compiled.triggers.push({
+				itemId,
+				trigger,
+				containers: this.containersFor(trigger.target),
+				...(trigger.target.kind === 'boundary'
+					? { breakGroup: boundaryBreakGroup(this.document.index, trigger.target) }
+					: {})
+			});
 		} catch (error) {
 			compiled.failures.push(error);
 		}
@@ -124,7 +140,10 @@ export class PlaybookGeometryIndex {
 					compiled.changes.push({
 						itemId,
 						change,
-						containers: this.containersFor(change.target)
+						containers: this.containersFor(change.target),
+						...(change.target.kind === 'boundary'
+							? { breakGroup: boundaryBreakGroup(this.document.index, change.target) }
+							: {})
 					});
 				} catch (error) {
 					compiled.failures.push(error);
@@ -135,9 +154,12 @@ export class PlaybookGeometryIndex {
 		for (const entry of compiled.triggers) {
 			this.add(this.triggerIds, entry.trigger.id, entry);
 			for (const key of entry.containers) this.add(this.triggers, key, entry);
+			if (entry.breakGroup !== undefined) this.add(this.boundaryTriggers, entry.breakGroup, entry);
 		}
-		for (const entry of compiled.changes)
+		for (const entry of compiled.changes) {
 			for (const key of entry.containers) this.add(this.changes, key, entry);
+			if (entry.breakGroup !== undefined) this.add(this.boundaryChanges, entry.breakGroup, entry);
+		}
 		if (!this.loadingCertified) {
 			this.markAffected(compiled);
 			this.dirty.add(itemId);
@@ -153,9 +175,14 @@ export class PlaybookGeometryIndex {
 		for (const entry of previous.triggers) {
 			this.removeEntry(this.triggerIds, entry.trigger.id, entry);
 			for (const key of entry.containers) this.removeEntry(this.triggers, key, entry);
+			if (entry.breakGroup !== undefined)
+				this.removeEntry(this.boundaryTriggers, entry.breakGroup, entry);
 		}
-		for (const entry of previous.changes)
+		for (const entry of previous.changes) {
 			for (const key of entry.containers) this.removeEntry(this.changes, key, entry);
+			if (entry.breakGroup !== undefined)
+				this.removeEntry(this.boundaryChanges, entry.breakGroup, entry);
+		}
 		this.items.delete(itemId);
 		this.failures.delete(itemId);
 		this.dirty.delete(itemId);
@@ -165,26 +192,64 @@ export class PlaybookGeometryIndex {
 
 	private candidates<T extends { itemId: string }>(
 		buckets: Map<string, Set<T>>,
+		boundaryBuckets: Map<number, Set<T>>,
 		range: SourceTarget,
-		exclude?: string
+		exclude?: string,
+		extraExclude?: string
 	): T[] {
 		this.metrics.queries++;
 		const candidates = new Set<T>();
 		for (const key of this.containersFor(range))
 			for (const entry of buckets.get(key) ?? [])
-				if (entry.itemId !== exclude) candidates.add(entry);
+				if (!this.isExcluded(entry.itemId, exclude, extraExclude)) candidates.add(entry);
+		if (range.kind === 'boundary') {
+			const group = boundaryBreakGroup(this.document.index, range);
+			for (const entry of boundaryBuckets.get(group) ?? [])
+				if (!this.isExcluded(entry.itemId, exclude, extraExclude)) candidates.add(entry);
+		}
 		this.metrics.candidatesVisited += candidates.size;
 		return [...candidates];
 	}
 
-	private triggerCandidates(range: SourceTarget, exclude?: string): Trigger[] {
-		return this.candidates(this.triggers, range, exclude).map((entry) => entry.trigger);
+	private triggerCandidates(
+		range: SourceTarget,
+		exclude?: string,
+		extraExclude?: string
+	): Trigger[] {
+		return this.candidates(this.triggers, this.boundaryTriggers, range, exclude, extraExclude).map(
+			(entry) => entry.trigger
+		);
 	}
 
 	triggersIntersecting(range: SourceTarget, exclude?: string): Trigger[] {
 		return this.triggerCandidates(range, exclude).filter((trigger) =>
 			triggersIntersect(this.document.index, trigger.target, range)
 		);
+	}
+
+	/** Each collapsed source break group can be occupied by at most one playbook item. */
+	private validateBoundaryOwnership(
+		target: SourceTarget,
+		exclude?: string,
+		extraExclude?: string,
+		checkTriggers = true
+	) {
+		if (target.kind !== 'boundary') return;
+		const group = boundaryBreakGroup(this.document.index, target);
+		if (checkTriggers) {
+			for (const entry of this.boundaryTriggers.get(group) ?? [])
+				if (!this.isExcluded(entry.itemId, exclude, extraExclude))
+					throw new GeometryError(
+						'ambiguous-owner',
+						'Structural boundary already has a playbook item'
+					);
+		}
+		for (const entry of this.boundaryChanges.get(group) ?? [])
+			if (!this.isExcluded(entry.itemId, exclude, extraExclude))
+				throw new GeometryError(
+					'ambiguous-owner',
+					'Structural boundary already has a playbook item'
+				);
 	}
 
 	private ownerForChange(
@@ -215,6 +280,7 @@ export class PlaybookGeometryIndex {
 			const other = this.triggersIntersecting(trigger.target, exclude)[0];
 			if (other)
 				throw new PlaybookValidationError(`Overlapping Triggers: ${other.id}, ${trigger.id}`);
+			this.validateBoundaryOwnership(trigger.target, exclude, undefined, false);
 		}
 		this.validateOwnershipAfterTriggers(triggers, exclude);
 	}
@@ -222,7 +288,9 @@ export class PlaybookGeometryIndex {
 	/** Throws the original boundary/ambiguous-owner diagnostic for affected persisted changes. */
 	private validateOwnershipAfterTriggers(triggers: readonly Trigger[], exclude?: string) {
 		const affected = new Set(
-			triggers.flatMap((trigger) => this.candidates(this.changes, trigger.target, exclude))
+			triggers.flatMap((trigger) =>
+				this.candidates(this.changes, this.boundaryChanges, trigger.target, exclude)
+			)
 		);
 		for (const entry of affected) {
 			if (
@@ -236,26 +304,66 @@ export class PlaybookGeometryIndex {
 		}
 	}
 
+	private validateChangesInternal(
+		changes: readonly DeepReadonly<ChangeStructure>[],
+		draft: readonly Trigger[],
+		exclude?: string,
+		extraExclude?: string
+	) {
+		// Item-local conflict order and diagnostic precedence stay in the canonical validator.
+		const triggers = [
+			...new Set(
+				changes.flatMap((change) => this.triggerCandidates(change.target, exclude, extraExclude))
+			),
+			...draft
+		];
+		validateChangeGeometry(this.document.index, triggers, changes);
+		for (const change of changes) {
+			this.validateBoundaryOwnership(change.target, exclude, extraExclude, true);
+			if (change.target.kind === 'boundary') {
+				for (const trigger of draft)
+					if (
+						trigger.target.kind === 'boundary' &&
+						shareSourceBoundaryBreak(this.document.index, trigger.target, change.target) &&
+						trigger.target.afterBlockKey !== change.target.afterBlockKey
+					)
+						throw new GeometryError(
+							'ambiguous-owner',
+							'Structural boundary shares an insertion gap with another trigger'
+						);
+			}
+		}
+	}
+
 	validateChanges(
 		changes: readonly DeepReadonly<ChangeStructure>[],
 		exclude?: string,
 		draft: readonly Trigger[] = []
 	) {
-		// Item-local conflict order and diagnostic precedence stay in the canonical validator.
-		const triggers = [
-			...new Set(changes.flatMap((change) => this.triggerCandidates(change.target, exclude))),
-			...draft
-		];
-		validateChangeGeometry(this.document.index, triggers, changes);
+		this.validateChangesInternal(changes, draft, exclude);
 	}
 
-	/** Invalidate only relations sharing an old/new container or a global Trigger ID. */
+	/** Invalidate relations sharing an old/new container, break group, or global Trigger ID. */
 	private markAffected(item: ItemGeometry) {
 		for (const entry of item.triggers) {
 			for (const other of this.triggerIds.get(entry.trigger.id) ?? []) this.dirty.add(other.itemId);
 			for (const key of entry.containers) {
 				for (const other of this.triggers.get(key) ?? []) this.dirty.add(other.itemId);
 				for (const other of this.changes.get(key) ?? []) this.dirty.add(other.itemId);
+			}
+			if (entry.breakGroup !== undefined) {
+				for (const other of this.boundaryTriggers.get(entry.breakGroup) ?? [])
+					this.dirty.add(other.itemId);
+				for (const other of this.boundaryChanges.get(entry.breakGroup) ?? [])
+					this.dirty.add(other.itemId);
+			}
+		}
+		for (const entry of item.changes) {
+			if (entry.breakGroup !== undefined) {
+				for (const other of this.boundaryTriggers.get(entry.breakGroup) ?? [])
+					this.dirty.add(other.itemId);
+				for (const other of this.boundaryChanges.get(entry.breakGroup) ?? [])
+					this.dirty.add(other.itemId);
 			}
 		}
 	}
@@ -267,18 +375,22 @@ export class PlaybookGeometryIndex {
 		const trigger = item.trigger;
 		if (
 			[...(this.triggerIds.get(trigger.id) ?? [])].some(
-				(entry) => entry.itemId !== id && entry.itemId !== exclude
+				(entry) => !this.isExcluded(entry.itemId, id, exclude)
 			)
 		)
 			throw new PlaybookValidationError(`Duplicate Trigger ID: ${trigger.id}`);
-		const other = this.candidates(this.triggers, trigger.target, exclude).find(
-			(entry) =>
-				entry.itemId !== id &&
-				triggersIntersect(this.document.index, entry.trigger.target, trigger.target)
-		);
+		const other = this.candidates(
+			this.triggers,
+			this.boundaryTriggers,
+			trigger.target,
+			id,
+			exclude
+		).find((entry) => triggersIntersect(this.document.index, entry.trigger.target, trigger.target));
 		if (other)
 			throw new PlaybookValidationError(`Overlapping Triggers: ${other.trigger.id}, ${trigger.id}`);
-		for (const concession of item.concessions) this.validateChanges(concession.changes, exclude);
+		this.validateBoundaryOwnership(trigger.target, id, exclude, false);
+		for (const concession of item.concessions)
+			this.validateChangesInternal(concession.changes, [item.trigger], id, exclude);
 	}
 
 	/** Coalesce a snapshot's edits before refreshing persisted relational diagnostics. */

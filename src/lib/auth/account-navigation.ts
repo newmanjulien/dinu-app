@@ -1,5 +1,5 @@
-import { localReturn } from './navigation';
-import { ReadAttempt, waitForRead } from './attempt';
+import { localReturn } from '../workspace/navigation';
+import { ReadAttempt, waitForRead } from '../data/attempt';
 
 /** Log-in requests for the same session share one replaceable navigation. */
 export class AccountNavigation {

@@ -3,7 +3,7 @@
 A SvelteKit / Svelte 5 contract workspace backed by Convex.
 
 For production configuration and the coordinated Vercel/Convex release process,
-see [Production releases](docs/deployment.md). Existing data needs the [template terminology cutover](docs/template-terminology-rollout.md) before deploying this schema.
+see [Production releases](docs/deployment.md). Existing data needs the [template terminology cutover](docs/archive/template-terminology-rollout.md) before deploying this schema.
 
 A **template** is the reusable company setup: its source document and instructions/concessions. A **contract** is a buyer-specific document created from a captured template version. Shared rendering, formatting, import and export code uses **document** terminology.
 
@@ -135,7 +135,7 @@ requires manual verification.
 Decision summaries retry known safe failures up to three total attempts. An
 ambiguous result after sending starts is uncertain and cannot be automatically
 resent. Explicit retry is available after the uncertainty cooldown and completion
-of the original job. Internal `emailDeliveries:retry` retries an eligible failed
+of the original job. Internal `email/deliveries:retry` retries an eligible failed
 decision delivery. Delivery ID and attempt checks prevent old workers from
 completing a newer attempt. Contract and company deletion cancel tracked work and
 delete pending contract-scoped deliveries. An accepted email cannot be recalled.
@@ -174,7 +174,7 @@ new invitees start as Rep. Accounts without a company have no stored role. Owner
 Admins invite/remove colleagues and edit company settings. Contracts stay with the company when a colleague leaves or
 deletes their account, with former-colleague attribution where needed. See
 [authentication configuration](docs/clerk-auth.md) and
-[the schema and rollout runbook](docs/private-companies-rollout.md).
+[the schema and rollout runbook](docs/archive/private-companies-rollout.md).
 
 See the [data model](docs/data-model.md), [rendering](docs/rendering-snappiness.md),
 and [editor lifecycle](docs/lifecycle.md).
@@ -201,7 +201,7 @@ old provision rules. `seed:verify` requires that reconciliation to pass.
 The seed generator produces the same text and boundary target format used by
 runtime records. Archived inline bold/italic formatting is discarded; concessions
 store their current description and contract changes.
-See the [current seed and activation status](docs/production-data-reconciliation.md). The seed command requires an explicit company and matching development/local
+See the [current seed and activation status](docs/archive/production-data-reconciliation.md). The seed command requires an explicit company and matching development/local
 target; it cannot load production or overwrite existing edited content.
 
 Loading regression checks are included in `npm run verify`: server-rendered pending frames, exact-fixture hydration, account/region recovery, existing lifecycle/performance/HubSpot suites, type checks/build and emitted heavy-module boundaries. Use `npm run test:lifecycle` for SSR plus DOM/state tests, and `npm run verify:loading-bundles` after a production build. Browser paint/layout, native dialog/focus and deployed streaming remain manual checks; see [performance checks](docs/performance-checks.md) and the [test guide](tests/README.md).

@@ -5,7 +5,7 @@
 
 <ol
 	aria-label="Create account progress"
-	class="absolute top-1/2 left-3 m-0 hidden -translate-y-1/2 list-none flex-col items-center gap-2 p-0 md:flex"
+	class="absolute top-1/2 left-3 hidden -translate-y-1/2 flex-col items-center gap-2 md:flex"
 >
 	{#each stages as stage, index (stage)}
 		{@const stepNumber = index + 1}

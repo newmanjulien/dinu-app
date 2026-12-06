@@ -1,8 +1,8 @@
-import type { DeepReadonly } from '$lib/immutable';
+import type { DeepReadonly } from '$lib/utils/immutable';
 import type { SourceBlock } from '$lib/document/model';
-import type { Address } from '$lib/document/numbering';
-import type { SourceIndex } from '$lib/document/source-index';
-import { sameSourceTarget } from '$lib/document/source-model';
+import type { Address } from '$lib/document/numbering/numbering';
+import type { SourceIndex } from '$lib/document/source/source-index';
+import { sameSourceTarget } from '$lib/document/source/source-model';
 import type { DocumentOverlayItem } from '$lib/playbook/document-overlay';
 import type { ConcessionSelection, ContractChange } from '$lib/playbook/model';
 import type { PaginatedPage } from '../pagination/types';
@@ -18,7 +18,7 @@ export interface DocumentRenderSource {
 }
 export interface RenderSnapshot {
 	readonly view: import('$lib/document/model').DocumentView;
-	readonly selectionDocument: import('../selection/selection-model').SelectionDocument;
+	readonly selectionDocument: import('../selection/model').SelectionDocument;
 	readonly id: number;
 	readonly layoutEpoch: string;
 	readonly changedPages: readonly number[];

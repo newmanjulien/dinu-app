@@ -12,7 +12,7 @@ export interface HighlightRect {
 	width: number;
 	height: number;
 	kind: HighlightKind;
-	triggerState?: 'default' | 'hover' | 'selected' | 'pending';
+	triggerState?: 'default' | 'hover' | 'selected';
 }
 
 /**
@@ -268,7 +268,6 @@ export interface MeasuredInterval {
 	right: number;
 	kind: HighlightKind;
 	owner?: HTMLElement;
-	annotationIds?: readonly string[];
 }
 
 /** Endpoint ancestors bound membership without probing a range against every page. */
@@ -316,7 +315,7 @@ export function measureStructuralBoundaryTarget(
 	if (!Number.isFinite(scale) || scale <= 0) return null;
 	// Text gaps are bounded horizontally by the text column. Gutter controls and end-of-page
 	// insertion points live outside the content box, but always inside the physical page.
-	const gutter = target.classList.contains('structural-boundary-target--gutter');
+	const gutter = 'boundaryGutter' in target.dataset;
 	const top = Math.max(targetBounds.top, pageSpace.top);
 	const bottom = Math.min(targetBounds.bottom, pageSpace.bottom);
 	const left = Math.max(
@@ -684,19 +683,59 @@ export function resolveOverlaps(
 	});
 }
 
+export function compareIntervalPriority(a: MeasuredInterval, b: MeasuredInterval) {
+	return (
+		HIGHLIGHT_THEME[b.kind].priority - HIGHLIGHT_THEME[a.kind].priority ||
+		Number(b.owner?.dataset.discussionId === 'composer') -
+			Number(a.owner?.dataset.discussionId === 'composer') ||
+		Number(a.owner?.dataset.annotationPriority ?? 0) -
+			Number(b.owner?.dataset.annotationPriority ?? 0) ||
+		(a.owner?.dataset.annotationId ?? '').localeCompare(b.owner?.dataset.annotationId ?? '')
+	);
+}
+
+function subtractRect<T extends { x: number; y: number; width: number; height: number }>(
+	pieces: T[],
+	cover: { x: number; y: number; width: number; height: number }
+): T[] {
+	return pieces.flatMap((piece) => {
+		const left = Math.max(piece.x, cover.x),
+			right = Math.min(piece.x + piece.width, cover.x + cover.width);
+		const top = Math.max(piece.y, cover.y),
+			bottom = Math.min(piece.y + piece.height, cover.y + cover.height);
+		if (left >= right || top >= bottom) return [piece];
+		return [
+			{ ...piece, height: top - piece.y },
+			{ ...piece, y: bottom, height: piece.y + piece.height - bottom },
+			{ ...piece, y: top, height: bottom - top, width: left - piece.x },
+			{ ...piece, x: right, y: top, height: bottom - top, width: piece.x + piece.width - right }
+		].filter((part) => part.width > 0 && part.height > 0);
+	});
+}
+
+export function resolveRectOverlaps(rects: readonly HighlightRect[]): HighlightRect[] {
+	if (rects.length <= 1) return [...rects];
+	const result: HighlightRect[] = [];
+	for (const rect of [...rects].sort(
+		(a, b) => HIGHLIGHT_THEME[b.kind].priority - HIGHLIGHT_THEME[a.kind].priority
+	)) {
+		let pieces: HighlightRect[] = [rect];
+		for (const cover of result) {
+			pieces = subtractRect(pieces, cover);
+			if (!pieces.length) break;
+		}
+		result.push(...pieces);
+	}
+	return result;
+}
+
 function subtractGroup(
 	intervals: MeasuredInterval[],
 	hoveredAnnotationId: string | null
 ): HighlightRect[] {
 	type Piece = { interval: MeasuredInterval; x: number; y: number; width: number; height: number };
 	const result: Piece[] = [];
-	for (const interval of intervals.sort(
-		(a, b) =>
-			HIGHLIGHT_THEME[b.kind].priority - HIGHLIGHT_THEME[a.kind].priority ||
-			Number(a.owner?.dataset.annotationPriority ?? 0) -
-				Number(b.owner?.dataset.annotationPriority ?? 0) ||
-			(a.owner?.dataset.annotationId ?? '').localeCompare(b.owner?.dataset.annotationId ?? '')
-	)) {
+	for (const interval of intervals.sort(compareIntervalPriority)) {
 		let pieces: Piece[] = [
 			{
 				interval,
@@ -707,19 +746,7 @@ function subtractGroup(
 			}
 		];
 		for (const cover of result) {
-			pieces = pieces.flatMap((piece) => {
-				const left = Math.max(piece.x, cover.x),
-					right = Math.min(piece.x + piece.width, cover.x + cover.width);
-				const top = Math.max(piece.y, cover.y),
-					bottom = Math.min(piece.y + piece.height, cover.y + cover.height);
-				if (left >= right || top >= bottom) return [piece];
-				return [
-					{ ...piece, height: top - piece.y },
-					{ ...piece, y: bottom, height: piece.y + piece.height - bottom },
-					{ ...piece, y: top, height: bottom - top, width: left - piece.x },
-					{ ...piece, x: right, y: top, height: bottom - top, width: piece.x + piece.width - right }
-				].filter((part) => part.width > 0 && part.height > 0);
-			});
+			pieces = subtractRect(pieces, cover);
 			if (!pieces.length) break;
 		}
 		result.push(...pieces);
@@ -733,14 +760,11 @@ function subtractGroup(
 			...(owner
 				? {
 						triggerState:
-							owner.dataset.annotationPending === 'true'
-								? ('pending' as const)
-								: owner.dataset.annotationSelected === 'true'
-									? ('selected' as const)
-									: hoveredAnnotationId !== null &&
-										  interval.annotationIds?.includes(hoveredAnnotationId)
-										? ('hover' as const)
-										: ('default' as const)
+							owner.dataset.annotationSelected === 'true'
+								? ('selected' as const)
+								: hoveredAnnotationId !== null && owner.dataset.annotationId === hoveredAnnotationId
+									? ('hover' as const)
+									: ('default' as const)
 					}
 				: {})
 		};

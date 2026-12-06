@@ -5,7 +5,7 @@ import {
 	type FunctionReturnType
 } from 'convex/server';
 import { vi } from 'vitest';
-import type { SnapshotClient } from '../../src/lib/query-once';
+import type { SnapshotClient } from '../../src/lib/data/query-once';
 import type { TemplateContentSnapshot } from '../../src/lib/playbook/structure';
 
 export function deferred<T>() {
@@ -50,7 +50,7 @@ export function controlledClient(onSubscribe?: (observation: Observation) => voi
 	};
 	const onUpdate = vi.fn(subscribe);
 	const live = (name: string) => observations.filter((o) => o.name === name && !o.released);
-	const details = () => live('playbookItems:batchContent');
+	const details = () => live('playbook/items:batchContent');
 	const publish = (name: string, value: unknown) => live(name).forEach((o) => o.update(value));
 	const answers = new Map<string, TemplateContentSnapshot>();
 	const publishDetail = (id: string, value: TemplateContentSnapshot) => {

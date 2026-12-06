@@ -1,30 +1,37 @@
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import { mount, onDestroy, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { StartupHome } from '../../../src/lib/auth/startup-data';
-import type { StartupSetup } from '../../../src/lib/auth/startup-data';
-import type { WorkspaceLists } from '../../../src/lib/auth/workspace-lists.svelte';
-import { csmState } from '../../support/csm-state.svelte';
-import Harness from './HomeSnappinessHarness.svelte';
+import type { StartupHome } from '../../../src/lib/data/startup/data';
+import type { StartupSetup } from '../../../src/lib/data/startup/data';
+import type { WorkspaceLists } from '../../../src/lib/workspace/state/lists.svelte';
+import { csmState } from '../csm/harnesses/csm-state.svelte';
+import Harness from './harnesses/HomeSnappinessHarness.svelte';
 import { observe, reactive } from '../../support/observers.svelte';
-import Contracts from '../../../src/lib/components/workspace/Contracts.svelte';
 import { frameClock, settle } from '../../support/svelte';
 import { navigating, page } from '../../support/navigation.svelte';
+import {
+	getContractSnapshotCache,
+	releaseContractSnapshotCache,
+	replaceContractCacheScope
+} from '../../../src/lib/contracts/snapshot-cache';
+import { createCacheScope } from '../../../src/lib/contracts/browser-storage';
+import { controlledClient } from '../../support/transport';
+import { createdContract, documentFixture } from '../../support/document';
+import { fixtureContentWire } from '../../support/content-wire';
 
 const context = vi.hoisted(() => ({
 	query: undefined as unknown,
-	cache: undefined as unknown,
+	client: undefined as unknown,
 	setup: undefined as unknown,
-	load: vi.fn(),
+	retry: vi.fn(),
 	arguments: [] as { kind: number; args: 'skip' | { membershipId: string; search?: string } }[]
 }));
-vi.mock('$lib/components/workspace/contracts', () => ({
-	getContracts: () => undefined,
-	loadContracts: () => context.load()
-}));
 vi.mock('convex-svelte', () => ({
-	useConvexClient: () => ({}),
-	usePaginatedQuery: (
+	useConvexClient: () => context.client,
+	useQuery: () => ({ data: undefined, error: undefined, isLoading: false })
+}));
+vi.mock('$lib/data/state/read-paginated-query.svelte', () => ({
+	useReadPaginatedQuery: (
 		_ref: unknown,
 		args: () => 'skip' | { membershipId: string; search?: string },
 		options: { initialNumItems: number }
@@ -50,37 +57,45 @@ vi.mock('convex-svelte', () => ({
 		);
 		return {
 			// The installed SDK rebuilds its aggregate array on reads, including status updates.
+			get current() {
+				return args() !== 'skip' && pager.status !== 'LoadingFirstPage' && !pager.error;
+			},
 			get results() {
 				return [...pager.results];
 			},
 			get status() {
 				return pager.status;
 			},
+			get isLoading() {
+				return (
+					!pager.error && (pager.status === 'LoadingFirstPage' || pager.status === 'LoadingMore')
+				);
+			},
 			get error() {
 				return pager.error;
+			},
+			get retrying() {
+				return false;
 			},
 			loadMore: (numItems: number) => {
 				pager.status = 'LoadingMore';
 				pager.loadMore(numItems);
-			}
+				return true;
+			},
+			retry: context.retry
 		};
-	},
-	useQuery: () => ({ data: undefined, error: undefined, isLoading: false })
+	}
 }));
-vi.mock('$lib/contract/snapshot-cache', async (importOriginal) => ({
-	...(await importOriginal<object>()),
-	getContractSnapshotCache: () => context.cache
-}));
-vi.mock('$lib/auth/read-query.svelte', () => ({
+vi.mock('$lib/data/state/read-query.svelte', () => ({
 	useReadQuery: () => context.setup
 }));
 vi.mock(
-	'$lib/components/workspace/IntegrationCatalog.svelte',
-	() => import('../../support/CsmChrome.svelte')
+	'$lib/integrations/components/IntegrationCatalog.svelte',
+	() => import('../csm/harnesses/CsmChrome.svelte')
 );
 vi.mock(
-	'$lib/components/workspace/HubSpotRelink.svelte',
-	() => import('../../support/CsmChrome.svelte')
+	'$lib/integrations/components/HubSpotRelink.svelte',
+	() => import('../csm/harnesses/CsmChrome.svelte')
 );
 let component: ReturnType<typeof mount> | undefined;
 let clock: ReturnType<typeof frameClock>;
@@ -88,11 +103,23 @@ let visibility: PropertyDescriptor | undefined;
 beforeEach(() => {
 	vi.useFakeTimers();
 	context.arguments = [];
-	context.load.mockReset();
+	context.retry.mockReset();
+	context.retry.mockImplementation(() => {
+		const pager = context.query as { error: unknown; status: string };
+		pager.error = undefined;
+		pager.status = 'LoadingFirstPage';
+	});
 	context.setup = reactive({
 		data: undefined as unknown,
 		error: undefined,
+		get currentData() {
+			return this.data;
+		},
+		get currentRejected() {
+			return Boolean(this.error);
+		},
 		isLoading: true,
+		retrying: false,
 		retry: vi.fn()
 	});
 	clock = frameClock();
@@ -114,9 +141,31 @@ beforeEach(() => {
 	Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 	navigating.to = null;
 	page.url = new URL('https://test.local/contracts');
+	page.route.id = '/(app)/(workspace)/contracts';
+	vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+		this: HTMLElement
+	) {
+		return this.matches('article')
+			? ([{ width: 250, height: 160 }] as unknown as DOMRectList)
+			: ([] as unknown as DOMRectList);
+	});
+	vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+		return {
+			top: 0,
+			left: 0,
+			bottom: 160,
+			right: 250,
+			width: 250,
+			height: 160,
+			x: 0,
+			y: 0,
+			toJSON() {}
+		};
+	});
 });
 afterEach(async () => {
 	if (component) await unmount(component);
+	releaseContractSnapshotCache();
 	document.body.innerHTML = '';
 	if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
 	else Reflect.deleteProperty(document, 'visibilityState');
@@ -125,11 +174,11 @@ afterEach(async () => {
 async function fixture(
 	scope: Partial<NonNullable<StartupHome>['scope']> = {},
 	options: {
-		deferModule?: boolean;
+		deferAdmission?: boolean;
+		deferContributor?: boolean;
 		startup?: boolean;
 		setup?: 'complete' | 'pending' | 'integrations';
 		retained?: boolean;
-		returning?: boolean;
 	} = {}
 ) {
 	const state = csmState();
@@ -138,7 +187,7 @@ async function fixture(
 	const card = {
 		hasUnreadComment: false,
 		buyerLinkToken: null as string | null,
-		_id: 'contract-a' as Id<'savedContracts'>,
+		_id: 'contract-a' as Id<'contracts'>,
 		templateVersionId: 'version-a' as Id<'templateVersions'>,
 		title: 'Synthetic Buyer',
 		_creationTime: 1,
@@ -150,29 +199,50 @@ async function fixture(
 	const query = reactive({
 		status: 'LoadingFirstPage',
 		results: [] as (typeof card)[],
-		error: undefined,
+		error: undefined as Error | undefined,
 		loadMore: vi.fn()
 	});
-	const cache = {
-		isDeleted: () => false,
-		peek: () => undefined,
-		pauseBackground: vi.fn(),
-		suspendBackground: vi.fn(),
-		allowBackground: vi.fn(),
-		backgroundCandidates: vi.fn(),
-		hint: vi.fn(),
-		loadFrozenVersion: vi.fn().mockResolvedValue({})
-	};
-	let resolveModule!: (value: typeof Contracts) => void;
-	let rejectModule!: (cause: Error) => void;
-	const module = new Promise<typeof Contracts>((resolve, reject) => {
-		resolveModule = resolve;
-		rejectModule = reject;
+	const data = createdContract(documentFixture());
+	data.contract.templateVersionId = card.templateVersionId;
+	const version = vi.fn(() => fixtureContentWire(data.snapshot, card.templateVersionId));
+	const network = controlledClient((read) => {
+		if (read.name === 'contracts/contracts:batchState')
+			queueMicrotask(() =>
+				read.update([
+					{
+						id: data.contract._id,
+						contract: {
+							...data.contract,
+							buyerName: null,
+							requestDelivery: null,
+							buyerLink: null,
+							hasUnreadComment: false,
+							latestQuote: null
+						}
+					}
+				])
+			);
+		else if (read.name === 'templates/templates:frozenContent')
+			queueMicrotask(() => read.update(version()));
 	});
-	context.load.mockReturnValue(module);
-	if (!options.deferModule) resolveModule(Contracts);
+	replaceContractCacheScope(
+		createCacheScope({
+			userId: state.session.userId!,
+			profileId: state.viewer.profile.id,
+			membershipId: state.viewer.membership.id
+		})
+	);
+	const cache = getContractSnapshotCache(network.client);
+	const allowBackground = vi.spyOn(cache, 'allowBackground');
+	for (const method of [
+		'pauseBackground',
+		'suspendBackground',
+		'backgroundCandidates',
+		'loadFrozenVersion'
+	] as const)
+		vi.spyOn(cache, method);
 	context.query = query;
-	context.cache = cache;
+	context.client = network.client;
 	const startup: StartupHome = {
 		sessionId: 'session',
 		userId: 'user',
@@ -215,33 +285,47 @@ async function fixture(
 		get error() {
 			return query.error;
 		},
+		get currentRejected() {
+			return Boolean(query.error);
+		},
 		get rejected() {
 			return Boolean(query.error);
 		},
 		get isLoading() {
 			return query.status === 'LoadingFirstPage';
 		},
+		get retrying() {
+			return false;
+		},
 		get isStale() {
 			return false;
 		},
-		retry: vi.fn()
+		retry: vi.fn(() => {
+			query.error = undefined;
+			query.status = 'LoadingFirstPage';
+		})
 	};
 	const unusedTeam = {
+		current: false,
 		results: [],
 		status: 'LoadingFirstPage' as const,
 		isLoading: true,
 		error: undefined,
-		loadMore: vi.fn()
+		retrying: false,
+		loadMore: vi.fn(() => false),
+		retry: vi.fn()
 	};
 	const lists: WorkspaceLists = {
 		home,
 		colleagues: unusedTeam,
 		invitations: unusedTeam,
-		openTeam: vi.fn(),
-		retryColleagues: vi.fn(),
-		retryInvitations: vi.fn()
+		openTeam: vi.fn()
 	};
-	const startupData = reactive({ home: options.startup === false ? null : startup });
+	if (options.deferAdmission) state.session.workspaceAdmitted = false;
+	const startupData = reactive({
+		home: options.startup === false ? null : startup,
+		contributorEnabled: !options.deferContributor
+	});
 	component = mount(Harness, {
 		target: document.body,
 		props: {
@@ -250,8 +334,10 @@ async function fixture(
 				return startupData.home;
 			},
 			setup,
-			lists,
-			returning: options.returning
+			get contributorEnabled() {
+				return startupData.contributorEnabled;
+			},
+			lists
 		}
 	});
 	await settle();
@@ -260,10 +346,16 @@ async function fixture(
 		query,
 		card,
 		cache,
+		allowBackground,
+		network,
+		version,
 		lists,
-		resolveModule,
+		admit: () => (state.session.workspaceAdmitted = true),
+		attachContributor: () => (startupData.contributorEnabled = true),
 		provideStartup: () => (startupData.home = startup),
-		rejectModule
+		rejectRead: (cause: Error) => {
+			query.error = cause;
+		}
 	};
 }
 
@@ -273,10 +365,10 @@ async function revealFirstVisit() {
 	await settle();
 }
 
-it('shows a scoped startup card before the live contracts page arrives', async () => {
+it('shows a scoped startup card immediately while the live Home read is pending', async () => {
 	const f = await fixture();
 	expect(document.querySelector('#contracts-heading')).not.toBeNull();
-	expect(contractCard()).toBeNull();
+	expect(contractCard()).not.toBeNull();
 	await revealFirstVisit();
 	expect(contractCard()).not.toBeNull();
 	expect(f.query.status).toBe('LoadingFirstPage');
@@ -284,7 +376,7 @@ it('shows a scoped startup card before the live contracts page arrives', async (
 	expect(f.cache.allowBackground).not.toHaveBeenCalled();
 });
 
-it('warms the shared template on idle without per-card state reads and pauses during interaction', async () => {
+it('warms one saved snapshot and shared template on idle and pauses during interaction', async () => {
 	const f = await fixture();
 	await revealFirstVisit();
 	f.query.results = [f.card];
@@ -294,16 +386,27 @@ it('warms the shared template on idle without per-card state reads and pauses du
 	await clock.frame();
 	expect(f.cache.allowBackground).not.toHaveBeenCalled();
 	await clock.frame();
+	// Wait for the lazy viewport contributor before advancing the shared owner's idle callback.
+	await vi.waitFor(() => expect(f.cache.templateHint(f.card._id)).toBeDefined(), { interval: 5 });
+	expect(f.cache.allowBackground).not.toHaveBeenCalled();
 	await vi.advanceTimersByTimeAsync(100);
 	await settle();
 	expect(f.cache.allowBackground).toHaveBeenCalled();
-	expect(f.cache.backgroundCandidates).toHaveBeenLastCalledWith([], []);
+	expect(f.cache.backgroundCandidates).toHaveBeenLastCalledWith([f.card._id], []);
+	await vi.waitFor(() => expect(f.cache.peek(f.card._id)?.status).toBe('ready'), { interval: 5 });
+	expect(
+		f.network.observations
+			.filter((read) => read.name === 'contracts/contracts:batchState')
+			.map((read) => read.args)
+	).toEqual([{ ids: [f.card._id] }]);
+	expect(f.version).toHaveBeenCalledTimes(1);
 	expect(f.cache.loadFrozenVersion).toHaveBeenCalledTimes(1);
 	expect(f.cache.loadFrozenVersion).toHaveBeenCalledWith(
 		f.card.templateVersionId,
-		f.state.viewer.company.id
+		f.state.viewer.company.id,
+		expect.any(AbortSignal)
 	);
-	const calls = f.cache.allowBackground.mock.calls.length;
+	const calls = f.allowBackground.mock.calls.length;
 	window.dispatchEvent(new Event('scroll'));
 	await settle();
 	expect(f.cache.suspendBackground).toHaveBeenCalled();
@@ -312,7 +415,7 @@ it('warms the shared template on idle without per-card state reads and pauses du
 	expect(f.cache.allowBackground).toHaveBeenCalledTimes(calls);
 	await vi.advanceTimersByTimeAsync(1);
 	await settle();
-	expect(f.cache.allowBackground.mock.calls.length).toBeGreaterThan(calls);
+	expect(f.allowBackground.mock.calls.length).toBeGreaterThan(calls);
 });
 
 it('hides unmatched displayed cards immediately without declaring a final empty result while search is pending', async () => {
@@ -333,7 +436,7 @@ it('hides unmatched displayed cards immediately without declaring a final empty 
 });
 
 it.each([
-	{ companyId: 'another-company' as Id<'company'> },
+	{ companyId: 'another-company' as Id<'companies'> },
 	{ membershipId: 'another-membership' as Id<'memberships'> },
 	{ profileId: 'another-profile' as Id<'profiles'> }
 ])('ignores startup cards with mismatched scope %o', async (scope) => {
@@ -363,7 +466,7 @@ function contractCard() {
 	return document.querySelector('a[aria-label^="Open contract for Synthetic Buyer"]');
 }
 
-it('stages a cold entry from toolbar to setup, headings, and then rows only when each is ready', async () => {
+it('keeps the cold toolbar and headings while setup and rows appear as each becomes ready', async () => {
 	const f = await fixture({}, { startup: false, setup: 'pending' });
 	const input = searchInput();
 	input.focus();
@@ -382,13 +485,13 @@ it('stages a cold entry from toolbar to setup, headings, and then rows only when
 		contractId: null
 	};
 	await settle();
-	const prompt = document.querySelector('a[href="/integrations"]');
+	const prompt = document.querySelector('.contracts a[href="/integrations"]');
 	expect(prompt?.textContent).toBe('Explore integrations');
 	expect(prompt!.compareDocumentPosition(heading!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	f.query.results = [f.card];
 	f.query.status = 'Exhausted';
 	await settle();
-	expect(contractCard()).toBeNull();
+	expect(contractCard()).not.toBeNull();
 	expect(searchInput()).toBe(input);
 	expect(document.activeElement).toBe(input);
 	await revealFirstVisit();
@@ -400,9 +503,9 @@ it('stages a cold entry from toolbar to setup, headings, and then rows only when
 	expect(document.activeElement).toBe(input);
 });
 
-it('filters the hoisted live Home list before the results module or search page arrives', async () => {
-	const f = await fixture({}, { startup: false, deferModule: true, retained: true });
-	expect(contractCard()).toBeNull();
+it('filters retained live Home rows before the contributor or search page arrives', async () => {
+	const f = await fixture({}, { startup: false, deferContributor: true, retained: true });
+	expect(contractCard()).not.toBeNull();
 	await revealFirstVisit();
 	expect(contractCard()).not.toBeNull();
 	expect(f.query.status).toBe('Exhausted');
@@ -416,14 +519,14 @@ it('filters the hoisted live Home list before the results module or search page 
 	expect(searchInput()).toBe(input);
 	expect(document.activeElement).toBe(input);
 	expect(document.body.textContent).not.toContain('No contracts');
-	f.resolveModule(Contracts);
+	f.attachContributor();
 	await vi.advanceTimersByTimeAsync(500);
 	await settle();
 	expect(contractRequests()).toEqual([{ search: 'Missing' }]);
 });
 
 it('reveals a delayed scoped startup page and filters matching titles while live search is pending', async () => {
-	const f = await fixture({}, { startup: false, deferModule: true });
+	const f = await fixture({}, { startup: false, deferAdmission: true });
 	expect(contractCard()).toBeNull();
 	await revealFirstVisit();
 	f.provideStartup();
@@ -442,7 +545,7 @@ it('reveals a delayed scoped startup page and filters matching titles while live
 });
 
 it('shows hoisted live rows together on return without the cold-entry staging', async () => {
-	const f = await fixture({}, { startup: false, retained: true, returning: true });
+	const f = await fixture({}, { startup: false, retained: true });
 	expect(document.querySelector('#contracts-heading')).not.toBeNull();
 	expect(contractCard()).not.toBeNull();
 	expect(f.query.status).toBe('Exhausted');
@@ -455,15 +558,15 @@ it('uses the hoisted plain Home query and skips duplicate empty browse reads', a
 	expect(f.lists.home.currentData?.page).toEqual([f.card]);
 });
 
-it('keeps the actual focused input through module arrival and skips empty browse until pre-arrival typing settles', async () => {
-	const f = await fixture({}, { deferModule: true, startup: false });
+it('keeps the actual focused input through live admission and skips empty browse until typing settles', async () => {
+	const f = await fixture({}, { startup: false, deferAdmission: true });
 	const input = searchInput();
 	expect(input.disabled).toBe(false);
 	expect(document.querySelectorAll('.contracts article[aria-hidden="true"]')).toHaveLength(0);
 	typeSearch(input, '  Acme  ');
 	await settle();
 	await vi.advanceTimersByTimeAsync(50);
-	f.resolveModule(Contracts);
+	f.admit();
 	await settle();
 	expect(searchInput()).toBe(input);
 	expect(document.activeElement).toBe(input);
@@ -480,26 +583,26 @@ it('keeps the actual focused input through module arrival and skips empty browse
 	expect(document.activeElement).toBe(input);
 });
 
-it('uses the already settled term when the module arrives after debounce', async () => {
-	const f = await fixture({}, { deferModule: true });
+it('uses the already settled term when live admission follows debounce', async () => {
+	const f = await fixture({}, { deferAdmission: true });
 	const input = searchInput();
 	typeSearch(input, 'Buyer');
 	await settle();
 	await vi.advanceTimersByTimeAsync(500);
-	f.resolveModule(Contracts);
+	f.admit();
 	await settle();
 	expect(contractRequests()).toEqual([{ search: 'Buyer' }]);
 	expect(searchInput()).toBe(input);
 	expect(document.activeElement).toBe(input);
 });
 
-it('retains the same usable focused input, value and query across failed module download and retry', async () => {
+it('retains the same usable focused input, value and query across failed Home read and retry', async () => {
 	vi.spyOn(console, 'error').mockImplementation(() => {});
-	const f = await fixture({}, { deferModule: true, startup: false });
+	const f = await fixture({}, { startup: false });
 	const input = searchInput();
 	typeSearch(input, 'Before');
 	await settle();
-	f.rejectModule(new Error('download failed'));
+	f.rejectRead(new Error('read failed'));
 	await settle();
 	expect(document.body.textContent).toContain('We couldn’t load your contracts.');
 	expect(searchInput()).toBe(input);
@@ -507,21 +610,21 @@ it('retains the same usable focused input, value and query across failed module 
 	typeSearch(input, 'After failure');
 	await settle();
 	await vi.advanceTimersByTimeAsync(500);
-	context.load.mockResolvedValue(Contracts);
 	const retry = [...document.querySelectorAll('button')].find(
-		(button) => button.textContent === 'Try again'
+		(button) => button.textContent?.trim() === 'Try again'
 	)!;
 	retry.click();
 	await settle();
-	expect(context.load).toHaveBeenCalledTimes(2);
+	expect(context.retry).toHaveBeenCalledTimes(1);
+	expect((context.query as { error: unknown }).error).toBeUndefined();
 	expect(searchInput()).toBe(input);
 	expect(document.activeElement).toBe(input);
 	expect(input.value).toBe('After failure');
 	expect(contractRequests()).toEqual([{ search: 'After failure' }]);
 });
 
-it('enables creation from real prerequisites while results code and contracts remain pending', async () => {
-	const f = await fixture({}, { deferModule: true, startup: false });
+it('enables creation from real prerequisites while contracts remain pending', async () => {
+	const f = await fixture({}, { startup: false });
 	f.state.viewer.instructionsReady = false;
 	await settle();
 	expect(document.querySelector('a[href="/contracts/new"]')).toBeNull();
@@ -532,8 +635,9 @@ it('enables creation from real prerequisites while results code and contracts re
 	f.state.session.workspaceAdmitted = true;
 	await settle();
 	expect(document.querySelector('a[href="/contracts/new"]')).not.toBeNull();
-	expect(context.arguments).toEqual([]);
-	f.resolveModule(Contracts);
+	expect(contractRequests()).toEqual([]);
+	expect(context.arguments.every((entry) => entry.args === 'skip')).toBe(true);
+	f.admit();
 	await settle();
 	expect(f.query.status).toBe('LoadingFirstPage');
 	expect(document.querySelector('a[href="/contracts/new"]')).not.toBeNull();

@@ -24,6 +24,7 @@ function querySnapshot(input: DocumentSourceInput): DocumentSourceInput {
 				kind: input.kind,
 				...common,
 				structure: { data: input.structure.data, error: input.structure.error },
+				projectionKey: input.projectionKey,
 				details: input.details,
 				pendingRenderKey: input.pendingRenderKey
 			};
@@ -56,6 +57,8 @@ export function createDocumentWorkspace(
 				prior.items?.error !== current.items?.error ||
 				prior.structure?.data !== current.structure?.data ||
 				prior.structure?.error !== current.structure?.error ||
+				(prior.kind === 'structure' ? prior.projectionKey : undefined) !==
+					(current.kind === 'structure' ? current.projectionKey : undefined) ||
 				prior.details !== current.details ||
 				prior.pendingRenderKey !== current.pendingRenderKey ||
 				prior.overlays !== current.overlays

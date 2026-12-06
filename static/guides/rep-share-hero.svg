@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" fill="none">
+  <defs>
+    <pattern id="grid6" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" stroke="#202124" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow6" cx="50%" cy="20%" r="65%">
+      <stop offset="0%" stop-color="#078647" stop-opacity="0.14"/>
+      <stop offset="60%" stop-color="#3f8ef7" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#fafafa" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="s6" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#202124" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+  <rect width="1440" height="900" fill="#fafafa"/>
+  <rect width="1440" height="900" fill="url(#grid6)"/>
+  <rect width="1440" height="900" fill="url(#glow6)"/>
+
+  <!-- Buyer Link Pill at Top -->
+  <g filter="url(#s6)">
+    <rect x="380" y="128" width="680" height="68" rx="34" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+  <circle cx="422" cy="162" r="14" fill="#edf9f2"/>
+  <circle cx="422" cy="162" r="5" fill="#078647"/>
+  <text x="452" y="167" font-family="ui-monospace, SFMono-Regular, monospace" font-size="15" fill="#3c4043">app.dinu.co/b/acme-msa-live</text>
+  <rect x="920" y="142" width="124" height="40" rx="20" fill="#202124"/>
+  <text x="982" y="167" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="500" fill="#ffffff">Auto-synced</text>
+
+  <!-- Vertical line down -->
+  <line x1="720" y1="196" x2="720" y2="252" stroke="#9aa0a6" stroke-width="2" stroke-dasharray="5 5"/>
+
+  <!-- Main Buyer Review View -->
+  <g filter="url(#s6)">
+    <rect x="192" y="252" width="1056" height="516" rx="24" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  </g>
+
+  <!-- Document side -->
+  <rect x="236" y="296" width="548" height="428" rx="18" fill="#fafafa" stroke="#e8eaed" stroke-width="1.5"/>
+  <rect x="272" y="334" width="220" height="14" rx="5" fill="#202124"/>
+  <rect x="272" y="366" width="468" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="272" y="388" width="424" height="10" rx="5" fill="#e8eaed"/>
+
+  <!-- Green buyer-explained clause -->
+  <rect x="262" y="424" width="496" height="114" rx="14" fill="#edf9f2" stroke="#078647" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="284" y="448" width="184" height="12" rx="6" fill="#078647"/>
+  <rect x="284" y="476" width="440" height="10" rx="5" fill="#82cca6"/>
+  <rect x="284" y="498" width="380" height="10" rx="5" fill="#b7e2cb"/>
+
+  <rect x="272" y="572" width="458" height="10" rx="5" fill="#d6d8d8"/>
+  <rect x="272" y="594" width="420" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="272" y="616" width="340" height="10" rx="5" fill="#e8eaed"/>
+  <rect x="272" y="656" width="280" height="32" rx="10" fill="#eef4fe"/>
+  <text x="412" y="677" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#3f8ef7">1 buyer comment resolved</text>
+
+  <!-- Right: Live Thread + Handoff -->
+  <rect x="820" y="296" width="384" height="232" rx="18" fill="#ffffff" stroke="#dadce0" stroke-width="1.5"/>
+  <text x="850" y="334" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#5f6368">INLINE THREAD</text>
+  <rect x="850" y="354" width="324" height="62" rx="12" fill="#f8f9fa"/>
+  <text x="868" y="380" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#202124">Buyer · Procurement</text>
+  <text x="868" y="400" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#5f6368">Does this cover our EU subsidiary?</text>
+  <rect x="850" y="430" width="324" height="72" rx="12" fill="#eef4fe"/>
+  <text x="868" y="456" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#3f8ef7">You · Account Executive</text>
+  <text x="868" y="476" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#202124">Yes—affiliates are included under §2.1.</text>
+
+  <!-- Bottom handoff box -->
+  <rect x="820" y="552" width="384" height="172" rx="18" fill="#202124"/>
+  <text x="850" y="592" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#9aa0a6">FINAL HANDOFF</text>
+  <text x="850" y="628" font-family="Inter, system-ui, sans-serif" font-size="18" font-weight="600" fill="#ffffff">Ready for signature</text>
+  <rect x="850" y="654" width="154" height="40" rx="10" fill="#3f8ef7"/>
+  <text x="927" y="679" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="#ffffff">Push to HubSpot</text>
+  <rect x="1018" y="654" width="154" height="40" rx="10" fill="#ffffff" fill-opacity="0.12"/>
+  <text x="1095" y="679" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="500" fill="#ffffff">Export .docx</text>
+</svg>

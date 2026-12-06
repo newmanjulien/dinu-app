@@ -74,9 +74,9 @@
 		variant === 'primary' &&
 			'bg-ink text-surface not-disabled:not-aria-disabled:hover:bg-ink-secondary',
 		variant === 'secondary' &&
-			'border-hairline border-edge bg-surface shadow-control transition-colors not-disabled:not-aria-disabled:hover:bg-surface-hover motion-reduce:transition-none text-ink disabled:shadow-none aria-disabled:shadow-none',
+			'border-hairline border-edge bg-surface shadow-control not-disabled:not-aria-disabled:hover:bg-surface-hover text-ink disabled:shadow-none aria-disabled:shadow-none',
 		variant === 'ghost' &&
-			'text-ink-secondary not-disabled:not-aria-disabled:hover:bg-control-hover disabled:bg-transparent aria-disabled:bg-transparent',
+			'text-ink-secondary not-disabled:not-aria-disabled:hover:bg-control-hover',
 		className
 	)}
 	class:pointer-events-none={Boolean(href && disabled)}

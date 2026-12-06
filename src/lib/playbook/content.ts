@@ -1,7 +1,7 @@
-import { canonicalNumberPattern } from '../document/number-pattern';
-import { sameReplacementAtom } from '../document/replacement-content';
-import { sameSourceTarget, textTarget } from '../document/source-model';
-import type { DeepReadonly } from '../immutable';
+import { canonicalNumberPattern } from '../document/numbering/number-pattern';
+import { sameReplacementAtom } from '../document/compose/replacement-content';
+import { sameSourceTarget, textTarget } from '../document/source/source-model';
+import type { DeepReadonly } from '../utils/immutable';
 import type {
 	ApprovalPolicy,
 	Concession,

@@ -7,10 +7,16 @@ import {
 } from './profile';
 import { LayoutProfileCache } from './profile-cache';
 import { DocumentScheduler } from '../runtime/scheduler';
+import {
+	ProfileBatchBudget,
+	PROFILE_LOOKAHEAD_BLOCKS,
+	PROFILE_TRANSACTION_TARGET_MS
+} from './profile-batch';
 
 /** Request-local counters for foreground rendering and background preparation. */
 export interface LayoutProfileMetrics {
 	profileCacheHits: number;
+	/** Unique shapes admitted to DOM transactions, including speculative bounds attempts. */
 	profileCacheMisses: number;
 	profileUniqueMisses: number;
 	profileBatchCount: number;
@@ -26,14 +32,24 @@ export interface LayoutProfileMetrics {
 export interface LayoutProfileSurface {
 	/** Undefined while the surface is detached. Mount and style identity must be read live. */
 	readonly epoch: string | undefined;
-	/** The visitor and any exact upgrade finish before the shared DOM is cleared. */
-	withBlock<T>(
-		block: PreparedBlock,
+	/** First block is required; lookahead may be omitted if unsupported or out of time.
+	 * Every visitor/exact upgrade finishes before all DOM is cleared. Tables are singletons. */
+	withBlocks<T>(
+		blocks: readonly PreparedBlock[],
 		expectedEpoch: string,
 		detail: GeometryDetail,
-		visit: (profile: BlockLayoutProfile, readExact: () => BlockLayoutProfile) => T,
+		checkCurrent: () => void,
+		deadline: number,
+		visit: (profiles: LayoutProfiles, readExact: (block: PreparedBlock) => BlockLayoutProfile) => T,
 		metrics?: LayoutProfileMetrics
 	): T;
+}
+
+export interface ProfileLookahead {
+	blocks: readonly PreparedBlock[];
+	startIndex: number;
+	/** Actual deadline of the current serialized scheduler callback. */
+	deadline: number;
 }
 
 export class StaleLayoutProfileError extends Error {
@@ -75,6 +91,7 @@ function strongestGeometry(associations: Iterable<readonly [PreparedBlock, Block
 export class LayoutProfiler {
 	#alternatives = new Set<AbortController>();
 	#retained?: { owner: symbol; epoch: string };
+	#batchBudget = new ProfileBatchBudget();
 
 	constructor(
 		readonly surface: LayoutProfileSurface,
@@ -96,7 +113,7 @@ export class LayoutProfiler {
 		return () => this.#alternatives.delete(abort);
 	}
 
-	/** Synchronous single-block transactions; all geometry also stays request-local. */
+	/** Synchronous cost-bounded transactions; all geometry also stays request-local. */
 	createRequest(
 		epoch: string,
 		metrics?: LayoutProfileMetrics,
@@ -105,28 +122,34 @@ export class LayoutProfiler {
 	) {
 		const profiles = new Map<PreparedBlock, BlockLayoutProfile>(initial);
 		const geometry = strongestGeometry(profiles);
-		const store = (block: PreparedBlock, profile: BlockLayoutProfile) => {
+		const store = (measured: LayoutProfiles) => {
 			checkCurrent();
 			if (this.epoch !== epoch) throw new StaleLayoutProfileError();
-			validateAssociation(block, profile);
-			const stored = this.cache
-				.setBatch(epoch, new Map([[block.geometryFingerprint, profile]]))
-				.get(block.geometryFingerprint)!;
-			geometry.set(block.geometryFingerprint, stored);
-			profiles.set(block, stored);
+			for (const [block, profile] of measured) validateAssociation(block, profile);
+			const stored = this.cache.setBatch(epoch, strongestGeometry(measured));
+			for (const [block] of measured) {
+				const profile = stored.get(block.geometryFingerprint)!;
+				geometry.set(block.geometryFingerprint, profile);
+				profiles.set(block, profile);
+			}
+		};
+		const available = (block: PreparedBlock) => {
+			const local = geometry.get(block.geometryFingerprint);
+			const cached = this.cache.get(epoch, block.geometryFingerprint);
+			return cached && hasExactGeometry(cached) ? cached : (local ?? cached);
 		};
 		const resolve = <T>(
 			block: PreparedBlock,
 			detail: GeometryDetail = 'exact',
-			advance?: (upgrade: () => void) => T
+			advance?: (upgrade: () => void) => T,
+			lookahead?: ProfileLookahead
 		): T | undefined => {
 			checkCurrent();
 			if (this.epoch !== epoch) throw new StaleLayoutProfileError();
 			this.cache.useEpoch(epoch);
+			this.#batchBudget.useEpoch(epoch);
 			const key = block.geometryFingerprint;
-			const local = geometry.get(key);
-			const cached = this.cache.get(epoch, key);
-			const profile = cached && hasExactGeometry(cached) ? cached : (local ?? cached);
+			const profile = available(block);
 			if (profile && (detail === 'bounds' || hasExactGeometry(profile))) {
 				if (metrics) metrics.profileCacheHits++;
 				validateAssociation(block, profile);
@@ -136,26 +159,68 @@ export class LayoutProfiler {
 					resolve(block, 'exact');
 				});
 			}
+			const blocks = [block];
+			if (
+				detail === 'bounds' &&
+				lookahead?.blocks[lookahead.startIndex] === block &&
+				this.#batchBudget.eligible(block)
+			) {
+				let cost = this.#batchBudget.cost(block);
+				const keys = new Set([key]);
+				for (
+					let i = lookahead.startIndex + 1;
+					i < Math.min(lookahead.blocks.length, lookahead.startIndex + PROFILE_LOOKAHEAD_BLOCKS);
+					i++
+				) {
+					checkCurrent();
+					if (cost >= this.#batchBudget.limit(lookahead.deadline)) break;
+					const candidate = lookahead.blocks[i];
+					// Never cross complex/table/heading work to speculate farther ahead.
+					if (!this.#batchBudget.eligible(candidate)) break;
+					if (keys.has(candidate.geometryFingerprint) || available(candidate)) continue;
+					const nextCost = cost + this.#batchBudget.cost(candidate);
+					if (nextCost > this.#batchBudget.limit(lookahead.deadline)) break;
+					blocks.push(candidate);
+					keys.add(candidate.geometryFingerprint);
+					cost = nextCost;
+				}
+			}
 			if (metrics) {
-				metrics.profileCacheMisses++;
-				metrics.profileUniqueMisses++;
+				metrics.profileCacheMisses += blocks.length;
+				metrics.profileUniqueMisses += blocks.length;
 				metrics.profileBatchCount++;
 			}
-			const started = metrics ? performance.now() : 0;
+			const started = performance.now();
+			let completed = false;
 			try {
-				return this.surface.withBlock(
-					block,
+				checkCurrent();
+				if (this.epoch !== epoch) throw new StaleLayoutProfileError();
+				const result = this.surface.withBlocks(
+					blocks,
 					epoch,
 					detail,
+					checkCurrent,
+					Math.min(lookahead?.deadline ?? Infinity, started + PROFILE_TRANSACTION_TARGET_MS),
 					(measured, readExact) => {
-						store(block, measured);
-						return advance?.(() => store(block, readExact()));
+						if (!measured.has(block) || [...measured.keys()].some((item) => !blocks.includes(item)))
+							throw new Error('Layout profiles do not match the current transaction blocks.');
+						store(measured);
+						return advance?.(() => {
+							checkCurrent();
+							if (this.epoch !== epoch) throw new StaleLayoutProfileError();
+							store(new Map([[block, readExact(block)]]));
+						});
 					},
 					metrics
 				);
+				checkCurrent();
+				if (this.epoch !== epoch) throw new StaleLayoutProfileError();
+				completed = true;
+				return result;
 			} finally {
+				const elapsed = performance.now() - started;
+				this.#batchBudget.observe(blocks, elapsed, completed);
 				if (metrics) {
-					const elapsed = performance.now() - started;
 					metrics.profileTotalMs += elapsed;
 					metrics.maxProfileTransactionMs = Math.max(metrics.maxProfileTransactionMs, elapsed);
 					if (elapsed > 4) metrics.profileTransactionOverruns++;

@@ -11,7 +11,7 @@
 </script>
 
 <div class="w-full">
-	<h1 class="m-0 text-center text-2xl font-[450] leading-[1.08] tracking-[-0.02em] text-ink">
+	<h1 class="text-center text-2xl font-[450] leading-[1.08] tracking-[-0.02em] text-ink">
 		{title}
 	</h1>
 	{#if typeof description === 'function'}

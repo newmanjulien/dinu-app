@@ -1,6 +1,6 @@
-import type { DeepReadonly } from '../immutable';
+import type { DeepReadonly } from '../utils/immutable';
 import { validateTarget } from '../document/ranges';
-import type { SourceIndex } from '../document/source-index';
+import type { SourceIndex } from '../document/source/source-index';
 import { changesConflict } from './conflicts';
 import { changeStructure } from './structure';
 import { templateCopy } from './template-copy';
@@ -8,10 +8,7 @@ import { GeometryError, triggersIntersect } from './geometry';
 import type { PlaybookGeometryIndex } from './geometry-index';
 import type { Concession, ContractChange, SourceTarget, TemplateAudience, Trigger } from './model';
 
-import {
-	shareBoundaryBreak,
-	type BreakPolicyContext
-} from '$lib/document/selection/selection-model';
+import { shareBoundaryBreak, type BreakPolicyContext } from '$lib/document/selection/model';
 
 export type SelectionIssue =
 	| { kind: 'item-overlap'; diagnostic?: unknown }

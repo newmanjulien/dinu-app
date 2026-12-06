@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { complete } from '../../../src/lib/document/iteration';
+import { complete } from '../../../src/lib/utils/iteration';
 import {
 	measureSelectionBreak,
 	measureStructuralBoundaryTarget,
@@ -9,21 +9,21 @@ import type { DocumentHighlightController } from '../../../src/lib/document/high
 import type { PreparedBlock } from '../../../src/lib/document/pagination/prepare';
 import type { InlineToken, PaginatedPage } from '../../../src/lib/document/pagination/types';
 import type { RenderSnapshot } from '../../../src/lib/document/runtime/types';
-import { buildSourceIndex } from '../../../src/lib/document/source-index';
-import type { SourceBlock } from '../../../src/lib/document/source-model';
+import { buildSourceIndex } from '../../../src/lib/document/source/source-index';
+import type { SourceBlock } from '../../../src/lib/document/source/source-model';
 import {
 	DocumentSelectionController,
 	SELECTION_GESTURE,
 	SOURCE_SELECTION,
 	type SelectionNotice
 } from '../../../src/lib/document/selection/document-selection';
-import { iterateSelectionDocument } from '../../../src/lib/document/selection/selection-model';
-import { captureNativeSelection } from '../../../src/lib/document/selection/selection-gesture';
+import { iterateSelectionDocument } from '../../../src/lib/document/selection/model';
+import { captureNativeSelection } from '../../../src/lib/document/selection/gesture';
 import {
 	SelectionSurface,
 	mountSelectionPage,
 	type DisplayPosition
-} from '../../../src/lib/document/selection/selection-surface';
+} from '../../../src/lib/document/selection/surface';
 
 const INTRODUCTION = 'A visible contract clause.';
 const RECITALS = 'RECITALS';

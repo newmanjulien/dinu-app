@@ -1,5 +1,5 @@
 import type { ResolvedRun } from '$lib/document/model';
-import type { StructuralBoundary } from '$lib/document/source-index';
+import type { StructuralBoundary } from '$lib/document/source/source-index';
 import type { AnnotationMembership } from '$lib/playbook/document-overlay';
 import type { PreparedBlock } from './prepare';
 
@@ -24,7 +24,7 @@ interface FragmentSpacing {
 }
 
 export interface ParagraphFragment extends FragmentSpacing {
-	readonly role: import('$lib/document/source-model').ParagraphRole;
+	readonly role: import('$lib/document/source/source-model').ParagraphRole;
 	readonly anchor?: string;
 	readonly keepWithNext?: boolean;
 	readonly interval?: FragmentInterval;

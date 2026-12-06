@@ -1,6 +1,6 @@
 import type { Id } from '../../src/convex/_generated/dataModel';
 import type { SourceBlock } from '../../src/lib/document/model';
-import type { ReadyContract } from '../../src/lib/contract/saved';
+import type { ReadyContract } from '../../src/lib/contracts/saved';
 import type {
 	RepInstructionDetailRecord,
 	TemplateContentSnapshot,
@@ -9,7 +9,7 @@ import type {
 import { itemStructure } from '../../src/lib/playbook/structure';
 
 export const membershipId = 'member' as Id<'memberships'>;
-export const companyId = 'company' as Id<'company'>;
+export const companyId = 'company' as Id<'companies'>;
 export const watermark = {
 	templateSourceFingerprint: 'templateSource',
 	templateSourceId: 'source' as Id<'templateSources'>,
@@ -90,7 +90,7 @@ export function createdContract(
 		id,
 		status: 'ready',
 		contract: {
-			_id: id as Id<'savedContracts'>,
+			_id: id as Id<'contracts'>,
 			_creationTime: 1,
 			companyId,
 			creatorId: 'profile' as Id<'profiles'>,

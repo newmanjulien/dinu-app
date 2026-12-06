@@ -1,3 +1,4 @@
+import { reserveOAuthState } from '../../../src/convex/hubspot/lib/oAuth';
 import { insertTestConnection, readTestConnection } from '../../support/hubspot-credentials';
 // @vitest-environment edge-runtime
 import { describe, expect, it, vi } from 'vitest';
@@ -9,12 +10,12 @@ import {
 	readyExport,
 	events,
 	currentContract,
-	exportDelivery,
+	exportEvent,
 	claim,
 	NOW,
 	HOUR
 } from '../../support/linked-contract';
-import { sha256 } from '../../../src/convex/operationReceipts';
+import { sha256 } from '../../../src/convex/platform/operationReceipts';
 import { installQuotes, pushQuote } from './quote-fixtures';
 
 integrationClock();
@@ -26,11 +27,11 @@ async function advance(
 	for (let i = 0; i < 12; i++) {
 		const removal = (await f.t.run(({ db }) => db.get('hubspotRemovals', id)))!;
 		if (removal.done) return removal;
-		if (removal.dueAt > Date.now()) vi.setSystemTime(removal.dueAt);
-		await f.t.mutation(internal.hubspotUninstall.progress, { id });
+		if (removal.dueAt !== undefined && removal.dueAt > Date.now()) vi.setSystemTime(removal.dueAt);
+		await f.t.mutation(internal.hubspot.uninstall.progress, { id });
 		const updated = (await f.t.run(({ db }) => db.get('hubspotRemovals', id)))!;
 		if (updated.phase === 'provider')
-			await f.t.action(internal.hubspotUninstall.removeProvider, { id: updated.providerId });
+			await f.t.action(internal.hubspot.uninstall.removeProvider, { id: updated._id });
 	}
 	throw new Error('Removal failed to finish');
 }
@@ -43,20 +44,20 @@ describe('HubSpot removal and reinstallation', () => {
 		const output = await readyExport(f);
 		const contract = await currentContract(f);
 		const hash = await sha256('in-flight-oauth');
-		await f.t.mutation(internal.hubspotOAuth.reserve, { hash });
-		const stateId = await f.t.mutation(internal.hubspotOAuth.claim, { hash });
-		const removalId = await f.t.mutation(api.hubspotUninstall.uninstall, {
+		await f.t.run((ctx) => reserveOAuthState(ctx, hash));
+		const stateId = await f.t.mutation(internal.hubspot.oAuth.claim, { hash });
+		const removalId = await f.t.mutation(api.hubspot.uninstall.uninstall, {
 			membershipId: f.owner.membershipId,
 			connectionId: f.connectionId
 		});
 		expect(
-			await f.t.mutation(api.hubspotUninstall.uninstall, {
+			await f.t.mutation(api.hubspot.uninstall.uninstall, {
 				membershipId: f.owner.membershipId,
 				connectionId: f.connectionId
 			})
 		).toBe(removalId);
 		await expect(
-			f.t.mutation(internal.hubspotOAuth.commit, {
+			f.t.mutation(internal.hubspot.oAuth.commit, {
 				stateId,
 				accountId: '12345',
 				scopes: ['oauth'],
@@ -75,18 +76,18 @@ describe('HubSpot removal and reinstallation', () => {
 		expect(await f.t.run(({ db }) => db.get('hubspotQuotePushes', push.id))).toMatchObject({
 			state: 'retired'
 		});
-		expect((await exportDelivery(f, output._id))?.attachmentUntil).toBeUndefined();
+		expect((await exportEvent(f, output._id))?.attachmentUntil).toBeUndefined();
 		expect(fetcher).toHaveBeenCalledTimes(1);
-		await f.t.mutation(internal.hubspotOAuth.reserve, { hash: 'new-install' });
-		const freshId = await f.t.mutation(internal.hubspotOAuth.claim, { hash: 'new-install' });
-		await f.t.mutation(internal.hubspotOAuth.commit, {
+		await f.t.run((ctx) => reserveOAuthState(ctx, 'new-install'));
+		const freshId = await f.t.mutation(internal.hubspot.oAuth.claim, { hash: 'new-install' });
+		await f.t.mutation(internal.hubspot.oAuth.commit, {
 			stateId: freshId,
 			accountId: '12345',
 			scopes: ['oauth'],
 			tokens: { accessToken: 'new', refreshToken: 'new', expiresAt: Date.now() + HOUR }
 		});
-		await f.t.mutation(internal.hubspotDelivery.pump, { status: 'pending' });
-		await f.t.mutation(internal.hubspotQuotes.pump, {});
+		await f.t.mutation(internal.hubspot.delivery.pump, { status: 'pending' });
+		await f.t.mutation(internal.hubspot.quotes.pump, {});
 		expect((await events(f)).every((e) => e.status === 'retired')).toBe(true);
 		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
@@ -94,7 +95,7 @@ describe('HubSpot removal and reinstallation', () => {
 	it('detaches a shared portal locally without deleting the provider installation used by another workspace', async () => {
 		const f = await fixture();
 		const otherId = await f.t.run(async ({ db }) => {
-			const companyId = await db.insert('company', {
+			const companyId = await db.insert('companies', {
 				hasRepInstructions: false,
 				name: 'Other workspace',
 				ownerProfileId: f.rep.profileId
@@ -113,14 +114,15 @@ describe('HubSpot removal and reinstallation', () => {
 			});
 		});
 		const before = await f.t.run(({ db }) => readTestConnection(db, otherId));
-		const id = await f.t.mutation(api.hubspotUninstall.uninstall, {
+		const id = await f.t.mutation(api.hubspot.uninstall.uninstall, {
 			membershipId: f.owner.membershipId,
 			connectionId: f.connectionId
 		});
 		const removal = await advance(f, id);
-		expect(
-			await f.t.run(({ db }) => db.get('hubspotAccountRemovals', removal.providerId))
-		).toMatchObject({ provider: 'shared', blocking: false });
+		expect(await f.t.run(({ db }) => db.get('hubspotRemovals', removal._id))).toMatchObject({
+			provider: 'shared',
+			blocking: false
+		});
 		expect(await f.t.run(({ db }) => readTestConnection(db, otherId))).toEqual(before);
 		expect(fetch).not.toHaveBeenCalled();
 	});
@@ -128,7 +130,7 @@ describe('HubSpot removal and reinstallation', () => {
 	it('requires admin authority before changing the installation or retiring work', async () => {
 		const f = await fixture();
 		await expect(
-			f.repClient.mutation(api.hubspotUninstall.uninstall, {
+			f.repClient.mutation(api.hubspot.uninstall.uninstall, {
 				membershipId: f.rep.membershipId,
 				connectionId: f.connectionId
 			})
@@ -142,19 +144,19 @@ describe('HubSpot removal and reinstallation', () => {
 	it('waits for in-flight activity and refresh leases before deleting provider access and credentials', async () => {
 		const f = await fixture();
 		const running = await claim(f);
-		await f.t.mutation(internal.hubspotConnections.claimRefresh, {
+		await f.t.mutation(internal.hubspot.connections.claimRefresh, {
 			id: f.connectionId,
 			generation: 1,
 			claim: 'refresh-owner'
 		});
 		const connection = (await f.t.run(({ db }) => readTestConnection(db, f.connectionId)))!;
 		const safeAfter = Math.max(running.leaseUntil!, connection.refreshUntil!) + 30_000;
-		const id = await f.t.mutation(api.hubspotUninstall.uninstall, {
+		const id = await f.t.mutation(api.hubspot.uninstall.uninstall, {
 			membershipId: f.owner.membershipId,
 			connectionId: f.connectionId
 		});
-		await f.t.mutation(internal.hubspotUninstall.progress, { id });
-		await f.t.mutation(internal.hubspotUninstall.progress, { id });
+		await f.t.mutation(internal.hubspot.uninstall.progress, { id });
+		await f.t.mutation(internal.hubspot.uninstall.progress, { id });
 		expect(await f.t.run(({ db }) => db.get('hubspotRemovals', id))).toMatchObject({
 			phase: 'events',
 			done: false
@@ -176,7 +178,7 @@ describe('HubSpot removal and reinstallation', () => {
 
 	it('never resends an ambiguous provider DELETE and blocks reinstall while retaining its removal evidence', async () => {
 		const f = await fixture();
-		const id = await f.t.mutation(api.hubspotUninstall.uninstall, {
+		const id = await f.t.mutation(api.hubspot.uninstall.uninstall, {
 			membershipId: f.owner.membershipId,
 			connectionId: f.connectionId
 		});
@@ -186,16 +188,17 @@ describe('HubSpot removal and reinstallation', () => {
 		vi.stubGlobal('fetch', fetcher);
 		const removal = await advance(f, id);
 		expect(await f.t.run(({ db }) => readTestConnection(db, f.connectionId))).toBeNull();
-		expect(
-			await f.t.run(({ db }) => db.get('hubspotAccountRemovals', removal.providerId))
-		).toMatchObject({ provider: 'unknown', blocking: true });
-		await expect(
-			f.t.mutation(internal.hubspotOAuth.reserve, { hash: 'reinstall-too-soon' })
-		).rejects.toThrow('removal is still being resolved');
+		expect(await f.t.run(({ db }) => db.get('hubspotRemovals', removal._id))).toMatchObject({
+			provider: 'unknown',
+			blocking: true
+		});
+		await expect(f.t.run((ctx) => reserveOAuthState(ctx, 'reinstall-too-soon'))).rejects.toThrow(
+			'removal is still being resolved'
+		);
 		vi.setSystemTime(Date.now() + HOUR);
-		await f.t.mutation(internal.hubspotUninstall.resume, {});
-		await f.t.mutation(internal.hubspotUninstall.recoverProvider, { id: removal.providerId });
-		await f.t.action(internal.hubspotUninstall.removeProvider, { id: removal.providerId });
+		await f.t.mutation(internal.hubspot.uninstall.resume, {});
+		await f.t.mutation(internal.hubspot.uninstall.progress, { id: removal._id });
+		await f.t.action(internal.hubspot.uninstall.removeProvider, { id: removal._id });
 		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
 });

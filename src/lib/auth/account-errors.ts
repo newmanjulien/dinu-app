@@ -1,3 +1,5 @@
+import { getAuthErrorCode } from '$lib/data/convex-error';
+
 type ClerkErrorLike = {
 	code?: string;
 	longMessage?: string;
@@ -28,8 +30,7 @@ function getClerkErrors(error: unknown) {
 }
 
 export function isAccountDeletedError(error: unknown): boolean {
-	if (!isRecord(error) || !isRecord(error.data)) return false;
-	return error.data.code === 'account-deleted';
+	return getAuthErrorCode(error) === 'account-deleted';
 }
 
 export function getErrorMessage(error: unknown, fallback: string) {

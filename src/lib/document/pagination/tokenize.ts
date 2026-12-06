@@ -1,4 +1,4 @@
-import { complete } from '$lib/document/iteration';
+import { complete } from '$lib/utils/iteration';
 import type { ResolvedRun } from '$lib/document/model';
 import type { InlineToken } from './types';
 
