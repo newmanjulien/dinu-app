@@ -19,7 +19,7 @@ branches too; manual production deployments are still possible and should be avo
 | Website      | `https://app.dinu.co`                  |
 | Convex       | `befitting-lyrebird-846` in `dinu-app` |
 | Clerk        | `ins_3LFqe1zQR22UO50Z6le0kuij55b`      |
-| Clerk issuer | `https://clerk.dinu.co`                |
+| Clerk issuer | `https://clerk.app.dinu.co`            |
 
 Local development selects `dev:disciplined-squid-496` in `.env.local` and uses
 Clerk issuer `https://expert-seal-1242.clerk.accounts.dev`. Its deletion webhook is

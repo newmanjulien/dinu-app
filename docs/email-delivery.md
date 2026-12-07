@@ -10,7 +10,7 @@ The user approved short contract notifications with summary counts and a contrac
 
 ## Template publishing
 
-Prerequisites: the verified `juliennewman.com` sending domain, a server-side API key with Content API access, and team CC/BCC support. The user confirmed enabling CC/BCC fields on 2026-10-28. Loops' default one-address CC limit is sufficient for the approved triggering-reviewer policy; no support request to increase the limit is needed.
+Prerequisites: the verified `app.dinu.co` sending domain, a server-side API key with Content API access, and team CC/BCC support. The user confirmed enabling CC/BCC fields on 2026-10-28. Loops' default one-address CC limit is sufficient for the approved triggering-reviewer policy; no support request to increase the limit is needed.
 
 Only completed-review mail uses CC: the primary recipient is the live contract creator, with the triggering reviewer's current company-member address in CC. That ID belongs to the queued event, so a retry retains the same reviewer. If the reviewer is the creator, shares the primary mailbox, has an invalid address or is no longer a live company member, CC is empty. Invitation and approval-request mail omit CC/BCC entirely; no notification uses BCC. The decision template uses Loops' Content API data-variable spelling, `{data.cc}`, in its CC field. This avoids requesting Loops' feature-gated CC/BCC settings on templates that do not need them.
 

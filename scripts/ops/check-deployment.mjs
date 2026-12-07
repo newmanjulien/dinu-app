@@ -6,7 +6,7 @@ import { Webhook } from 'svix';
 // Both release phases use this production target. Keep local development independent.
 const deployment = 'befitting-lyrebird-846';
 const appUrl = 'https://app.dinu.co';
-const clerkDomain = 'dinu.co';
+const clerkDomain = 'app.dinu.co';
 const clerkHost = `clerk.${clerkDomain}`;
 const instanceId = 'ins_3LFqe1zQR22UO50Z6le0kuij55b';
 const convexUrl = `https://${deployment}.convex.cloud`;

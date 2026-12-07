@@ -33,7 +33,7 @@ Usage: npm run email:setup [-- --check | --check-source | --diagnose]
 
 Server-side environment:
   LOOPS_API_KEY              Loops key with Content API access
-  LOOPS_SENDER_LOCAL_PART    Mailbox before @ on the verified dinu.co domain
+  LOOPS_SENDER_LOCAL_PART    Mailbox before @ on the verified app.dinu.co domain
   LOOPS_INVITATION_ID        Optional explicit invitation template ID
   LOOPS_APPROVAL_ID          Optional explicit approval template ID
   LOOPS_DECISION_ID          Optional explicit completed-review template ID
