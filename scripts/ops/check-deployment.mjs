@@ -5,14 +5,15 @@ import { Webhook } from 'svix';
 
 // Both release phases use this production target. Keep local development independent.
 const deployment = 'befitting-lyrebird-846';
-const appUrl = 'https://dinu.juliennewman.com';
-const clerkHost = 'clerk.dinu.juliennewman.com';
+const appUrl = 'https://app.dinu.co';
+const clerkDomain = 'dinu.co';
+const clerkHost = `clerk.${clerkDomain}`;
 const instanceId = 'ins_3LFqe1zQR22UO50Z6le0kuij55b';
 const convexUrl = `https://${deployment}.convex.cloud`;
-const webhookUrl = `https://${deployment}.convex.site/clerk/webhook`;
+const convexSiteUrl = `https://${deployment}.convex.site`;
+const webhookUrl = `${convexSiteUrl}/clerk/webhook`;
 const issuer = `https://${clerkHost}`;
 const jwksUrl = `${issuer}/.well-known/jwks.json`;
-const appHost = new URL(appUrl).hostname;
 const networkErrorCodes = new Set([
 	'ECONNRESET',
 	'ECONNREFUSED',
@@ -192,9 +193,16 @@ function parseJwkPublicKey(value) {
 async function preflight(deployKey) {
 	requireValue(
 		envValue(process.env, 'PUBLIC_CONVEX_URL', 'Vercel') === convexUrl,
-		'Convex production URL',
-		'build must use the configured production deployment'
+		'Vercel PUBLIC_CONVEX_URL',
+		'must be set to the configured production deployment URL for runtime access'
 	);
+	if (process.env.PUBLIC_CONVEX_SITE_URL !== undefined) {
+		requireValue(
+			envValue(process.env, 'PUBLIC_CONVEX_SITE_URL', 'Vercel') === convexSiteUrl,
+			'Vercel PUBLIC_CONVEX_SITE_URL',
+			'must match the configured production Convex site URL when set'
+		);
+	}
 	const secretKey = envValue(process.env, 'CLERK_SECRET_KEY', 'Vercel');
 	const publishableKey = envValue(process.env, 'PUBLIC_CLERK_PUBLISHABLE_KEY', 'Vercel');
 	const jwtPublicKey = parseJwtPublicKey(envValue(process.env, 'CLERK_JWT_KEY', 'Vercel'));
@@ -234,7 +242,7 @@ async function preflight(deployKey) {
 				Array.isArray(domains?.data) &&
 					domains.data.some((value) => {
 						const domain = object(value);
-						return domain.name === appHost && domain.frontend_api_url === issuer;
+						return domain.name === clerkDomain && domain.frontend_api_url === issuer;
 					}),
 				'Clerk production domain',
 				'website domain and frontend API must match the production target'

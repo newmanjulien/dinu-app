@@ -5,6 +5,7 @@ import { internal } from '../_generated/api';
 import { action, mutation, env, internalMutation } from '../_generated/server';
 import { requireMembership } from '../accounts/lib/auth';
 import { tokenExchange } from './lib/api';
+import { HUBSPOT_BASE_SCOPES, hubspotConfigured, hubspotRedirectUri } from './lib/config';
 import { credentialFields, credentialsFor } from './lib/credentials';
 import { requireInstallAllowed } from './lib/installation';
 import { hasQuoteScopes, oauthPurpose, quoteScopes } from './lib/quoteValidators';
@@ -16,21 +17,16 @@ export const start = mutation({
 	args: { purpose: v.optional(oauthPurpose) },
 	returns: v.object({ url: v.string(), state: v.string() }),
 	handler: async (ctx, { purpose = 'base' }): Promise<{ url: string; state: string }> => {
-		if (
-			!env.HUBSPOT_CLIENT_ID ||
-			!env.HUBSPOT_CLIENT_SECRET ||
-			!env.HUBSPOT_REDIRECT_URI ||
-			!env.HUBSPOT_SCOPES ||
-			env.HUBSPOT_ENABLED !== 'true'
-		)
+		const redirectUri = hubspotRedirectUri();
+		if (!hubspotConfigured() || !redirectUri)
 			throw new ConvexError('HubSpot installation is not configured yet.');
 		const state = crypto.randomUUID() + crypto.randomUUID();
 		await reserveOAuthState(ctx, bytesToHex(hashState(new TextEncoder().encode(state))), purpose);
 		const url = new URL('https://app.hubspot.com/oauth/authorize');
 		url.search = new URLSearchParams({
-			client_id: env.HUBSPOT_CLIENT_ID,
-			redirect_uri: env.HUBSPOT_REDIRECT_URI,
-			scope: [env.HUBSPOT_SCOPES, ...(purpose === 'quotes' ? quoteScopes : [])].join(' '),
+			client_id: env.HUBSPOT_CLIENT_ID!,
+			redirect_uri: redirectUri,
+			scope: [...HUBSPOT_BASE_SCOPES, ...(purpose === 'quotes' ? quoteScopes : [])].join(' '),
 			state
 		}).toString();
 		return { url: url.toString(), state };
@@ -106,7 +102,7 @@ export const commit = internalMutation({
 				existing.status !== 'connected' ||
 				args.accountId !== state.expectedAccountId ||
 				(quotes?.epoch ?? 0) !== state.quoteEpoch ||
-				env.HUBSPOT_QUOTES_ENABLED !== 'true')
+				!hubspotConfigured())
 		)
 			throw new ConvexError('HubSpot Quotes installation expired. Start again.');
 		const value = {
@@ -168,7 +164,7 @@ export const finish = action({
 		const tokens = await tokenExchange({
 			grant_type: 'authorization_code',
 			code: args.code,
-			redirect_uri: env.HUBSPOT_REDIRECT_URI ?? ''
+			redirect_uri: hubspotRedirectUri() ?? ''
 		});
 		// Do not log or return this response: it contains credentials. Introspection is server-only.
 		const response = await fetch(
@@ -188,10 +184,7 @@ export const finish = action({
 		)
 			throw new ConvexError('HubSpot returned an invalid installation.');
 		const scopes = info.scopes as string[];
-		const required = [
-			...(env.HUBSPOT_SCOPES ?? '').split(/\s+/).filter(Boolean),
-			...(args.purpose === 'quotes' ? quoteScopes : [])
-		];
+		const required = [...HUBSPOT_BASE_SCOPES, ...(args.purpose === 'quotes' ? quoteScopes : [])];
 		if (required.some((s) => !scopes.includes(s)))
 			throw new ConvexError('The installation is missing required permissions.');
 		return ctx.runMutation(internal.hubspot.oAuth.commit, {

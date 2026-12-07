@@ -123,12 +123,9 @@
 						quotes: {
 							epoch: 0,
 							installed: false,
-							connected: false,
-							enabled: false,
-							pushEnabled: false
+							connected: false
 						},
 						status: 'uninstalled',
-						enabled: false,
 						configured: false,
 						accountId: null,
 						connectionId: null,

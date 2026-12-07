@@ -20,8 +20,6 @@ export async function installQuotes(f: Fixture) {
 			throw new Error('Unexpected network request');
 		})
 	);
-	vi.stubEnv('HUBSPOT_QUOTES_ENABLED', 'true');
-	vi.stubEnv('HUBSPOT_QUOTES_PUSH_ENABLED', 'true');
 	await f.t.run(async ({ db }) => {
 		await patchTestConnection(db, f.connectionId, {
 			scopes: ['oauth', 'crm.objects.quotes.read', 'crm.objects.quotes.write']

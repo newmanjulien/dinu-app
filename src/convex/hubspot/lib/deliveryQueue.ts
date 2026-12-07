@@ -1,7 +1,8 @@
 import { internal } from '../../_generated/api';
 import type { Doc } from '../../_generated/dataModel';
-import { env, type MutationCtx } from '../../_generated/server';
+import type { MutationCtx } from '../../_generated/server';
 import { availableCompany } from '../../accounts/lib/auth';
+import { hubspotConfigured } from './config';
 import { CLAIM_MS, deliveryFacts, deliveryMode } from './deliveryPolicy';
 import { backgroundPool } from './pools';
 
@@ -10,8 +11,7 @@ export async function enqueueDelivery(ctx: MutationCtx, row: Doc<'hubspotEvents'
 	if (
 		row.workId ||
 		!['pending', 'uncertain', 'working', 'blocked'].includes(row.status) ||
-		env.HUBSPOT_ENABLED !== 'true' ||
-		env.HUBSPOT_DELIVERY_ENABLED !== 'true' ||
+		!hubspotConfigured() ||
 		!(await availableCompany(ctx, row.companyId))
 	)
 		return;

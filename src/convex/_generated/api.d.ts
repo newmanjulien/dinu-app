@@ -84,6 +84,7 @@ import type * as hubspot_deals from "../hubspot/deals.js";
 import type * as hubspot_delivery from "../hubspot/delivery.js";
 import type * as hubspot_lib_api from "../hubspot/lib/api.js";
 import type * as hubspot_lib_attachments from "../hubspot/lib/attachments.js";
+import type * as hubspot_lib_config from "../hubspot/lib/config.js";
 import type * as hubspot_lib_credentials from "../hubspot/lib/credentials.js";
 import type * as hubspot_lib_dealHealth from "../hubspot/lib/dealHealth.js";
 import type * as hubspot_lib_deliveryPolicy from "../hubspot/lib/deliveryPolicy.js";
@@ -234,6 +235,7 @@ declare const fullApi: ApiFromModules<{
   "hubspot/delivery": typeof hubspot_delivery;
   "hubspot/lib/api": typeof hubspot_lib_api;
   "hubspot/lib/attachments": typeof hubspot_lib_attachments;
+  "hubspot/lib/config": typeof hubspot_lib_config;
   "hubspot/lib/credentials": typeof hubspot_lib_credentials;
   "hubspot/lib/dealHealth": typeof hubspot_lib_dealHealth;
   "hubspot/lib/deliveryPolicy": typeof hubspot_lib_deliveryPolicy;

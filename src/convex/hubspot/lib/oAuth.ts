@@ -1,8 +1,8 @@
 import { ConvexError, type Infer } from 'convex/values';
 import type { MutationCtx } from '../../_generated/server';
-import { env } from '../../_generated/server';
 import { requirePermission } from '../../accounts/lib/auth';
 import { requireRateLimit } from '../../platform/lib/rateLimits';
+import { hubspotConfigured } from './config';
 import { credentialsFor } from './credentials';
 import { requireInstallAllowed } from './installation';
 import { oauthPurpose } from './quoteValidators';
@@ -27,7 +27,7 @@ export async function reserveOAuthState(
 	const quotes = connection?.quotes;
 	if (
 		purpose === 'quotes' &&
-		(!connection || connection.status !== 'connected' || env.HUBSPOT_QUOTES_ENABLED !== 'true')
+		(!connection || connection.status !== 'connected' || !hubspotConfigured())
 	)
 		throw new ConvexError(
 			'Connect the normal HubSpot integration before installing HubSpot Quotes.'

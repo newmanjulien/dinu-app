@@ -35,7 +35,6 @@
 					disabled={hubspot.isLoading ||
 						Boolean(hubspot.error) ||
 						!hubspot.data?.configured ||
-						!hubspot.data?.enabled ||
 						hubspot.data?.status === 'uninstalling' ||
 						hubspot.data?.removal?.blocking ||
 						(hubspot.data?.status === 'connected' && hubspot.data.companyReadGranted)}
@@ -63,8 +62,6 @@
 					disabled={hubspot.isLoading ||
 						Boolean(hubspot.error) ||
 						!hubspot.data?.configured ||
-						!hubspot.data?.enabled ||
-						!hubspot.data?.quotes?.enabled ||
 						hubspot.data?.status !== 'connected' ||
 						hubspot.data?.quotes?.connected}
 				>
@@ -91,9 +88,11 @@
 				</p>
 			{/if}
 			{#if slug === 'hubspot'}
-				{#if hubspot.data && (!hubspot.data.configured || !hubspot.data.enabled)}
+				{#if hubspot.data && !hubspot.data.configured}
 					<p class="mt-4 text-sm text-ink-muted">Installation is being configured.</p>
 				{/if}
+			{:else if hubspot.data && !hubspot.data.configured}
+				<p class="mt-4 text-sm text-ink-muted">Installation is being configured.</p>
 			{:else if hubspot.data && hubspot.data.status !== 'connected'}
 				<p class="mt-4 text-[13px] leading-5.5 text-ink-muted">
 					<a
@@ -101,8 +100,6 @@
 						href="/integrations/hubspot">Connect HubSpot</a
 					> before installing HubSpot Quotes.
 				</p>
-			{:else if hubspot.data && !hubspot.data.quotes?.enabled}
-				<p class="mt-4 text-sm text-ink-muted">Installation is being configured.</p>
 			{/if}
 			{#if page.url.searchParams.get('installation') === 'failed'}
 				<p class="mt-4 text-sm text-danger" role="alert">

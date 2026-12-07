@@ -7,7 +7,10 @@
 		"distribution": "private",
 		"auth": {
 			"type": "oauth",
-			"redirectUrls": ["http://localhost:5173/api/hubspot/callback"],
+			"redirectUrls": [
+				"http://localhost:5173/api/hubspot/callback",
+				"https://app.dinu.co/api/hubspot/callback"
+			],
 			"requiredScopes": [
 				"oauth",
 				"crm.objects.deals.read",

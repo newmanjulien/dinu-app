@@ -5,13 +5,14 @@ import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import {
 	action,
+	env,
 	internalMutation,
 	internalQuery,
 	query,
-	env,
 	type MutationCtx,
 	type QueryCtx
 } from '../_generated/server';
+import { hubspotConfigured } from '../hubspot/lib/config';
 import { sourceBlock } from '../../lib/document/source/source-validators';
 import { apiError } from '../platform/lib/apiErrors';
 import {
@@ -354,7 +355,7 @@ export const pageContext = query({
 				buyerName: found.view.buyerName,
 				companyName: found.company.name,
 				title: found.view.title,
-				buyerRefreshable: found.view.buyerRefreshable && env.HUBSPOT_ENABLED === 'true',
+				buyerRefreshable: found.view.buyerRefreshable && hubspotConfigured(),
 				templateVersionId: found.view.templateVersionId
 			};
 		}
@@ -364,7 +365,7 @@ export const pageContext = query({
 			buyerName: found.view.buyerName,
 			companyName: found.company.name,
 			title: found.view.title,
-			buyerRefreshable: found.view.buyerRefreshable && env.HUBSPOT_ENABLED === 'true',
+			buyerRefreshable: found.view.buyerRefreshable && hubspotConfigured(),
 			templateVersionId: found.view.templateVersionId
 		};
 	}
@@ -421,7 +422,7 @@ async function readCurrentState(ctx: QueryCtx, found: BuyerView, reader?: BuyerV
 		kind: 'current' as const,
 		companyName: found.company.name,
 		buyerName: view.buyerName,
-		buyerRefreshable: view.buyerRefreshable && env.HUBSPOT_ENABLED === 'true',
+		buyerRefreshable: view.buyerRefreshable && hubspotConfigured(),
 		templateVersionId: view.templateVersionId,
 		title: view.title,
 		contentRevision: view.contentRevision,

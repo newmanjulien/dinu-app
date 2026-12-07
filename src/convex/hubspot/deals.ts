@@ -2,7 +2,6 @@ import { ConvexError, v } from 'convex/values';
 import { internal } from '../_generated/api';
 import {
 	action,
-	env,
 	internalMutation,
 	internalQuery,
 	query,
@@ -11,6 +10,7 @@ import {
 } from '../_generated/server';
 import { accessibleContract, requireMembership, type CompanyAccess } from '../accounts/lib/auth';
 import { markDealUnavailable } from '../contracts/lib/policy';
+import { hubspotConfigured } from './lib/config';
 import { installation } from './lib/installation';
 import { createContract, metadataOf } from '../contracts/contracts';
 import {
@@ -305,7 +305,7 @@ export const eligibility = query({
 		if (
 			!connection ||
 			connection.status !== 'connected' ||
-			env.HUBSPOT_ENABLED !== 'true' ||
+			!hubspotConfigured() ||
 			connection.accountId !== args.accountId ||
 			connection.installedAt !== args.installedAt
 		)
@@ -345,7 +345,7 @@ export const pageEligibility = internalQuery({
 			!connection ||
 			connection._id !== args.connectionId ||
 			connection.status !== 'connected' ||
-			env.HUBSPOT_ENABLED !== 'true'
+			!hubspotConfigured()
 		)
 			throw new ConvexError('HubSpot changed. Reload before choosing a deal.');
 		const occupied = await Promise.all(
@@ -482,7 +482,7 @@ export const checkTarget = internalQuery({
 			connection._id !== contract.hubspot.connectionId ||
 			connection.accountId !== contract.hubspot.accountId ||
 			connection.status !== 'connected' ||
-			env.HUBSPOT_ENABLED !== 'true'
+			!hubspotConfigured()
 		)
 			return null;
 		return { connection, link: contract.hubspot };

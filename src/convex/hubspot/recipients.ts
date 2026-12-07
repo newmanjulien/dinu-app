@@ -3,7 +3,6 @@ import { v, type Infer } from 'convex/values';
 import { components, internal } from '../_generated/api';
 import type { Doc } from '../_generated/dataModel';
 import {
-	env,
 	internalAction,
 	internalMutation,
 	mutation,
@@ -14,6 +13,7 @@ import { accessibleContract, availableCompany, requireMembership } from '../acco
 import { resolveAccess, syncBuyerLinkMetadata } from '../buyer/links';
 import { contractBuyerRefresh } from '../contracts/lib/validators';
 import { connectionToken, HubSpotError, resolveRecipient } from './lib/api';
+import { hubspotConfigured } from './lib/config';
 import type { CredentialConnection } from './lib/credentials';
 import { interactivePool } from './lib/pools';
 import { attachCredentials, connectionWithCredentials } from './lib/credentials';
@@ -35,7 +35,7 @@ const outcome = v.union(
 
 async function eligible(ctx: QueryCtx, root: Doc<'contracts'>) {
 	if (
-		env.HUBSPOT_ENABLED !== 'true' ||
+		!hubspotConfigured() ||
 		root.buyer.kind !== 'hubspot' ||
 		root.hubspot?.availability !== 'available'
 	)

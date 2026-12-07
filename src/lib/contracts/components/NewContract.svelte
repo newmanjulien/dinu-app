@@ -124,7 +124,7 @@
 						(selectedDeal &&
 							selectionEligible &&
 							connection.data?.status === 'connected' &&
-							connection.data.enabled))
+							connection.data.configured))
 				))
 	);
 	const presentationOutcome = $derived(
@@ -172,7 +172,7 @@
 			selectedDeal &&
 			selectionEligible &&
 			connection.data?.status === 'connected' &&
-			connection.data.enabled &&
+			connection.data.configured &&
 			connection.data.connectionId
 		)
 			await controller?.submit({

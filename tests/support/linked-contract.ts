@@ -23,12 +23,9 @@ export function integrationClock() {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		vi.setSystemTime(NOW);
-		for (const key of ['HUBSPOT_ENABLED', 'HUBSPOT_DELIVERY_ENABLED']) vi.stubEnv(key, 'true');
 		vi.stubEnv('APP_URL', 'https://dinu.example');
 		vi.stubEnv('HUBSPOT_CLIENT_ID', 'synthetic-client');
 		vi.stubEnv('HUBSPOT_CLIENT_SECRET', 'synthetic-secret');
-		vi.stubEnv('HUBSPOT_REDIRECT_URI', 'https://dinu.example/api/hubspot/callback');
-		vi.stubEnv('HUBSPOT_SCOPES', 'oauth crm.objects.deals.read files.read files.write');
 		// Never allow an unmocked request to reach a real provider.
 		vi.stubGlobal(
 			'fetch',

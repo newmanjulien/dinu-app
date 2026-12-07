@@ -4,12 +4,13 @@ import { vOnCompleteArgs } from '@convex-dev/workpool';
 import { v } from 'convex/values';
 import { paginationResultValidator, type PaginationResult } from 'convex/server';
 import { internal } from '../_generated/api';
-import { env, internalMutation, internalQuery } from '../_generated/server';
+import { internalMutation, internalQuery } from '../_generated/server';
 import { availableCompany } from '../accounts/lib/auth';
 import { contractFromRoot } from '../contracts/lib/state';
 import schema from '../schema';
 import type { Doc } from '../_generated/dataModel';
 import { requireReconnect } from './connections';
+import { hubspotConfigured } from './lib/config';
 import { CLAIM_MS, deliveryFacts, deliveryMode, observationExpired } from './lib/deliveryPolicy';
 import { sameDestination } from './lib/destinations';
 import { releaseAttachment } from './lib/attachments';
@@ -49,7 +50,7 @@ export const pump = internalMutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		if (env.HUBSPOT_ENABLED !== 'true' || env.HUBSPOT_DELIVERY_ENABLED !== 'true') return null;
+		if (!hubspotConfigured()) return null;
 		const now = Date.now();
 		const cutoff = args.cutoff ?? now;
 		let remaining = 20;
@@ -127,8 +128,7 @@ export const claim = internalMutation({
 			row.leaseUntil !== undefined ||
 			!['pending', 'uncertain', 'blocked'].includes(row.status) ||
 			!(await availableCompany(ctx, row.companyId)) ||
-			env.HUBSPOT_ENABLED !== 'true' ||
-			env.HUBSPOT_DELIVERY_ENABLED !== 'true'
+			!hubspotConfigured()
 		)
 			return null;
 		const mode = deliveryMode(row, await deliveryFacts(ctx, row), now);
@@ -177,8 +177,7 @@ export const authorizeRead = internalQuery({
 			row.status !== 'working' ||
 			(row.leaseUntil ?? 0) <= args.now ||
 			!(await availableCompany(ctx, row.companyId)) ||
-			env.HUBSPOT_ENABLED !== 'true' ||
-			env.HUBSPOT_DELIVERY_ENABLED !== 'true'
+			!hubspotConfigured()
 		)
 			return false;
 		const c = await credentialConnection(ctx, row.destination.connectionId);
@@ -233,8 +232,7 @@ export const dispatch = internalMutation({
 			row.status !== 'working' ||
 			(row.leaseUntil ?? 0) <= Date.now() ||
 			!(await availableCompany(ctx, row.companyId)) ||
-			env.HUBSPOT_ENABLED !== 'true' ||
-			env.HUBSPOT_DELIVERY_ENABLED !== 'true'
+			!hubspotConfigured()
 		)
 			return null;
 		const facts = await deliveryFacts(ctx, row);

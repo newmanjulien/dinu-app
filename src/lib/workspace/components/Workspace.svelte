@@ -4,7 +4,6 @@
 	import { useViewer, useViewerSession } from '../state/viewer-session.svelte';
 	import { DocumentResources, setDocumentResources } from '$lib/document/runtime/resources.svelte';
 	import { DocumentScheduler } from '$lib/document/runtime/scheduler';
-	import { env } from '$env/dynamic/public';
 	import { loadComponent, loadModule } from '../../data/state/component-loader.svelte';
 	import { loadDocumentHost, loadDocumentWorkspace } from '../destination-code';
 	import { recordStartup } from '../../data/startup/perf';
@@ -68,49 +67,39 @@
 		else if (describeRoute(navigation.to.route.id).presentation === 'contracts')
 			cancelDocumentNavigation();
 	});
-	// A persistent host preserves the existing mount-specific epoch safety.
-	// Disable independently to return to viewer-owned, fresh geometry.
-	const layoutProfiles =
-		env.PUBLIC_DOCUMENT_ROUTE_PROFILES === '0'
-			? undefined
-			: setDocumentLayoutProfiles(
-					new DocumentLayoutProfiles(
-						new DocumentScheduler((priority) => destinations?.admitPreparation(priority) ?? true)
-					)
-				);
+	const layoutProfiles = setDocumentLayoutProfiles(
+		new DocumentLayoutProfiles(
+			new DocumentScheduler((priority) => destinations?.admitPreparation(priority) ?? true)
+		)
+	);
 	const route = $derived(describeRoute(page.route.id));
 	const documentRoute = $derived(Boolean(route.document));
 	const deletionPending = $derived(Boolean(viewer().company.deletion));
 	const admission = $derived(resolveWorkspaceRoute(route, viewer()));
 	const admitted = $derived(admission.kind === 'allow');
 	const needsDocumentHost = $derived(documentRoute && admitted && !deletionPending);
-	let resources = $state.raw<DocumentResources>();
-	const backgroundPreparation = $derived(
-		Boolean(resources?.backgroundEnabled && resources.preparationCandidates.length)
-	);
 	const workspaceModule = loadModule(
 		loadDocumentWorkspace,
-		() =>
-			Boolean(layoutProfiles) && !deletionPending && (needsDocumentHost || backgroundPreparation),
+		() => !deletionPending && (needsDocumentHost || backgroundPreparation),
 		() => session.transportGeneration
 	);
-	if (layoutProfiles && env.PUBLIC_DOCUMENT_PREPARATION !== '0')
-		resources = setDocumentResources(
-			new DocumentResources(
-				layoutProfiles,
-				() => workspaceModule.module?.createDocumentWorkspace,
-				untrack(() => cache.immutableContent(viewer().company.id))
-			)
-		);
+	const resources = setDocumentResources(
+		new DocumentResources(
+			layoutProfiles,
+			() => workspaceModule.module?.createDocumentWorkspace,
+			untrack(() => cache.immutableContent(viewer().company.id))
+		)
+	);
+	const backgroundPreparation = $derived(
+		Boolean(resources.backgroundEnabled && resources.preparationCandidates.length)
+	);
 	const host = loadComponent(
 		loadDocumentHost,
 		() => !deletionPending && (needsDocumentHost || backgroundPreparation),
 		() => session.transportGeneration
 	);
 	const DocumentHost = $derived(host.component);
-	const workspaceReady = $derived(
-		!layoutProfiles || !needsDocumentHost || Boolean(workspaceModule.module)
-	);
+	const workspaceReady = $derived(!needsDocumentHost || Boolean(workspaceModule.module));
 	const hostError = $derived(
 		host.failed
 			? 'Unable to load the document viewer. Try again.'
@@ -165,21 +154,21 @@
 					? to?.params?.id
 					: undefined;
 
-		return id ? resources?.beginOpen(id) : undefined;
+		return id ? resources.beginOpen(id) : undefined;
 	});
 	onMount(() => destinations?.connect(resources));
 	onDestroy(() => {
 		navigationIntent++;
 		cache.cancelPending();
-		resources?.destroy();
-		layoutProfiles?.scheduler.destroy();
+		resources.destroy();
+		layoutProfiles.scheduler.destroy();
 	});
 	$effect(() => {
 		const paused = deletionPending;
-		if (resources) resources.paused = paused;
+		resources.paused = paused;
 		if (paused) {
 			cache.cancelPending();
-			resources?.candidates([]);
+			resources.candidates([]);
 		}
 	});
 </script>

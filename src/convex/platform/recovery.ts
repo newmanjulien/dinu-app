@@ -1,8 +1,9 @@
 import { getFunctionName } from 'convex/server';
 import { v } from 'convex/values';
 import { internal } from '../_generated/api';
-import { env, internalMutation } from '../_generated/server';
+import { internalMutation } from '../_generated/server';
 import { recoveryRows, recoveryStates } from '../email/deliveries';
+import { hubspotConfigured } from '../hubspot/lib/config';
 import { DELETING_RECOVERY_DELAY } from '../accounts/lib/deletionPolicy';
 
 /** Safety net for missed jobs. Due-row writes own normal scheduling. */
@@ -62,7 +63,7 @@ export const sweep = internalMutation({
 					),
 				fn: internal.hubspot.quotes.pump
 			})),
-			...(env.HUBSPOT_ENABLED === 'true' && env.HUBSPOT_DELIVERY_ENABLED === 'true'
+			...(hubspotConfigured()
 				? (['pending', 'uncertain', 'working', 'blocked'] as const).map((status) => ({
 						rows: ctx.db
 							.query('hubspotEvents')

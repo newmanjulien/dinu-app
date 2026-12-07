@@ -6,7 +6,6 @@ import { sourceBlock } from '../../lib/document/source/source-validators';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import {
-	env,
 	internalMutation,
 	internalQuery,
 	mutation,
@@ -22,6 +21,7 @@ import {
 } from '../accounts/lib/auth';
 import { appliedOverlay } from '../buyer/lib/validators';
 import { requireContractWork } from '../contracts/lib/policy';
+import { hubspotConfigured } from './lib/config';
 import { installation } from './lib/installation';
 import { accessibleContractState, contractFromRoot, type Contract } from '../contracts/lib/state';
 import { hubspotErrorIdentifier } from './lib/api';
@@ -73,11 +73,7 @@ async function requireQuotes(ctx: QueryCtx, contract: Contract) {
 	if (!quotes?.enabled) throw new ConvexError('Ask an admin to install HubSpot Quotes.');
 	if (!hasQuoteScopes(connection.scopes))
 		throw new ConvexError('Ask an admin to reconnect HubSpot Quotes.');
-	if (
-		env.HUBSPOT_ENABLED !== 'true' ||
-		env.HUBSPOT_QUOTES_ENABLED !== 'true' ||
-		env.HUBSPOT_QUOTES_PUSH_ENABLED !== 'true'
-	)
+	if (!hubspotConfigured())
 		throw new ConvexError('Pushing to HubSpot Quotes is temporarily unavailable.');
 	const { availability: _availability, ...destination } = contract.hubspot!;
 	return { connection, quotes, destination };

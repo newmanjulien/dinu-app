@@ -15,7 +15,7 @@ runbook](archive/private-companies-rollout.md) and [production releases](deploym
 The configured Dinu development backend is `disciplined-squid-496` in the
 `dinu-app` project, using Clerk issuer
 `https://expert-seal-1242.clerk.accounts.dev`. Production uses the separate live
-instance at `https://clerk.dinu.juliennewman.com` with backend
+instance at `https://clerk.dinu.co` with backend
 `befitting-lyrebird-846`. Never use live Clerk keys in local development or previews.
 
 Create a Dinu **development** application in Clerk. Enable email verification

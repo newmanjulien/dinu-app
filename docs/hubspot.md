@@ -58,15 +58,13 @@ The registered development app and its Auth tab are linked in [hubspot/README.md
 
 Set these backend environment variables on the intended deployment. No credential belongs in a `PUBLIC_` variable, source file, URL returned to a browser or log.
 
-| Variable                   | Purpose                                                                                                  |
-| -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `HUBSPOT_CLIENT_ID`        | Registered OAuth app identifier                                                                          |
-| `HUBSPOT_CLIENT_SECRET`    | App's OAuth client secret; set through Convex's dashboard or CLI stdin                                   |
-| `HUBSPOT_REDIRECT_URI`     | Exact registered callback, e.g. `http://localhost:5173/api/hubspot/callback`                             |
-| `HUBSPOT_SCOPES`           | `oauth crm.objects.deals.read crm.objects.deals.write crm.objects.companies.read files.read files.write` |
-| `APP_URL`                  | Website origin used by note links                                                                        |
-| `HUBSPOT_ENABLED`          | Set `true` to permit Install and deal selection                                                          |
-| `HUBSPOT_DELIVERY_ENABLED` | Set `true` separately after provider checks, to dispatch queued activity                                 |
+| Variable                | Purpose                                                               |
+| ----------------------- | --------------------------------------------------------------------- |
+| `HUBSPOT_CLIENT_ID`     | Registered OAuth app identifier                                       |
+| `HUBSPOT_CLIENT_SECRET` | App's OAuth client secret; set through Convex's dashboard or CLI      |
+| `APP_URL`               | Website origin (used for note links and `/api/hubspot/callback` URI)  |
+
+Base OAuth scopes (`oauth`, `crm.objects.deals.read`, `crm.objects.companies.read`, `crm.objects.deals.write`, `files.read`, `files.write`) are fixed in `src/convex/hubspot/lib/config.ts` to match `hubspot/src/app/app-hsmeta.json`. HubSpot (including delivery and Quotes) is enabled whenever `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET`, and `APP_URL` are configured.
 
 The development client ID and secret are configured, and `APP_URL` matches the local callback. Account `343876639` is installed. Installation and delivery are enabled on development after the provider checks below. For a new deployment, use Install as an Admin and approve the requested permissions in HubSpot; keep delivery disabled until its provider checks pass. Denied, expired or replayed installs preserve a prior working connection. Reconnect must use the original account.
 
@@ -136,7 +134,7 @@ The serializer consumes the same `composeExport` blocks as Word. It escapes text
 
 ### Activation
 
-Configure/upload the existing HubSpot app's conditionally required Quotes scopes before deploying the matching Convex OAuth functions and website, and set `HUBSPOT_QUOTES_ENABLED=true` (new installs/push eligibility) and `HUBSPOT_QUOTES_PUSH_ENABLED=true` (new pushes). Both default off. The existing `HUBSPOT_ENABLED` must also be true. Keep `HUBSPOT_SCOPES` unchanged. Production needs the existing app's registered HTTPS callback and matching `HUBSPOT_REDIRECT_URI`; the checked-in manifest currently has the local callback. Current private app distribution supports at most 10 allowlisted accounts; resolve distribution before wider rollout. No secrets or test service key are part of this feature.
+Configure/upload the existing HubSpot app's conditionally required Quotes scopes and production callback URL (`https://app.dinu.co/api/hubspot/callback`) before deploying the matching Convex OAuth functions and website. Quotes installs and pushes are available whenever HubSpot is configured (`HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET`, and `APP_URL`). Current private app distribution supports at most 10 allowlisted accounts; resolve distribution before wider rollout. No secrets or test service key are part of this feature.
 
 OAuth start is one authenticated mutation: it generates state in memory, hashes it synchronously with SHA-256 and reserves only the hash with purpose/lifecycle fences. Concurrent expired-token callers wait in bounded 300/600/1,000 ms polls for the current refresh owner, reuse rotated tokens, and defer with 429 if the owner remains busy. They never steal its live lease. Sender GETs check claim and credential generation once after quota admission; POSTs retain their live dispatch/credential checks.
 

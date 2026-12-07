@@ -76,7 +76,6 @@ it('evicts a hung coalesced deal request and ignores its late completion after a
 		connection: {
 			data: {
 				status: 'connected',
-				enabled: true,
 				connectionId: 'connection' as Id<'hubspotConnections'>,
 				accountId: 'account',
 				installedAt: 1,
@@ -87,9 +86,7 @@ it('evicts a hung coalesced deal request and ignores its late completion after a
 				quotes: {
 					epoch: 0,
 					installed: false,
-					connected: false,
-					enabled: false,
-					pushEnabled: false
+					connected: false
 				}
 			},
 			error: undefined

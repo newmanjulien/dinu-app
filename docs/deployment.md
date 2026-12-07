@@ -16,10 +16,10 @@ branches too; manual production deployments are still possible and should be avo
 | Service      | Production target                      |
 | ------------ | -------------------------------------- |
 | Vercel       | `dinu-app`, production branch `main`   |
-| Website      | `https://dinu.juliennewman.com`        |
+| Website      | `https://app.dinu.co`                  |
 | Convex       | `befitting-lyrebird-846` in `dinu-app` |
 | Clerk        | `ins_3LFqe1zQR22UO50Z6le0kuij55b`      |
-| Clerk issuer | `https://clerk.dinu.juliennewman.com`  |
+| Clerk issuer | `https://clerk.dinu.co`                |
 
 Local development selects `dev:disciplined-squid-496` in `.env.local` and uses
 Clerk issuer `https://expert-seal-1242.clerk.accounts.dev`. Its deletion webhook is
@@ -34,13 +34,16 @@ Vercel **Production** needs these variables:
 | Variable                       | Value                                                                                    |
 | ------------------------------ | ---------------------------------------------------------------------------------------- |
 | `CONVEX_DEPLOY_KEY`            | Sensitive deployment-scoped production key; needs deployment and environment-read access |
+| `PUBLIC_CONVEX_URL`            | Production Convex URL (`https://befitting-lyrebird-846.convex.cloud`) for runtime reads  |
 | `PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk Production publishable key (`pk_live_…`)                                           |
 | `CLERK_SECRET_KEY`             | Secret for the configured Clerk Production instance (`sk_live_…`), stored as Sensitive   |
 | `CLERK_JWT_KEY`                | PEM public verification key matching the Clerk Production instance JWKS                  |
 | `BUYER_LINK_INGEST_SECRET`     | Sensitive random secret matching Convex's `BUYER_LINK_INGEST_SECRET`                     |
 
-The release command injects `PUBLIC_CONVEX_URL` into the website build from the
-selected Convex deployment. An existing saved value is overridden during builds.
+SvelteKit reads `PUBLIC_CONVEX_URL` at runtime via `$env/dynamic/public`, so it must be
+saved in Vercel Production (not relied on solely from `npx convex deploy --cmd`).
+`PUBLIC_CONVEX_SITE_URL` is optional and derived from `PUBLIC_CONVEX_URL`; if set on
+Vercel, it must match `https://befitting-lyrebird-846.convex.site`.
 Never give Preview or Development the production deployment key.
 
 Create the deployment key in the Convex dashboard for the exact target above and
@@ -75,16 +78,16 @@ instance's live JWKS instead of checking a legacy `convex` JWT template.
 
 Vercel runs the `buildCommand` in `vercel.json`:
 
-1. Convex selects the production backend and supplies its URL to the build command.
-2. `scripts/ops/check-deployment.mjs preflight` checks production keys, instance,
-   domain, Convex environment, matching `BUYER_LINK_INGEST_SECRET`, OpenID discovery,
-   and `CLERK_JWT_KEY` against live Clerk JWKS. It does not call the existing webhook endpoint.
-3. `npm run build` runs the existing Svelte/type checks and builds the website.
-4. Convex type-checks and deploys the backend, recording the Git commit SHA.
-5. `scripts/ops/check-deployment.mjs smoke` checks the newly deployed webhook endpoint.
-   This phase derives its URL from the shared target: Convex's injected
-   `PUBLIC_CONVEX_URL` exists only inside the earlier `--cmd` child process.
-6. Vercel publishes the website only after the smoke checks succeed.
+1. `scripts/ops/check-deployment.mjs preflight` runs first against Vercel's own
+   Production environment and checks `PUBLIC_CONVEX_URL`, optional `PUBLIC_CONVEX_SITE_URL`,
+   production keys, instance, domain, Convex environment, matching `BUYER_LINK_INGEST_SECRET`,
+   OpenID discovery, and `CLERK_JWT_KEY` against live Clerk JWKS. It does not call the existing
+   webhook endpoint.
+2. Convex selects the production backend and runs `npm run build` (Svelte/type checks and
+   website build).
+3. Convex type-checks and deploys the backend, recording the Git commit SHA.
+4. `scripts/ops/check-deployment.mjs smoke` checks the newly deployed webhook endpoint.
+5. Vercel publishes the website only after the smoke checks succeed.
 
 Configuration or website build failures stop the release before backend deployment.
 Convex deployment or subsequent smoke-check failures prevent website publication.

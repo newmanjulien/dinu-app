@@ -371,7 +371,7 @@
 			!persistence.deleted &&
 			Boolean(
 				link &&
-				connection?.enabled &&
+				connection?.configured &&
 				connection.status === 'connected' &&
 				connection.connectionId === link.connectionId &&
 				connection.accountId === link.accountId
@@ -684,8 +684,7 @@
 		if (pushingQuote || quotePending) return 'Your HubSpot quote is being prepared.';
 		const connection = hubspotConnection.data!;
 		if (!connection.quotes?.connected) return 'Ask an admin to reconnect HubSpot Quotes.';
-		if (!connection.enabled || !connection.quotes.enabled || !connection.quotes.pushEnabled)
-			return 'Pushing to HubSpot is temporarily unavailable.';
+		if (!connection.configured) return 'Pushing to HubSpot is temporarily unavailable.';
 		return null;
 	});
 	const downloadDisabledReason = $derived(

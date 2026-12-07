@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { env } from '$env/dynamic/public';
 	import { isTextTarget } from '$lib/document/source/source-model';
 	import type { InlineToken } from '$lib/document/pagination/types';
 	let {
@@ -18,9 +17,8 @@
 	}
 </script>
 
-<!-- Measurement needs the same spans and text, but never reads interaction metadata.
-     Set the diagnostic flag to 1 to profile source metadata. -->
-{#if profileMode && env.PUBLIC_DOCUMENT_PROFILE_METADATA !== '1'}
+<!-- Measurement needs the same spans and text, but never reads interaction metadata. -->
+{#if profileMode}
 	{#each tokens as token}<span data-document-token="" class:select-none={token.lineAnchor}
 			>{token.value}</span
 		>{/each}

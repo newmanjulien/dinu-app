@@ -1,12 +1,7 @@
 import { ConvexError, v } from 'convex/values';
-import {
-	env,
-	internalMutation,
-	internalQuery,
-	query,
-	type MutationCtx
-} from '../_generated/server';
+import { internalMutation, internalQuery, query, type MutationCtx } from '../_generated/server';
 import { availableCompany, requireMembership } from '../accounts/lib/auth';
+import { hubspotConfigured } from './lib/config';
 import {
 	attachCredentials,
 	connectionWithCredentials,
@@ -24,12 +19,9 @@ export const status = query({
 		quotes: v.object({
 			epoch: v.number(),
 			installed: v.boolean(),
-			connected: v.boolean(),
-			enabled: v.boolean(),
-			pushEnabled: v.boolean()
+			connected: v.boolean()
 		}),
 		configured: v.boolean(),
-		enabled: v.boolean(),
 		status: v.union(
 			v.literal('uninstalled'),
 			v.literal('connected'),
@@ -71,17 +63,9 @@ export const status = query({
 			quotes: {
 				epoch: quotes?.epoch ?? 0,
 				installed,
-				connected: installed && row?.status === 'connected' && hasQuoteScopes(row.scopes),
-				enabled: env.HUBSPOT_QUOTES_ENABLED === 'true',
-				pushEnabled: env.HUBSPOT_QUOTES_PUSH_ENABLED === 'true'
+				connected: installed && row?.status === 'connected' && hasQuoteScopes(row.scopes)
 			},
-			configured: Boolean(
-				env.HUBSPOT_CLIENT_ID &&
-				env.HUBSPOT_CLIENT_SECRET &&
-				env.HUBSPOT_REDIRECT_URI &&
-				env.HUBSPOT_SCOPES
-			),
-			enabled: env.HUBSPOT_ENABLED === 'true',
+			configured: hubspotConfigured(),
 			status:
 				row?.status === 'retiring' || (removal && !removal.done)
 					? ('uninstalling' as const)
@@ -112,7 +96,7 @@ export const forMember = internalQuery({
 			.query('hubspotConnections')
 			.withIndex('by_companyId', (q) => q.eq('companyId', access.companyId))
 			.unique();
-		if (!row || row.status !== 'connected' || env.HUBSPOT_ENABLED !== 'true')
+		if (!row || row.status !== 'connected' || !hubspotConfigured())
 			throw new ConvexError('HubSpot is not connected. Ask an admin to install or reconnect it.');
 		const connection = await attachCredentials(ctx, row);
 		if (!connection) throw new ConvexError('HubSpot credentials are unavailable.');

@@ -599,7 +599,6 @@ function installed(
 ): NonNullable<HubSpotDeals['connection']['data']> {
 	return {
 		status,
-		enabled: status === 'connected',
 		configured: true,
 		connectionId: 'installation' as NonNullable<HubSpotDeals['connection']['data']>['connectionId'],
 		accountId: 'hubspot-account',
@@ -610,9 +609,7 @@ function installed(
 		quotes: {
 			epoch: 0,
 			installed: false,
-			connected: false,
-			enabled: false,
-			pushEnabled: false
+			connected: false
 		}
 	};
 }
@@ -658,7 +655,7 @@ it('keeps unknown installation lightweight and preserves installed reconnect pol
 	expect(document.body.textContent).toContain('Choose a HubSpot deal');
 	expect(document.body.textContent).toContain('Ask an admin to connect or reconnect');
 	expect(submitButton().disabled).toBe(true);
-	f.controls.connection.data = { ...installed(), status: 'uninstalled', enabled: false };
+	f.controls.connection.data = { ...installed(), status: 'uninstalled', configured: false };
 	await drive(() => !submitButton().disabled);
 	const input = document.querySelector<HTMLInputElement>('input[autocomplete="organization"]')!;
 	input.value = 'Kept name';

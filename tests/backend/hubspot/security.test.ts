@@ -159,12 +159,9 @@ describe('integration authorization', () => {
 			quotes: {
 				epoch: 0,
 				installed: false,
-				connected: false,
-				enabled: false,
-				pushEnabled: false
+				connected: false
 			},
 			configured: true,
-			enabled: true,
 			status: 'connected',
 			connectionId: f.connectionId,
 			accountId: '12345',

@@ -23,12 +23,6 @@ function allowedOrigins(): Set<string> {
 		const parsed = parseOrigin(env.APP_URL);
 		if (parsed) origins.add(parsed);
 	}
-	if (env.CORS_ALLOWED_ORIGINS) {
-		for (const raw of env.CORS_ALLOWED_ORIGINS.split(',')) {
-			const parsed = parseOrigin(raw);
-			if (parsed) origins.add(parsed);
-		}
-	}
 	return origins;
 }
 

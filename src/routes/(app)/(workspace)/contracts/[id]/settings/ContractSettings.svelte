@@ -193,7 +193,7 @@
 						<p role="alert">We couldn’t check your HubSpot installation.</p>
 					{:else if connection.data && !connection.isLoading && connection.data.status !== 'connected'}
 						<p>Ask an admin to reconnect HubSpot before choosing a deal.</p>
-					{:else if connection.data && !connection.isLoading && !connection.data.enabled}
+					{:else if connection.data && !connection.isLoading && !connection.data.configured}
 						<p>HubSpot is temporarily unavailable.</p>
 					{:else if connection.data && !connection.isLoading && contract.workBlock}
 						<p>{workBlockMessage(contract.workBlock)}</p>

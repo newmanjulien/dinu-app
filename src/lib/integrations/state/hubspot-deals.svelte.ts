@@ -59,7 +59,7 @@ export class HubSpotDeals {
 	get displayIdentity() {
 		const scope = this.options.identity();
 		const connection = this.displayConnection;
-		return scope && connection?.enabled && connection.status === 'connected'
+		return scope && connection?.configured && connection.status === 'connected'
 			? JSON.stringify([
 					scope,
 					connection.connectionId,
@@ -72,7 +72,7 @@ export class HubSpotDeals {
 		return !this.destroyed &&
 			!this.connection.error &&
 			!this.connection.isLoading &&
-			this.connection.data?.enabled &&
+			this.connection.data?.configured &&
 			this.connection.data.status === 'connected' &&
 			this.displayIdentity
 			? JSON.stringify([this.displayIdentity, this.options.generation?.() ?? 0])
