@@ -398,7 +398,7 @@
 					class="text-[15.5px] leading-6 font-medium text-ink [overflow-wrap:anywhere]"
 				>
 					{ready
-						? 'Thank you for helping us prepare'
+						? 'All done'
 						: dragging
 							? 'Drop your Word document here'
 							: fileName || 'Drop your Word document here'}
@@ -408,7 +408,7 @@
 						<span class="block truncate font-medium text-ink" title={pending?.filename}
 							>{pending?.filename}</span
 						>
-						We can't wait to meet{#if meetPhrase && scheduledCallStart}{' '}<time
+						Thank you for helping us prepare. We can't wait to meet{#if meetPhrase && scheduledCallStart}{' '}<time
 								datetime={scheduledCallStart}>{meetPhrase}</time
 							>{/if}. Upload a different file if this was the wrong contract. Otherwise, you're all
 						set
