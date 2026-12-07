@@ -398,7 +398,7 @@
 					class="text-[15.5px] leading-6 font-medium text-ink [overflow-wrap:anywhere]"
 				>
 					{ready
-						? 'All done'
+						? "You're all done"
 						: dragging
 							? 'Drop your Word document here'
 							: fileName || 'Drop your Word document here'}
@@ -408,7 +408,7 @@
 						<span class="block truncate font-medium text-ink" title={pending?.filename}
 							>{pending?.filename}</span
 						>
-						Thank you for helping us prepare. We can't wait to meet{#if meetPhrase && scheduledCallStart}{' '}<time
+						We can't wait to meet{#if meetPhrase && scheduledCallStart}{' '}<time
 								datetime={scheduledCallStart}>{meetPhrase}</time
 							>{/if}. Upload a different file if this was the wrong contract. Otherwise, you're all
 						set
@@ -428,7 +428,7 @@
 					variant="secondary"
 					class="mt-5"
 					disabled={busy || session.closing}
-					onclick={chooseFile}>Choose a different file</Button
+					onclick={chooseFile}>Swap for a different file</Button
 				>
 			{:else if !parsing}
 				<Button
