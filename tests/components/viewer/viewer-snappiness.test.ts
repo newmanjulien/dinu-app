@@ -96,14 +96,14 @@ it('instruction updates and reactivation preserve mounted pages without new rend
 				...f.data.structure,
 				authoringGeneration: 2,
 				items: f.data.structure.items.map((head) =>
-					head._id === updated._id ? { ...itemStructure(updated), companyId: head.companyId } : head
+					head.id === updated.id ? { ...itemStructure(updated), companyId: head.companyId } : head
 				)
 			}
 		},
 		details: [updated]
 	});
 	await pump();
-	expect(workspace.source.lookup(updated._id)?.record.instructions?.summary).toBe(
+	expect(workspace.source.lookup(updated.id)?.record.instructions?.summary).toBe(
 		'Updated guidance'
 	);
 	const expectRetainedPages = () => {

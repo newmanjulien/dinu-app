@@ -20,7 +20,6 @@ import {
 } from './hubspot/lib/validators';
 import { role } from './accounts/lib/permissions';
 import { helpPreferences } from './accounts/lib/views';
-import { legacyHelpPreferences } from './accounts/lib/preferences';
 import { operationReceipt } from './platform/lib/operationReceiptValidators';
 import { storedWordExport } from './exports/lib/validators';
 import { quotePush } from './hubspot/lib/quoteValidators';
@@ -103,8 +102,7 @@ export default defineSchema({
 	// INVARIANT: Personal preferences follow the profile and stay out of shared account reads.
 	userPreferences: defineTable({
 		profileId: v.id('profiles'),
-		// TEMPORARY(help-preferences-rename): narrow to `helpPreferences` after the migration.
-		helpPreferences: v.union(helpPreferences, legacyHelpPreferences),
+		helpPreferences,
 		supportWidgetCollapsed: v.boolean()
 	}).index('by_profileId', ['profileId']),
 	// A missing owner permits operator recovery; a missing templateSource means setup is incomplete.

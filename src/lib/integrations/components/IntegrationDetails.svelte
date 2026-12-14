@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { useHubSpotDeals } from '$lib/integrations/state/hubspot-deals.svelte';
+	import { useViewer } from '$lib/workspace/state/viewer-session.svelte';
 	import { page } from '$app/state';
 	import WorkspacePresentationReporter from '$lib/workspace/components/WorkspacePresentationReporter.svelte';
 	import ArrowSquareOutIcon from 'phosphor-svelte/lib/ArrowSquareOutIcon';
@@ -9,6 +10,7 @@
 	import IntegrationDetailsLayout from './IntegrationDetailsLayout.svelte';
 
 	let { slug }: { slug: string } = $props();
+	const viewer = useViewer();
 	const hubspot = useHubSpotDeals().connection;
 	const integration = $derived(findIntegrationDetails(slug));
 	const removal = $derived(
@@ -30,6 +32,7 @@
 	{#snippet actions()}
 		{#if slug === 'hubspot'}
 			<form method="POST" action="/api/hubspot/install" target="_blank" rel="noopener">
+				<input type="hidden" name="membershipId" value={viewer().membership.id} />
 				<Button
 					type="submit"
 					disabled={hubspot.isLoading ||
@@ -57,6 +60,7 @@
 				target="_blank"
 				rel="noopener"
 			>
+				<input type="hidden" name="membershipId" value={viewer().membership.id} />
 				<Button
 					type="submit"
 					disabled={hubspot.isLoading ||

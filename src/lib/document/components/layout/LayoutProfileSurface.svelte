@@ -1,4 +1,6 @@
 <script module lang="ts">
+	// INVARIANT: This offscreen profiling surface must stay mounted with exact `.document-content`
+	// style parity and monotonically isolated epoch IDs so exact pagination matches rendered DOM.
 	// Distinct mounts/handles cannot reuse geometry from a departed surface.
 	let epochRevision = 0;
 </script>

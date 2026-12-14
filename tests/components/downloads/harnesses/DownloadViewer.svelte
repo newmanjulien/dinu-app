@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
-	let { footerContent }: { footerContent?: Snippet; [key: string]: unknown } = $props();
+	import type { ViewerBindings } from '$lib/document/runtime/resources.svelte';
+	let { bindings }: { bindings: ViewerBindings; [key: string]: unknown } = $props();
 </script>
 
-{@render footerContent?.()}
+{@render bindings.footerContent?.()}

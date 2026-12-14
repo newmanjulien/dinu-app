@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import type { SaveNotice } from '$lib/contracts/state/editors.svelte';
+import type { SaveNotice } from '$lib/contracts/state/contract-session.svelte';
 import type { RenderFailure } from '$lib/document/runtime/types';
 import type { OperationStatus } from '../../chrome/operation-status';
 

@@ -1,7 +1,7 @@
 import type { OptimisticLocalStore } from 'convex/browser';
 import { getContext, setContext, untrack } from 'svelte';
 import { api } from '../../../convex/_generated/api.js';
-import { useReadQuery } from '../../data/state/read-query.svelte';
+import { useLiveQuery } from '../../data/state/live-query.svelte';
 import type { SavedStartup } from '../../data/startup/saved';
 const key = Symbol('ui-preferences');
 export function setUiPreferences(query: ReturnType<typeof createUiPreferences>) {
@@ -16,7 +16,7 @@ export function createUiPreferences(
 	let consumers = $state(0);
 	const initialGeneration = untrack(generation);
 	let startupRetired = $state(false);
-	const read = useReadQuery(
+	const read = useLiveQuery(
 		api.accounts.accounts.uiPreferences,
 		() => (available() && (required() || consumers > 0) ? {} : 'skip'),
 		generation

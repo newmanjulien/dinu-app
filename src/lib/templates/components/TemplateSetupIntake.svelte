@@ -8,7 +8,7 @@
 	import FormButton from '$lib/ui/FormButton.svelte';
 	import FormTextInput from '$lib/ui/FormTextInput.svelte';
 	import TextArea from '$lib/ui/TextArea.svelte';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import {
 		SETUP_INTAKE_MAX_COUNT,
 		SETUP_INTAKE_MAX_TEXT_LENGTH
@@ -107,7 +107,7 @@
 			if (generation === current) {
 				submitError = read.signal.aborted
 					? 'Saving took too long. Please try again.'
-					: convexErrorMessage(cause, 'Unable to save your answers. Please try again.');
+					: apiErrorMessage(cause, 'Unable to save your answers. Please try again.');
 			}
 		} finally {
 			read.complete();

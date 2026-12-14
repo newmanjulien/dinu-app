@@ -80,7 +80,7 @@ it('a concession updates local intent and rendered wording without waiting for i
 		first,
 		f.profiles.profiler!,
 		f.workspace.renderer.artifacts!,
-		record._id,
+		record.id,
 		f.workspace.renderer.paginationHistory,
 		f.workspace.source.contentOverlays
 	);
@@ -92,10 +92,10 @@ it('a concession updates local intent and rendered wording without waiting for i
 		save = vi.fn(() => response.promise),
 		checkpoint = vi.fn();
 	const saved = readyContract(data);
-	const persistence = new ContractPersistence(saved.contract._id, saved.contract, save, checkpoint);
+	const persistence = new ContractPersistence(saved.contract.id, saved.contract, save, checkpoint);
 	cleanups.push(() => persistence.destroy());
-	persistence.setOption(record._id, 'preferred');
-	expect(persistence.choices[record._id]).toBe('preferred');
+	persistence.setOption(record.id, 'preferred');
+	expect(persistence.choices[record.id]).toBe('preferred');
 	expect(checkpoint).toHaveBeenCalled();
 	await settle();
 	expect(save).not.toHaveBeenCalled();
@@ -103,7 +103,7 @@ it('a concession updates local intent and rendered wording without waiting for i
 	expect(save).toHaveBeenCalledTimes(1);
 	expect(persistence.inFlight).toBe(true);
 	const next = await render(f.workspace, f, persistence.choices);
-	expect(next.concessions[record._id]).toBe('preferred');
+	expect(next.concessions[record.id]).toBe('preferred');
 	expect(
 		next.pages
 			.flatMap((p) => p.placements)

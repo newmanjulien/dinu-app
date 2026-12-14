@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { DiscussionSession } from '$lib/discussions/state/session.svelte';
+	import type { DiscussionStore } from '$lib/discussions/state/discussion-store.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { LayoutProfiler } from '$lib/document/pagination/profiler';
 	import LayoutProfileSurface from '$lib/document/components/layout/LayoutProfileSurface.svelte';
@@ -25,20 +25,20 @@
 	import DocumentPanelBody from '$lib/document/components/layout/DocumentPanelBody.svelte';
 	import ClauseText from '$lib/playbook/components/ClauseText.svelte';
 	import BoxDismissal from '$lib/playbook/components/BoxDismissal.svelte';
-	import { getBuyerActivity } from '../state/activity.svelte';
-	import type { BuyerContract, BuyerDocumentContent } from '../state/contract.svelte';
+	import { getBuyerSession } from '../state/buyer-session.svelte';
+	import type { BuyerDocumentContent, BuyerDocumentStore } from '../state/document-store.svelte';
 	import BuyerDiscussions from './BuyerDiscussions.svelte';
 	import Button from '$lib/ui/Button.svelte';
 
 	type Content = BuyerDocumentContent;
-	let { contract }: { contract: BuyerContract } = $props();
+	let { contract }: { contract: BuyerDocumentStore } = $props();
 
 	const generation = untrack(() => contract.generation);
 	const content = $derived(contract.content!);
 	const active = $derived(contract.allowed && contract.foreground && !contract.error);
 	const prepare = $derived(contract.allowed);
 	const failure = $derived(contract.error);
-	const activity = getBuyerActivity();
+	const activity = getBuyerSession()?.activity;
 	const profiles = setDocumentLayoutProfiles(
 		new DocumentLayoutProfiles(untrack(() => contract.scheduler))
 	);
@@ -72,7 +72,7 @@
 			.map((item) => ({
 				itemId: item.itemId,
 				annotations: documentAnnotations({
-					_id: item.itemId,
+					id: item.itemId,
 					audience: 'buyer',
 					trigger: item.trigger,
 					concessions: []
@@ -131,7 +131,7 @@
 	});
 
 	const bindTools = (tools: DocumentToolControls) => contract.bindTools(generation, tools);
-	let discussions = $state.raw<DiscussionSession>();
+	let discussions = $state.raw<DiscussionStore>();
 	let selectedId = $state<string | null>(null);
 	let selectedAnnotationId = $state<string | null>(null);
 	const selected = $derived(explanations.find((i) => i.itemId === selectedId));

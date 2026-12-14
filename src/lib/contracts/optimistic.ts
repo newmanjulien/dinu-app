@@ -7,7 +7,7 @@ export function optimisticRename(
 	args: FunctionArgs<typeof api.contracts.contracts.rename>
 ) {
 	const title = args.title.trim();
-	const stateArgs = { id: args.id };
+	const stateArgs = { contractId: args.contractId };
 	const state = store.getQuery(api.contracts.contracts.state, stateArgs);
 	if (state) store.setQuery(api.contracts.contracts.state, stateArgs, { ...state, title });
 	const home = store.getQuery(api.contracts.contracts.home, {});
@@ -17,7 +17,7 @@ export function optimisticRename(
 			{},
 			{
 				...home,
-				page: home.page.map((row) => (row._id === args.id ? { ...row, title } : row))
+				page: home.page.map((row) => (row.id === args.contractId ? { ...row, title } : row))
 			}
 		);
 }
@@ -26,7 +26,7 @@ export function optimisticRemove(
 	store: OptimisticLocalStore,
 	args: FunctionArgs<typeof api.contracts.contracts.remove>
 ) {
-	const stateArgs = { id: args.id };
+	const stateArgs = { contractId: args.contractId };
 	if (store.getQuery(api.contracts.contracts.state, stateArgs) !== undefined)
 		store.setQuery(api.contracts.contracts.state, stateArgs, null);
 	const home = store.getQuery(api.contracts.contracts.home, {});
@@ -36,7 +36,7 @@ export function optimisticRemove(
 			{},
 			{
 				...home,
-				page: home.page.filter((row) => row._id !== args.id)
+				page: home.page.filter((row) => row.id !== args.contractId)
 			}
 		);
 }

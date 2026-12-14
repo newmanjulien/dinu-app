@@ -5,9 +5,9 @@
 		type Viewer
 	} from '../../../../src/lib/workspace/state/viewer-session.svelte';
 	import {
-		setContractEditors,
-		type ContractEditors
-	} from '../../../../src/lib/contracts/state/editors.svelte';
+		setContractStore,
+		type ContractStore
+	} from '../../../../src/lib/contracts/state/contract-store.svelte';
 	import { setBuyerLinkCopyFeedback } from '../../../../src/lib/buyer/state/copy-feedback.svelte';
 	import type { ContractBuyerLink } from '../../../../src/lib/contracts/saved';
 	import type { Id } from '../../../../src/convex/_generated/dataModel';
@@ -22,7 +22,7 @@
 		};
 	} = $props();
 	setViewer(() => ({ membership: { id: 'member-a' } }) as Viewer);
-	setContractEditors({} as ContractEditors);
+	setContractStore({} as ContractStore);
 	setBuyerLinkCopyFeedback();
 </script>
 

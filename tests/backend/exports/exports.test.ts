@@ -39,7 +39,7 @@ describe('Word export delivery and file lifetime', () => {
 		const contract = await currentContract(f);
 		const retry = await f.t.mutation(internal.exports.contracts.commit, {
 			membershipId: f.owner.membershipId,
-			id: f.id,
+			contractId: f.id,
 			operationId: fixtureOperationId('download'),
 			fileId: attempt.fileId!,
 			sha256: attempt.sha256,
@@ -117,7 +117,7 @@ describe('Word export delivery and file lifetime', () => {
 		const f = await fixture();
 		const prepared = await f.t.query(internal.exports.contracts.prepare, {
 			membershipId: f.owner.membershipId,
-			id: f.id,
+			contractId: f.id,
 			operationId: fixtureOperationId('stale-commit'),
 			expectedStateRevision: 0
 		});
@@ -131,7 +131,7 @@ describe('Word export delivery and file lifetime', () => {
 		await expect(
 			f.t.mutation(internal.exports.contracts.commit, {
 				membershipId: f.owner.membershipId,
-				id: f.id,
+				contractId: f.id,
 				operationId: fixtureOperationId('stale-commit'),
 				fileId,
 				sha256: 'a'.repeat(64),

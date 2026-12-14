@@ -1,7 +1,7 @@
 import { fixtureOperationId } from '../../support/operation';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import * as word from '../../../src/lib/server/docx/word';
+import * as storage from '../../../src/convex/platform/lib/storage';
 import {
 	api,
 	fixture,
@@ -18,7 +18,6 @@ import { item } from '../../support/contract-data';
 
 integrationClock();
 beforeEach(() => {
-	// JSZip uses setImmediate while packing; keep it real while freezing backend clocks/jobs.
 	vi.useFakeTimers({
 		toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
 	});
@@ -36,7 +35,7 @@ async function args(f: Awaited<ReturnType<typeof fixture>>, operationId = 'real-
 	const contract = await currentContract(f);
 	return {
 		membershipId: f.owner.membershipId,
-		id: f.id,
+		contractId: f.id,
 		operationId: fixtureOperationId(operationId),
 		expectedStateRevision: contract.root.stateRevision
 	};
@@ -108,19 +107,20 @@ describe('seller Word generation action and approval fences', () => {
 
 	it('does not commit bytes if the contract changes while Word is being generated', async () => {
 		const f = await fixture();
-		const generate = word.generateWord;
-		vi.spyOn(word, 'generateWord').mockImplementationOnce(async (...input) => {
-			const blob = await generate(...input);
+		const store = storage.storePendingFile;
+		vi.spyOn(storage, 'storePendingFile').mockImplementationOnce(async (...input) => {
+			const fileId = await store(...input);
 			await f.repClient.mutation(api.contracts.contracts.save, {
 				...application(f, 'pending-mid-export'),
 				membershipId: f.rep.membershipId
 			});
-			return blob;
+			return fileId;
 		});
 		await expect(f.t.action(api.exports.word.generate, await args(f))).rejects.toThrow(
 			'The saved contract changed.'
 		);
 		expect(await f.t.run(({ db }) => db.query('wordExports').collect())).toEqual([]);
+		expect(await f.t.run(({ db }) => db.query('pendingUploads').collect())).toEqual([]);
 		expect((await events(f)).some((e) => e.kind === 'downloaded')).toBe(false);
 	});
 });

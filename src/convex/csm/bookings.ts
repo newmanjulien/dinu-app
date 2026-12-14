@@ -1,5 +1,6 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { RateLimiter } from '@convex-dev/rate-limiter';
-import { ConvexError, v, type Infer } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import { BOOKING_WINDOW_MS, withinBookingWindow } from '../../lib/csm/booking-window';
 import { readTextBody } from '../../lib/utils/http-body';
 import { components, internal } from '../_generated/api';
@@ -180,7 +181,8 @@ export const commitAvailabilityRefresh = internalMutation({
 		const scope = creationScope();
 		if ((scope && (!data.scope || !sameProviderScope(scope, data.scope))) || (!scope && data.scope))
 			return false;
-		if (data.slots.length > MAX_CACHED_SLOTS) throw new ConvexError('Invalid calendar response.');
+		if (data.slots.length > MAX_CACHED_SLOTS)
+			throw apiError('VALIDATION', 'Invalid calendar response.');
 		const now = Date.now();
 		await ctx.db.patch('calAvailabilityCache', cacheId, {
 			...data,
@@ -329,7 +331,7 @@ export const book = mutation({
 	handler: async (ctx, args) => {
 		const owner = await requirePermission(ctx, 'manageTemplate', args.membershipId);
 		if (!/^[a-zA-Z0-9-]{16,100}$/.test(args.operationId))
-			throw new ConvexError('Invalid booking operation.');
+			throw apiError('OPERATION_INVALID', 'Invalid booking operation.');
 		const replay = await ctx.db
 			.query('csmBookings')
 			.withIndex('by_operationId', (q) => q.eq('operationId', args.operationId))
@@ -341,18 +343,18 @@ export const book = mutation({
 				replay.mode !== args.mode ||
 				replay.timeZone !== args.timeZone
 			)
-				throw new ConvexError('Invalid booking operation.');
+				throw apiError('OPERATION_INVALID', 'Invalid booking operation.');
 			return { bookingId: replay._id, operationId: replay.operationId };
 		}
 		const active = await activeBooking(ctx, owner.companyId, owner.profile._id, args.mode);
 		if (active) {
 			if (active.companyId !== owner.companyId || active.profileId !== owner.profile._id)
-				throw new ConvexError('A setup call is already being booked for your company.');
+				throw apiError('CONFLICT', 'A setup call is already being booked for your company.');
 			return { bookingId: active._id, operationId: active.operationId };
 		}
 		assertBookingAccess(owner, args.mode);
 		if (args.mode === 'setup' && (await setupBooking(ctx, owner.companyId))?.status === 'completed')
-			throw new ConvexError('Your setup call is already booked.');
+			throw apiError('CONFLICT', 'Your setup call is already booked.');
 		const start = iso(args.start);
 		const scope = creationScope();
 		const cache = await readAvailabilityCache(ctx);
@@ -361,8 +363,8 @@ export const book = mutation({
 				? cache.minimumBookingNotice
 				: 0;
 		if (!start || !withinBookingWindow(start, Date.now(), notice) || !validTimeZone(args.timeZone))
-			throw new ConvexError('Choose an available time.');
-		if (!scope) throw new ConvexError('Booking is unavailable.');
+			throw apiError('VALIDATION', 'Choose an available time.');
+		if (!scope) throw apiError('UNAVAILABLE', 'Booking is unavailable.');
 		await limiter.limit(ctx, 'book', { key: owner.profile._id, throws: true });
 		const bookingId = await ctx.db.insert('csmBookings', {
 			companyId: owner.companyId,

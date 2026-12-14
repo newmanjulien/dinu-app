@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import type { ExportBlock } from '../../../lib/server/docx/export/content';
+import type { ExportBlock } from '../../../lib/document/export/content';
 
 /** Literal legal labels count; exporter-only numbering identities do not. */
 export function quoteSemanticIdentity(

@@ -13,9 +13,9 @@
 	} from '../../../../src/lib/integrations/state/hubspot-deals.svelte';
 	import Layout from '../../../../src/routes/(app)/(workspace)/contracts/(document)/+layout.svelte';
 	import {
-		ContractEditors,
-		setContractEditors
-	} from '../../../../src/lib/contracts/state/editors.svelte';
+		ContractStore,
+		setContractStore
+	} from '../../../../src/lib/contracts/state/contract-store.svelte';
 	import { setWorkspaceRuntime } from '../../../../src/lib/workspace/state/context.svelte';
 	import { setPageMetadata } from '../../../../src/lib/workspace/state/page-metadata.svelte';
 	import {
@@ -24,9 +24,9 @@
 	} from '../../../../src/lib/workspace/state/viewer-session.svelte';
 	import type { Viewer } from '../../../../src/lib/workspace/state/viewer-session.svelte';
 	import { screen, goto } from '../../../support/navigation.svelte';
-	let { sessions }: { sessions: ContractEditors } = $props();
+	let { sessions }: { sessions: ContractStore } = $props();
 	setPageMetadata();
-	untrack(() => setContractEditors(sessions));
+	untrack(() => setContractStore(sessions));
 	setWorkspaceRuntime({
 		hostReady: true,
 		paused: false,

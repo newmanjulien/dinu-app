@@ -1,5 +1,5 @@
+import { apiError } from '../../platform/lib/apiErrors';
 import { RateLimiter } from '@convex-dev/rate-limiter';
-import { ConvexError } from 'convex/values';
 import { components, internal } from '../../_generated/api';
 import { env, type ActionCtx } from '../../_generated/server';
 import type { CredentialConnection } from './credentials';
@@ -27,7 +27,7 @@ export class HubSpotError extends Error {
 }
 export async function tokenExchange(parameters: Record<string, string>, signal?: AbortSignal) {
 	if (!env.HUBSPOT_CLIENT_ID || !env.HUBSPOT_CLIENT_SECRET)
-		throw new ConvexError('HubSpot installation is not configured.');
+		throw apiError('UNAVAILABLE', 'HubSpot installation is not configured.');
 	const response = await fetch('https://api.hubapi.com/oauth/v1/token', {
 		method: 'POST',
 		body: new URLSearchParams({
@@ -258,13 +258,13 @@ export async function resolveDeal(
 	connection: CredentialConnection,
 	id: string
 ): Promise<{ id: string; name: string }> {
-	if (!/^\d+$/.test(id)) throw new ConvexError('Choose a valid HubSpot deal.');
+	if (!/^\d+$/.test(id)) throw apiError('VALIDATION', 'Choose a valid HubSpot deal.');
 	const data = await readDeal(ctx, connection, id);
 	if (!data || typeof data.properties?.dealname !== 'string' || !data.properties.dealname.length)
-		throw new ConvexError('This deal is unavailable. Choose another deal.');
+		throw apiError('UNAVAILABLE', 'This deal is unavailable. Choose another deal.');
 	// Preserve the exact provider title without accepting unbounded property data.
 	if (new TextEncoder().encode(data.properties.dealname).length > 256 * 1024)
-		throw new ConvexError('This HubSpot deal name exceeds the supported size.');
+		throw apiError('PAYLOAD_TOO_LARGE', 'This HubSpot deal name exceeds the supported size.');
 	return { id: data.id, name: data.properties.dealname };
 }
 

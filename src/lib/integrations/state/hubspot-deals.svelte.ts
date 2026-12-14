@@ -1,5 +1,5 @@
 import { ReadAttempt, waitForRead } from '../../data/attempt';
-import { createReadQuery } from '../../data/state/read-query.svelte';
+import { createLiveQuery } from '../../data/state/live-query.svelte';
 import { getContext, setContext, untrack } from 'svelte';
 import type { ConvexClient } from 'convex/browser';
 import type { FunctionReturnType } from 'convex/server';
@@ -9,7 +9,7 @@ import type { Id } from '../../../convex/_generated/dataModel';
 
 type Connection = FunctionReturnType<typeof api.hubspot.connections.status>;
 export type DealPage = FunctionReturnType<typeof api.hubspot.deals.list>;
-type Eligibility = ReturnType<typeof createReadQuery<typeof api.hubspot.deals.eligibility>>;
+type Eligibility = ReturnType<typeof createLiveQuery<typeof api.hubspot.deals.eligibility>>;
 export type DealEligibilityLease = { readonly read: Eligibility; release: () => void };
 const key = Symbol('hubspot-deals');
 const freshness = 45_000;
@@ -118,11 +118,10 @@ export class HubSpotDeals {
 			if (!entry) {
 				let read!: Eligibility;
 				const stop = $effect.root(() => {
-					read = createReadQuery(
+					read = createLiveQuery(
 						this.options.client as SnapshotClient,
 						api.hubspot.deals.eligibility,
 						{
-							membershipId: this.options.membershipId,
 							dealIds: ids,
 							accountId: connection.accountId!,
 							installedAt: connection.installedAt!,

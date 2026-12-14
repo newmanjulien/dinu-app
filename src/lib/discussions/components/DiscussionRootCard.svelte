@@ -3,7 +3,7 @@
 	import DocumentPanelCard from '$lib/document/components/layout/DocumentPanelCard.svelte';
 	import DiscussionMessage from './DiscussionMessage.svelte';
 	import { DeleteConfirmationState } from '../state/delete-confirmation.svelte';
-	import type { DiscussionSession, DiscussionThread } from '../state/session.svelte';
+	import type { DiscussionStore, DiscussionThread } from '../state/discussion-store.svelte';
 
 	let {
 		thread,
@@ -15,7 +15,7 @@
 		detail
 	}: {
 		thread: DiscussionThread;
-		session: DiscussionSession;
+		session: DiscussionStore;
 		canRead: boolean;
 		orphaned?: boolean;
 		onActivate: () => void;

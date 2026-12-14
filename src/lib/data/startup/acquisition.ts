@@ -230,7 +230,7 @@ export class SavedStartupAcquisition {
 			this.compact = new StartupSubscription(
 				client,
 				api.templates.templates.frozenObservation,
-				{ versionId },
+				{ templateVersionId: versionId },
 				(outcome) => {
 					if (this.released || !this.current()) return;
 					if (outcome.kind === 'error') {
@@ -264,7 +264,7 @@ export class SavedStartupAcquisition {
 			this.client,
 			api.templates.templates.frozenContent,
 			{
-				versionId: this.versionId,
+				templateVersionId: this.versionId,
 				...(this.opportunity && !this.possibleDisk ? { hints: this.opportunity.hints } : {})
 			},
 			(outcome) => {

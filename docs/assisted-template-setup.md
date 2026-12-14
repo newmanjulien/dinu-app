@@ -103,8 +103,12 @@ Live provider configuration, scope, payload fields and signed metadata propagati
 remain separate acceptance checks.
 
 The current API acknowledges `{bookingId, operationId}`. Shared progress and
-private receipts are included in `templates.setup.status`; there is no replacement
-appointment graph. Sender ownership is exclusive, and ambiguous creation is
+private receipts are included in `templates.setup.status` (discriminated by `status`:
+`'booking' | 'intake' | 'upload' | 'waiting' | 'released'`); there is no replacement
+appointment graph. `/template/setup` is included in pre-auth startup registration
+(`templates.setup.status` + `csm.bookings.cachedAvailability`), and `/onboarding`
+prewarms `calAvailabilityCache` on demand while the user chooses or creates a company.
+Sender ownership is exclusive, and ambiguous creation is
 reconciled by bounded GET only. Empty or failed reads do not release the booking
 block or authorize a second POST. The setup route requests throttled reconciliation
 on admission and return. Cancelled/completed rows can discover a linked successor
@@ -118,7 +122,7 @@ rotation continuity is not implemented. No deployment, provider operation or
 live verification was performed by local implementation/review.
 
 See [CSM ownership and provider contract](delegation.md) for the implemented
-schema, admission, cache, webhook, deletion and recovery details, and
-[the architecture plan](architecture-redesign-plan.md) for unverified work and
-future phases. The exact-target pending-template inspection/release procedure
+schema, admission, cache, webhook, deletion and recovery details,
+[invariants](invariants.md) for load-bearing cross-boundary rules, and
+[the architecture plan](architecture-redesign-plan.md) for verification receipts. The exact-target pending-template inspection/release procedure
 above remains separate from redesign implementation.

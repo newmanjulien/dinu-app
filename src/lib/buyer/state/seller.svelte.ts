@@ -1,15 +1,14 @@
-import { getContext, setContext } from 'svelte';
 import { ConvexClient } from 'convex/browser';
 import { env } from '$env/dynamic/public';
 import { api } from '../../../convex/_generated/api';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { ReadAttempt, waitForRead } from '$lib/data/attempt';
+import { LiveQuery } from '$lib/data/state/live-query.svelte';
 import { hasClerkBrowserCookie } from '$lib/auth/clerk-cookies';
 import type { BuyerPageContext } from '../startup';
 
 type Clerk = NonNullable<Window['Clerk']>;
 type AccountSession = NonNullable<Clerk['session']>;
-const key = Symbol('buyer-seller');
 
 /** Classifies whether the viewer is a buyer or a signed-in company member previewing as buyer. */
 export class BuyerSeller {
@@ -22,7 +21,7 @@ export class BuyerSeller {
 	private root?: AbortController;
 	private loading = false;
 	private unsubscribe?: () => void;
-	private stopContext?: () => void;
+	private contextQuery?: LiveQuery<typeof api.buyer.links.pageContext>;
 	private attempt?: ReadAttempt;
 	private generation = $state(0);
 	private contextGeneration = $state(0);
@@ -160,8 +159,8 @@ export class BuyerSeller {
 		this.generation++;
 		this.prepared = undefined;
 		this.attempt?.abort();
-		this.stopContext?.();
-		this.stopContext = undefined;
+		this.contextQuery?.dispose();
+		this.contextQuery = undefined;
 		this.contractId = null;
 		if (this.client) void this.client.close();
 		this.client = undefined;
@@ -225,19 +224,17 @@ export class BuyerSeller {
 					fail();
 					return;
 				}
-				if (this.stopContext) return;
-				this.stopContext = client.onUpdate(
-					api.buyer.links.pageContext,
-					{ token: this.token },
-					(context) => {
-						if (!current()) return;
+				if (this.contextQuery) return;
+				const query = new LiveQuery(client, api.buyer.links.pageContext, {
+					isCurrent: current,
+					onValue: (context) => {
 						attempt.complete();
-						if (context.kind === 'account-error') {
+						if (context.status === 'account-error') {
 							fail();
 							return;
 						}
 						const nextContractId =
-							context.kind === 'current' && context.audience === 'seller'
+							context.status === 'current' && context.audience === 'seller'
 								? context.contractId
 								: null;
 						const nextPhase = nextContractId ? 'preview' : 'buyer';
@@ -245,11 +242,11 @@ export class BuyerSeller {
 							this.contextGeneration++;
 						this.setPhase(nextPhase, nextContractId);
 					},
-					fail
-				);
+					onFailure: fail
+				});
+				this.contextQuery = query;
+				query.start({ token: this.token });
 			}
 		);
 	}
 }
-export const setBuyerSeller = (seller: BuyerSeller) => setContext(key, seller);
-export const getBuyerSeller = () => getContext<BuyerSeller | undefined>(key);

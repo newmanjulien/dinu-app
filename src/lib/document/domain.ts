@@ -130,38 +130,38 @@ export class DocumentDomain {
 		const next = new Map<string, StructuralEntry>();
 		let geometryChanged = this.geometry?.items.size !== items.length;
 		for (const item of items) {
-			if (next.has(item._id)) throw new Error(`Duplicate Playbook Item ID: ${item._id}`);
+			if (next.has(item.id)) throw new Error(`Duplicate Playbook Item ID: ${item.id}`);
 			const pending = item.renderKey === pendingRenderKey;
 			// Revisions and wording cannot change annotation identity or geometry.
 			const key = JSON.stringify([
-				item._id,
+				item.id,
 				item.renderKey,
 				item.audience,
 				item.trigger,
 				item.concessions,
 				pending
 			]);
-			const previous = this.structural.get(item._id);
+			const previous = this.structural.get(item.id);
 			if (previous?.key === key) {
-				if (!this.geometry?.items.has(item._id)) {
+				if (!this.geometry?.items.has(item.id)) {
 					geometryChanged = true;
-					if (!certified) this.geometry?.set(item._id, item);
+					if (!certified) this.geometry?.set(item.id, item);
 				}
-				next.set(item._id, previous);
+				next.set(item.id, previous);
 				continue;
 			}
 			const overlay: DocumentAnnotationItem = {
-				itemId: item._id,
+				itemId: item.id,
 				annotations: documentAnnotations(item).map((annotation) =>
 					pending ? { ...annotation, pending: true } : annotation
 				)
 			};
 			const geometryKey = playbookGeometryKey(item);
-			if (previous?.geometryKey !== geometryKey || !this.geometry?.items.has(item._id)) {
+			if (previous?.geometryKey !== geometryKey || !this.geometry?.items.has(item.id)) {
 				geometryChanged = true;
-				if (!certified) this.geometry?.set(item._id, item);
+				if (!certified) this.geometry?.set(item.id, item);
 			}
-			next.set(item._id, { item, key, overlay, geometryKey });
+			next.set(item.id, { item, key, overlay, geometryKey });
 		}
 		for (const id of this.structural.keys())
 			if (!next.has(id)) {
@@ -227,10 +227,10 @@ export class DocumentDomain {
 		>();
 		for (const record of records) {
 			this.metrics.recordsCompared++;
-			const identity = JSON.stringify([record._creationTime, record.contentRevision]);
-			const previous = this.accepted.get(record._id);
+			const identity = JSON.stringify([record.createdAt, record.contentRevision]);
+			const previous = this.accepted.get(record.id);
 			if (previous?.identity === identity) {
-				next.set(record._id, previous);
+				next.set(record.id, previous);
 				this.metrics.recordsReused++;
 				this.metrics.overlaysReused++;
 				continue;
@@ -239,7 +239,7 @@ export class DocumentDomain {
 			const copy = immutable(record);
 			const projected = { ...toDocumentOverlay(copy), annotations: [] };
 			const key = JSON.stringify(projected);
-			next.set(record._id, {
+			next.set(record.id, {
 				record: copy,
 				identity,
 				key,

@@ -1,13 +1,24 @@
 import { getFunctionName, type FunctionReference } from 'convex/server';
-import { isWorkspaceScopeError } from './convex-error';
-import { releaseStartupRouteReads } from './startup/route-reads';
+import { isWorkspaceScopeError } from '../convex-error';
+import { releaseStartupRouteReads } from '../startup/route-reads';
 
+export const DEFAULT_READ_TIMEOUT_MS = 15_000;
 export const MIN_RETRY_FEEDBACK_MS = 350;
 const EVICTION_FALLBACK_MS = 1_500;
 
 interface BaseConvexSyncClient {
 	localQueryResult(udfPath: string, args: Record<string, unknown>): unknown;
 	addOnTransitionHandler(fn: () => void): () => void;
+}
+
+/** The connection proxy binds methods on every read; its underlying base client is the stable witness. */
+export function transportOf(client: unknown): unknown {
+	if (!client || typeof client !== 'object') return undefined;
+	try {
+		return 'client' in client ? (client as { client?: unknown }).client : client;
+	} catch {
+		return undefined;
+	}
 }
 
 function baseClientOf(client: unknown): BaseConvexSyncClient | undefined {

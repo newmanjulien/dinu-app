@@ -5,7 +5,6 @@
 		useWorkspaceTemplateReads
 	} from '$lib/workspace/state/template-reads.svelte';
 	import { page } from '$app/state';
-	import { useConvexClient } from 'convex-svelte';
 	import { ConvexError } from 'convex/values';
 	import { useClerkContext } from 'svelte-clerk';
 	import { convexSiteUrl } from '$lib/data/convex-site';
@@ -16,7 +15,7 @@
 	import CheckCircleIcon from 'phosphor-svelte/lib/CheckCircleIcon';
 	import CircleNotchIcon from 'phosphor-svelte/lib/CircleNotchIcon';
 	import { DOCX_MAX_BYTES, type ImportIssue } from '$lib/document/source/import-limits';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import Button from '$lib/ui/Button.svelte';
 	import { createCsmOwner, type CsmOwner } from '$lib/csm/state/owner.svelte';
 	import { useCsmAvailability } from '$lib/csm/state/availability.svelte';
@@ -34,7 +33,6 @@
 	let { getNavigationIntent }: { getNavigationIntent: () => number } = $props();
 	const viewer = useViewer();
 	const session = useViewerSession();
-	const client = useConvexClient();
 	const clerk = useClerkContext();
 	const membershipId = $derived(viewer().membership.id);
 	let fileInput = $state<HTMLInputElement>();
@@ -64,14 +62,26 @@
 	);
 	const status = $derived(identity ? reads.status.data : undefined);
 	const statusError = $derived(identity ? reads.status.error?.message : undefined);
+	const bookingSetupStatus = {
+		get data() {
+			return status;
+		},
+		get loaded() {
+			return Boolean(status);
+		},
+		get error() {
+			return Boolean(statusError);
+		},
+		retry: () => reads.status.retry()
+	};
 	const setupCall = $derived(viewer().company.setupCall);
 	const setupBooked = $derived(setupCall?.state === 'scheduled');
 	const scheduledCallStart = $derived(setupCall?.state === 'scheduled' ? setupCall.start : null);
-	const canUpload = $derived(status?.kind === 'upload' || status?.kind === 'waiting');
+	const canUpload = $derived(status?.status === 'upload' || status?.status === 'waiting');
 	const pending = $derived(
-		status?.kind === 'waiting' || status?.kind === 'booking' ? status.pending : null
+		status?.status === 'waiting' || status?.status === 'booking' ? status.pending : null
 	);
-	const ready = $derived(status?.kind === 'waiting' && !choosingAnother && !blocked && !parsing);
+	const ready = $derived(status?.status === 'waiting' && !choosingAnother && !blocked && !parsing);
 	const clock = useBoundaryClock(
 		(now, timeZone) =>
 			ready && scheduledCallStart
@@ -113,7 +123,7 @@
 			if (owner === next) owner = undefined;
 		};
 	});
-	const booking = $derived(status?.kind === 'booking' ? status.progress : undefined);
+	const booking = $derived(status?.status === 'booking' ? status.progress : undefined);
 	$effect(() => {
 		if (!canUpload)
 			untrack(() => {
@@ -122,7 +132,7 @@
 			});
 	});
 	$effect(() => {
-		if (status?.kind === 'upload' && !choosingAnother && !parsing) untrack(() => resetUpload());
+		if (status?.status === 'upload' && !choosingAnother && !parsing) untrack(() => resetUpload());
 	});
 	const dragging = $derived(dragDepth > 0 && !busy);
 	function findText(context: string) {
@@ -244,7 +254,7 @@
 			if (active()) {
 				uploadError = read.signal.aborted
 					? 'The upload took too long. Try again.'
-					: convexErrorMessage(cause, 'Unable to upload your template. Try again.');
+					: apiErrorMessage(cause, 'Unable to upload your template. Try again.');
 			}
 		} finally {
 			read.complete();
@@ -282,7 +292,7 @@
 			Book a new time to continue setup.
 		</p>
 	{/if}
-	{#if owner && booking}
+	{#if owner}
 		{#key owner}
 			<CsmBooking
 				{owner}
@@ -290,7 +300,8 @@
 				initialTimeZone={browserTimeZone()}
 				bind:inProgress={bookingInProgress}
 				flushTop
-				admission={booking.state}
+				admission={booking?.state ?? 'ready'}
+				setupStatus={bookingSetupStatus}
 				description="Choose a time for your setup call."
 			/>
 		{/key}
@@ -302,14 +313,14 @@
 		<p role="alert" class="text-[13px] leading-6 text-danger">{statusError}</p>
 		<Button variant="secondary" class="mt-3" onclick={() => reads.status.retry()}>Try again</Button>
 	</TemplateSetupLayout>
-{:else if status?.kind === 'booking' || (!status && !setupBooked)}
+{:else if status?.status === 'booking' || (!status && !setupBooked)}
 	<TemplateSetupBookingFrame
-		bookingInProgress={status?.kind === 'booking' && bookingInProgress}
-		children={status?.kind === 'booking' && owner && booking ? bookingBody : undefined}
+		bookingInProgress={status?.status === 'booking' && bookingInProgress}
+		children={owner ? bookingBody : undefined}
 	/>
 {:else if !status}
 	<TemplateSetupLayout title="Set up your template" loadingLabel="Loading setup status" />
-{:else if status.kind === 'intake'}
+{:else if status.status === 'intake'}
 	<TemplateSetupLayout
 		title={status.step === 'team' ? 'Help us prepare for your call' : 'One last question'}
 		description={status.step === 'team'

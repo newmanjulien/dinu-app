@@ -11,7 +11,7 @@
 		type DealEligibilityLease
 	} from '$lib/integrations/state/hubspot-deals.svelte';
 	import Button from '$lib/ui/Button.svelte';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	let {
 		selected = $bindable<{ id: string; name: string } | null>(null),
 		pending = $bindable(true),
@@ -150,7 +150,7 @@
 					term: query,
 					cursor,
 					busy: false,
-					error: convexErrorMessage(cause, 'We couldn’t load HubSpot deals. Try again.')
+					error: apiErrorMessage(cause, 'We couldn’t load HubSpot deals. Try again.')
 				};
 		} finally {
 			if (mounted && current === generation && attempt) attempt = { ...attempt, busy: false };

@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import {
-		setContractEditors,
-		type ContractEditors
-	} from '../../../../src/lib/contracts/state/editors.svelte';
-	import { getContractSnapshotCache } from '../../../../src/lib/contracts/snapshot-cache';
+		setContractStore,
+		getContractSnapshotCache,
+		type ContractStore
+	} from '../../../../src/lib/contracts/state/contract-store.svelte';
 	import {
 		setTemplateSource,
 		TemplateSource
@@ -37,14 +37,14 @@
 	}: {
 		state: CsmState;
 		resources?: DocumentResources;
-		editors: ContractEditors;
+		editors: ContractStore;
 		runtime: WorkspaceRuntime;
 		profiles: DocumentLayoutProfiles;
 		deals?: HubSpotDeals;
 	} = $props();
 	setPageMetadata();
 	untrack(() => {
-		setContractEditors(editors);
+		setContractStore(editors);
 		setDocumentLayoutProfiles(profiles);
 	});
 	const client = useConvexClient();

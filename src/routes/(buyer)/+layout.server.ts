@@ -56,7 +56,7 @@ export const load: LayoutServerLoad = async ({
 			);
 			buyerContent = buyerBootstrap
 				.then(async (current) => {
-					if (current?.kind !== 'current' || current.identity.token !== token) {
+					if (current?.status !== 'current' || current.identity.token !== token) {
 						speculativeAbort.abort();
 						return null;
 					}
@@ -80,10 +80,10 @@ export const load: LayoutServerLoad = async ({
 				(client) => client.query(api.buyer.links.pageContext, { token }),
 				async () => (credential.kind === 'account' ? credential.token : undefined)
 			);
-			if (current.kind === 'unavailable') {
+			if (current.status === 'unavailable') {
 				speculativeAbort.abort();
 				resolvedRouteTitle = { kind: 'unavailable', title: 'Link unavailable' };
-			} else if (current.kind === 'account-error') {
+			} else if (current.status === 'account-error') {
 				speculativeAbort.abort();
 				resolvedRouteTitle = { kind: 'account-error', title: 'Couldn’t check your account' };
 			} else {

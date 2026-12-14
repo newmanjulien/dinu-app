@@ -1,4 +1,4 @@
-import { ConvexError } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
 import type { Id } from '../../_generated/dataModel';
 import type { MutationCtx } from '../../_generated/server';
 import type { CompanyAccess } from '../../accounts/lib/auth';
@@ -60,7 +60,7 @@ export async function saveSelections(
 
 	const selectedEntries = Object.entries(normalizedSelections) as [Id<'playbookItems'>, string][];
 	if (selectedEntries.length > MAX_SELECTED_CONCESSIONS)
-		throw new ConvexError('Too many selected concessions.');
+		throw apiError('RATE_LIMITED', 'Too many selected concessions.');
 
 	const prevByItem = new Map(contract.root.concessions.map((entry) => [entry.itemId, entry]));
 	if (
@@ -84,18 +84,18 @@ export async function saveSelections(
 		? [...selectedEntries.map(([itemId]) => itemId), ...removedConcessions.map((c) => c.itemId)]
 		: selectedEntries.map(([itemId]) => itemId);
 	const hydratedItems = readIds.length > 0 ? await reader.readItemsByIds(readIds) : [];
-	const itemsById = new Map(hydratedItems.map((item) => [item._id, item]));
+	const itemsById = new Map(hydratedItems.map((item) => [item.id, item]));
 
 	const selectedRepItems = [];
 	for (const [itemId, optionId] of selectedEntries) {
 		const item = itemsById.get(itemId);
 		if (!item || !isRepItem(item) || !item.concessions.some((c) => c.id === optionId))
-			throw new ConvexError('This Playbook option is unavailable.');
+			throw apiError('UNAVAILABLE', 'This Playbook option is unavailable.');
 		selectedRepItems.push(item);
 	}
 
 	const itemsWithChanges = selectedRepItems.filter((item) => {
-		const optionId = normalizedSelections[item._id];
+		const optionId = normalizedSelections[item.id];
 		const option = item.concessions.find((c) => c.id === optionId);
 		return Boolean(option && option.changes.length > 0);
 	});
@@ -104,12 +104,12 @@ export async function saveSelections(
 		facts = await reader.readSourceFacts();
 		const overlays = itemsWithChanges.map((item) => toDocumentOverlay(item));
 		if (activeConflicts(facts, overlays, normalizedSelections).length > 0)
-			throw new ConvexError('Selected concessions conflict with each other.');
+			throw apiError('CONFLICT', 'Selected concessions conflict with each other.');
 	}
 
 	const nextConcessions: ContractConcession[] = selectedEntries.map(([itemId, optionId]) => {
 		const item = itemsById.get(itemId)!;
-		if (!isRepItem(item)) throw new ConvexError('This Playbook option is unavailable.');
+		if (!isRepItem(item)) throw apiError('UNAVAILABLE', 'This Playbook option is unavailable.');
 		if (item.approvalPolicy.kind === 'none') {
 			return { itemId, optionId, status: 'approved' };
 		}

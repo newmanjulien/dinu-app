@@ -5,15 +5,15 @@ import type { StartupIdentity } from './data';
 import type { AccountViewer } from '../../workspace/state/viewer-session.svelte';
 import type { StructureSnapshot } from '$lib/playbook/structure';
 
-export type TemplateStartup = FunctionReturnType<typeof api.templates.sources.routeBootstrap> &
+export type TemplateStartup = FunctionReturnType<typeof api.platform.startup.templateBootstrap> &
 	StartupIdentity;
 export type TemplateReadIdentity = NonNullable<
-	FunctionReturnType<typeof api.templates.sources.routeContent>
+	FunctionReturnType<typeof api.platform.startup.templateContent>
 >['identity'];
 export type TemplateStartupIdentity = TemplateReadIdentity & StartupIdentity;
 export type TemplateStartupContent = StartupContent<
 	TemplateStartupIdentity,
-	NonNullable<FunctionReturnType<typeof api.templates.sources.routeContent>>['content']
+	NonNullable<FunctionReturnType<typeof api.platform.startup.templateContent>>['content']
 >;
 
 /** All backend witnesses must match; browser session/opening/live admission is additional. */

@@ -92,7 +92,7 @@ export function registerStartupRouteReads(
 		watch((onError, current) =>
 			client.onUpdate(
 				api.contracts.contracts.state,
-				{ id },
+				{ contractId: id },
 				(state) => {
 					if (!current()) return;
 					receipts?.saved(id, state);
@@ -152,6 +152,9 @@ export function registerStartupRouteReads(
 			active = false;
 			release();
 		});
+	} else if (path === '/template/setup') {
+		watch((onError) => client.onUpdate(api.templates.setup.status, {}, ignore, onError));
+		watch((onError) => client.onUpdate(api.csm.bookings.cachedAvailability, {}, ignore, onError));
 	} else if (path === '/team')
 		watch(
 			(onError) =>

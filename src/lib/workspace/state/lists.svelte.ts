@@ -1,7 +1,7 @@
 import { getContext, setContext } from 'svelte';
 import { api } from '../../../convex/_generated/api.js';
-import { useReadPaginatedQuery } from '../../data/state/read-paginated-query.svelte';
-import { useReadQuery } from '../../data/state/read-query.svelte';
+import { usePaginatedQuery } from '../../data/state/paginated-query.svelte';
+import { useLiveQuery } from '../../data/state/live-query.svelte';
 import { useViewer, useViewerSession } from './viewer-session.svelte';
 
 /** The workspace owns live lists; routes never copy rows into a display cache. */
@@ -11,18 +11,18 @@ export function createWorkspaceLists() {
 	let teamOpened = $state(false);
 	const available = () =>
 		session.workspaceAdmitted && !session.blocked && !session.closing && !viewer().company.deletion;
-	const home = useReadQuery(
+	const home = useLiveQuery(
 		api.contracts.contracts.home,
 		() => (available() ? {} : 'skip'),
 		() => session.transportGeneration
 	);
-	const colleagues = useReadPaginatedQuery(
+	const colleagues = usePaginatedQuery(
 		api.accounts.profiles.colleagues,
 		() => (available() && teamOpened ? {} : 'skip'),
 		{ initialNumItems: 50 },
 		() => session.transportGeneration
 	);
-	const invitations = useReadPaginatedQuery(
+	const invitations = usePaginatedQuery(
 		api.accounts.invitations.list,
 		() => (available() && teamOpened && viewer().permissions.manageMembers ? {} : 'skip'),
 		{ initialNumItems: 50 },

@@ -1,3 +1,4 @@
+import { apiError } from '../../platform/lib/apiErrors';
 import { ConvexError, type Infer } from 'convex/values';
 import { internal } from '../../_generated/api';
 import type { Id } from '../../_generated/dataModel';
@@ -10,7 +11,7 @@ import type { hubspotDestination, hubspotLink } from './validators';
 
 type Request = { membershipId: Id<'memberships'>; contractId: Id<'contracts'> };
 type Health = {
-	outcome: 'available' | 'unavailable' | 'indeterminate';
+	status: 'available' | 'unavailable' | 'indeterminate';
 	generation?: number;
 };
 
@@ -19,24 +20,24 @@ export async function checkDealHealth(
 	args: Request,
 	target: { connection: CredentialConnection; link: Infer<typeof hubspotLink> } | null
 ): Promise<Health> {
-	if (!target) return { outcome: 'indeterminate' };
+	if (!target) return { status: 'indeterminate' };
 	const generation = target.link.generation;
-	if (target.link.availability === 'unavailable') return { outcome: 'unavailable', generation };
+	if (target.link.availability === 'unavailable') return { status: 'unavailable', generation };
 	let connection = target.connection;
 	try {
 		connection = await connectionToken(ctx, connection);
 		if (await readDeal(ctx, connection, target.link.dealId))
-			return { outcome: 'available', generation };
+			return { status: 'available', generation };
 	} catch {
 		// Credential, scope and transport failures never establish object loss.
-		return { outcome: 'indeterminate', generation };
+		return { status: 'indeterminate', generation };
 	}
 	const marked = await ctx.runMutation(internal.hubspot.deals.unavailable, {
 		...args,
 		link: target.link,
 		credentialGeneration: connection.generation
 	});
-	return { outcome: marked ? 'unavailable' : 'indeterminate', generation };
+	return { status: marked ? 'unavailable' : 'indeterminate', generation };
 }
 
 export async function preflightDeal(
@@ -48,9 +49,9 @@ export async function preflightDeal(
 	const target = await ctx.runQuery(internal.hubspot.deals.checkTarget, args);
 	// INVARIANT: Preflight checks only the prepared link; the final mutation fences it again.
 	if (target && !sameDestination(target.link, destination))
-		throw new ConvexError('The linked HubSpot deal changed. Prepare a new request.');
+		throw apiError('CONFLICT', 'The linked HubSpot deal changed. Prepare a new request.');
 	const health = await checkDealHealth(ctx, args, target);
-	if (health.outcome === 'unavailable')
+	if (health.status === 'unavailable')
 		throw new ConvexError({
 			code: 'deal-unavailable',
 			message: workBlockMessage('deal-unavailable')

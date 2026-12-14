@@ -24,10 +24,18 @@ export function findTextMatches(text: string, query: string): TextMatch[] {
 	return matches;
 }
 
+interface TokenSpan {
+	textStart: number;
+	textEnd: number;
+	location: Omit<SearchPoint, 'tokenIndex' | 'offset'>;
+	tokenIndex: number;
+	rawValue: string;
+	prevHasText: boolean;
+	prevEndedWithSpace: boolean;
+}
 interface TextBlock {
 	text: string;
-	starts: SearchPoint[];
-	ends: SearchPoint[];
+	spans: TokenSpan[];
 }
 interface TextPiece {
 	tokens: readonly InlineToken[];
@@ -38,24 +46,102 @@ interface CorpusEntry {
 	block: TextBlock;
 }
 
-function appendTokens(block: TextBlock, { tokens, location }: TextPiece) {
-	for (const [tokenIndex, token] of tokens.entries()) {
-		let offset = 0;
-		for (const character of token.value) {
-			const end = offset + character.length;
-			const normalized = /\s/u.test(character)
-				? block.text && !block.text.endsWith(' ')
-					? ' '
-					: ''
-				: foldSearchCharacter(character);
-			for (let i = 0; i < normalized.length; i++) {
-				block.text += normalized[i];
-				block.starts.push({ ...location, tokenIndex, offset });
-				block.ends.push({ ...location, tokenIndex, offset: end });
+function buildTextBlock(pieces: readonly TextPiece[]): TextBlock {
+	const parts: string[] = [];
+	const spans: TokenSpan[] = [];
+	let textLength = 0;
+	let endedWithSpace = false;
+	for (const { tokens, location } of pieces) {
+		for (const [tokenIndex, token] of tokens.entries()) {
+			const rawValue = token.value;
+			if (!rawValue) continue;
+			const prevHasText = textLength > 0;
+			const prevEndedWithSpace = endedWithSpace;
+			const textStart = textLength;
+			let folded = '';
+			for (const character of rawValue) {
+				if (/\s/u.test(character)) {
+					if ((textLength > 0 || folded.length > 0) && !endedWithSpace) {
+						folded += ' ';
+						endedWithSpace = true;
+					}
+				} else {
+					const mapped = foldSearchCharacter(character);
+					if (mapped) {
+						folded += mapped;
+						endedWithSpace = false;
+					}
+				}
 			}
-			offset = end;
+			if (folded.length > 0) {
+				parts.push(folded);
+				textLength += folded.length;
+				spans.push({
+					textStart,
+					textEnd: textLength,
+					location,
+					tokenIndex,
+					rawValue,
+					prevHasText,
+					prevEndedWithSpace
+				});
+			}
 		}
 	}
+	return { text: parts.join(''), spans };
+}
+
+function resolveSearchPoint(
+	block: TextBlock,
+	textIndex: number,
+	edge: 'start' | 'end'
+): SearchPoint {
+	const spans = block.spans;
+	let low = 0;
+	let high = spans.length - 1;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		if (spans[mid].textEnd <= textIndex) low = mid + 1;
+		else high = mid;
+	}
+	const span = spans[low];
+	const targetLocal = textIndex - span.textStart;
+	let local = 0;
+	let offset = 0;
+	let hasText = span.prevHasText;
+	let endedWithSpace = span.prevEndedWithSpace;
+	for (const character of span.rawValue) {
+		const end = offset + character.length;
+		let normalized = '';
+		if (/\s/u.test(character)) {
+			if (hasText && !endedWithSpace) {
+				normalized = ' ';
+				endedWithSpace = true;
+			}
+		} else {
+			normalized = foldSearchCharacter(character);
+			if (normalized) {
+				hasText = true;
+				endedWithSpace = false;
+			}
+		}
+		if (normalized.length > 0) {
+			if (targetLocal < local + normalized.length) {
+				return {
+					...span.location,
+					tokenIndex: span.tokenIndex,
+					offset: edge === 'start' ? offset : end
+				};
+			}
+			local += normalized.length;
+		}
+		offset = end;
+	}
+	return {
+		...span.location,
+		tokenIndex: span.tokenIndex,
+		offset: edge === 'start' ? 0 : span.rawValue.length
+	};
 }
 
 function samePiece(a: TextPiece, b: TextPiece): boolean {
@@ -125,9 +211,7 @@ export class DocumentSearchCache {
 				next.set(key, previous);
 				continue;
 			}
-			const block: TextBlock = { text: '', starts: [], ends: [] };
-			for (const piece of pieces) appendTokens(block, piece);
-			next.set(key, { pieces, block });
+			next.set(key, { pieces, block: buildTextBlock(pieces) });
 		}
 		this.#pages = pages;
 		this.#entries = next;
@@ -136,7 +220,9 @@ export class DocumentSearchCache {
 	search(pages: readonly PaginatedPage[], rawQuery: string): DocumentSearchResult[] {
 		const query = normalizeSearchText(rawQuery);
 		if (!query) {
-			this.reset();
+			// Retain the built corpus index when the query clears (e.g. Backspace) so re-typing avoids rescanning.
+			this.#query = '';
+			this.#matches = new WeakMap();
 			return [];
 		}
 		if (pages !== this.#pages) this.#acceptPages(pages);
@@ -149,8 +235,8 @@ export class DocumentSearchCache {
 			if (!matches) {
 				countSearchWork('scannedCharacters', block.text.length);
 				matches = findTextMatches(block.text, query).map((match) => ({
-					start: block.starts[match.start],
-					end: block.ends[match.end - 1]
+					start: resolveSearchPoint(block, match.start, 'start'),
+					end: resolveSearchPoint(block, match.end - 1, 'end')
 				}));
 				this.#matches.set(block, matches);
 			}

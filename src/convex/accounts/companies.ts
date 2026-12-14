@@ -1,4 +1,5 @@
-import { ConvexError, v } from 'convex/values';
+import { apiError } from '../platform/lib/apiErrors';
+import { v } from 'convex/values';
 import { internal } from '../_generated/api';
 import type { Doc } from '../_generated/dataModel';
 import { internalMutation, mutation, type MutationCtx } from '../_generated/server';
@@ -20,10 +21,10 @@ export const create = mutation({
 	handler: async (ctx, args) => {
 		const { identity, profile } = await requireAccount(ctx);
 		if (await membershipForProfile(ctx, profile._id))
-			throw new ConvexError('Leave your current company before creating another.');
+			throw apiError('PRECONDITION', 'Leave your current company before creating another.');
 		const name = args.name.trim();
 		if (!name || name.length > 120)
-			throw new ConvexError('Enter a company name of 120 characters or fewer.');
+			throw apiError('PAYLOAD_TOO_LARGE', 'Enter a company name of 120 characters or fewer.');
 		const companyId = await ctx.db.insert('companies', {
 			name,
 			hasRepInstructions: false,
@@ -45,7 +46,7 @@ async function targetMember(
 ) {
 	const target = await ctx.db.get('memberships', id);
 	if (!target || target.companyId !== access.companyId)
-		throw new ConvexError('This colleague is unavailable.');
+		throw apiError('UNAVAILABLE', 'This colleague is unavailable.');
 	return target;
 }
 export const removeMember = mutation({
@@ -55,8 +56,9 @@ export const removeMember = mutation({
 		const access = await requirePermission(ctx, 'manageMembers', args.membershipId);
 		const target = await targetMember(ctx, access, args.targetMembershipId);
 		if (target.profileId === access.company.ownerProfileId)
-			throw new ConvexError('The owner must transfer ownership first.');
-		if (target._id === access.membershipId) throw new ConvexError('Use Leave company to leave.');
+			throw apiError('FORBIDDEN', 'The owner must transfer ownership first.');
+		if (target._id === access.membershipId)
+			throw apiError('VALIDATION', 'Use Leave company to leave.');
 		const profile = await ctx.db.get('profiles', target.profileId);
 		if (profile) {
 			const invitation = await ctx.db
@@ -81,7 +83,7 @@ export const transferOwnership = mutation({
 		const access = await requirePermission(ctx, 'manageOwnership', args.membershipId);
 		const target = await targetMember(ctx, access, args.targetMembershipId);
 		if (!(await liveProfile(ctx, target.profileId)))
-			throw new ConvexError('This colleague is unavailable.');
+			throw apiError('UNAVAILABLE', 'This colleague is unavailable.');
 		await ctx.db.patch('memberships', target._id, { role: 'admin' });
 		await ctx.db.patch('companies', access.companyId, { ownerProfileId: target.profileId });
 		return null;
@@ -92,7 +94,8 @@ export const leave = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		const access = await requireMembership(ctx, args.membershipId);
-		if (access.isOwner) throw new ConvexError('Transfer ownership to a colleague before leaving.');
+		if (access.isOwner)
+			throw apiError('FORBIDDEN', 'Transfer ownership to a colleague before leaving.');
 		await ctx.db.delete('memberships', access.membershipId);
 		return null;
 	}
@@ -104,13 +107,13 @@ export const recoverOwner = internalMutation({
 	handler: async (ctx, args) => {
 		const company = await requireCompany(ctx, args.companyId);
 		const replacement = await liveProfile(ctx, args.profileId);
-		if (!replacement) throw new ConvexError('Recovery requires a live replacement owner.');
+		if (!replacement) throw apiError('FORBIDDEN', 'Recovery requires a live replacement owner.');
 		const priorOwnerId = company.ownerProfileId;
 		if (priorOwnerId && (await liveProfile(ctx, priorOwnerId)))
-			throw new ConvexError('Recovery requires a deleted or missing company owner.');
+			throw apiError('NOT_FOUND', 'Recovery requires a deleted or missing company owner.');
 		const replacementMembership = await membershipForProfile(ctx, replacement._id);
 		if (replacementMembership && replacementMembership.companyId !== company._id)
-			throw new ConvexError('The replacement owner already belongs to another company.');
+			throw apiError('FORBIDDEN', 'The replacement owner already belongs to another company.');
 		if (replacementMembership) {
 			await ctx.db.patch('memberships', replacementMembership._id, { role: 'admin' });
 		} else {

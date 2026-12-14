@@ -37,9 +37,9 @@ type PageContextHandler = {
 		ctx: QueryCtx,
 		args: { token: string }
 	) => Promise<
-		| { kind: 'unavailable' }
-		| { kind: 'account-error' }
-		| { kind: 'current'; audience: 'buyer' | 'seller'; title: string }
+		| { status: 'unavailable' }
+		| { status: 'account-error' }
+		| { status: 'current'; audience: 'buyer' | 'seller'; title: string }
 	>;
 };
 
@@ -50,7 +50,7 @@ async function publishedLink() {
 	const contract = await currentContract(f);
 	const link = await f.t.mutation(internal.buyer.links.capture, {
 		membershipId: f.owner.membershipId,
-		id: f.id,
+		contractId: f.id,
 		token: BUYER_CODE,
 		operationId: fixtureOperationId('buyer-page-context-link'),
 		expectedStateRevision: contract.root.stateRevision
@@ -69,7 +69,7 @@ describe('buyer pageContext TTFB DB-read ceiling', () => {
 			);
 			return { result, reads };
 		});
-		expect(result).toMatchObject({ kind: 'current', audience: 'buyer' });
+		expect(result).toMatchObject({ status: 'current', audience: 'buyer' });
 		expect(reads.templateVersions ?? 0).toBe(0);
 		expect(reads.templateSources ?? 0).toBe(0);
 		expect(reads.templateSourceChunks ?? 0).toBe(0);
@@ -87,7 +87,7 @@ describe('buyer pageContext TTFB DB-read ceiling', () => {
 			);
 			return { result, reads };
 		});
-		expect(result).toMatchObject({ kind: 'current', audience: 'seller' });
+		expect(result).toMatchObject({ status: 'current', audience: 'seller' });
 		expect(reads.templateVersions ?? 0).toBe(0);
 		expect(reads.templateSources ?? 0).toBe(0);
 		expect(reads.templateSourceChunks ?? 0).toBe(0);

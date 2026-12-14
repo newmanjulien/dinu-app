@@ -7,7 +7,7 @@
 	import { beginStartupAttempt, recordStartup } from '../../data/startup/perf';
 	import { page } from '$app/state';
 	import { useClerkContext, useSignIn, useSignUp } from 'svelte-clerk';
-	import { accountDestination, isAccountEntryPath } from '../../workspace/navigation';
+	import { accountDestination, isAccountEntryPath, localReturn } from '../../workspace/navigation';
 	import AuthCodeStep from './AuthCodeStep.svelte';
 	import { useEntryPresentation } from '../state/entry-presentation.svelte';
 	import AuthHotkeyButton from './AuthHotkeyButton.svelte';
@@ -53,15 +53,20 @@
 	let lifetime = new AbortController();
 	let observedSession: string | undefined;
 	let navigatingSession: string | undefined;
+	let createdAccountInFlow = $state(false);
 	const entryDestination = $derived(accountDestination(page.url));
+	const resolvedDestination = $derived(
+		creatingAccount && !createdAccountInFlow
+			? localReturn(page.url.searchParams.get('returnTo'))
+			: entryDestination
+	);
 	const authTicket = $derived(page.url.searchParams.get('__clerk_ticket'));
 	$effect(() => {
 		const id = activeSessionId;
-		const destination = entryDestination;
 		untrack(() => {
 			if (id === observedSession) return;
 			observedSession = id;
-			if (id && !invitation) void openDestination(id, destination);
+			if (id && !invitation) void openDestination(id, resolvedDestination);
 			else if (id) recordStartup('auth-accepted');
 			else showEmailStep();
 		});
@@ -110,10 +115,13 @@
 		try {
 			if (!(await waitForAuth(current))) return;
 			prepareDestination();
-			if (creatingAccount) await authController.acceptCreateAccountTicket(ticket);
-			else await authController.acceptLoginTicket(ticket);
+			if (creatingAccount) {
+				createdAccountInFlow = true;
+				await authController.acceptCreateAccountTicket(ticket);
+			} else await authController.acceptLoginTicket(ticket);
 		} catch (error) {
 			if (current === generation) {
+				if (!clerk.session) createdAccountInFlow = false;
 				preparation.cancel();
 				authErrorText = authController.getErrorMessage(error);
 			}
@@ -224,7 +232,7 @@
 
 	async function submitCode() {
 		const code = verificationCode.trim();
-		if (!code || isSubmittingCode || opening) return;
+		if (!code || isSubmittingCode || isResendingCode || opening) return;
 
 		const current = generation;
 		isSubmittingCode = true;
@@ -234,9 +242,11 @@
 
 		try {
 			if (!(await waitForAuth(current))) return;
+			if (creatingAccount) createdAccountInFlow = true;
 			await authController.verifyCode(code);
 		} catch (error) {
 			if (current !== generation) return;
+			if (!clerk.session) createdAccountInFlow = false;
 			authErrorText = authController.getErrorMessage(error);
 		} finally {
 			if (current === generation) isSubmittingCode = false;
@@ -244,7 +254,7 @@
 	}
 
 	async function resendCode() {
-		if (isResendingCode || opening) return;
+		if (isResendingCode || isSubmittingCode || opening) return;
 
 		const current = generation;
 		isResendingCode = true;
@@ -253,6 +263,7 @@
 		try {
 			if (!(await waitForAuth(current))) return;
 			await authController.resendCode();
+			if (current === generation) verificationCode = '';
 		} catch (error) {
 			if (current !== generation) return;
 			authErrorText = authController.getErrorMessage(error);
@@ -264,6 +275,7 @@
 	function showEmailStep() {
 		cancelPending();
 		preparation.cancel();
+		createdAccountInFlow = false;
 		verificationCode = '';
 		authErrorText = null;
 		step = 'email';
@@ -310,7 +322,7 @@
 			{#if authErrorText}
 				<p role="alert" class="text-sm leading-5 text-danger">{authErrorText}</p>
 			{/if}
-			<AuthHotkeyButton onclick={() => void openDestination(activeSessionId, entryDestination)}>
+			<AuthHotkeyButton onclick={() => void openDestination(activeSessionId, resolvedDestination)}>
 				Try again
 			</AuthHotkeyButton>
 		</AuthStepFrame>

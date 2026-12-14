@@ -1,8 +1,9 @@
-import { ConvexError, v, type Infer } from 'convex/values';
+import { apiError } from '../platform/lib/apiErrors';
+import { v, type Infer } from 'convex/values';
 import { action, internalAction } from '../_generated/server';
 import { internal } from '../_generated/api';
 import { contractName } from '../../lib/contracts/filename';
-import { composeExport } from '../../lib/server/docx/export/content';
+import { composeExport } from '../../lib/document/export/content';
 import { equivalentTerms, exportHtml } from '../../lib/server/docx/export/html';
 import { quoteSemanticIdentity } from './lib/quoteIdentity';
 import { toAppliedOverlayItems } from '../../lib/playbook/document-overlay';
@@ -39,11 +40,13 @@ export const push = action({
 
 		const html = exportHtml(resolved);
 		if (!html || html.length > 65_536)
-			throw new ConvexError(
+			throw apiError(
+				'PAYLOAD_TOO_LARGE',
 				'This contract exceeds HubSpot’s 65,536-character Terms limit after formatting. Nothing was sent. Contact Dinu support.'
 			);
 		if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(html))
-			throw new ConvexError(
+			throw apiError(
+				'VALIDATION',
 				'This contract contains characters HubSpot cannot render. Nothing was sent. Contact Dinu support.'
 			);
 
@@ -58,7 +61,7 @@ export const push = action({
 		if (commit.kind === 'reused') return commit.summary;
 		await preflightDeal(
 			ctx,
-			{ membershipId: args.membershipId, contractId: args.id },
+			{ membershipId: args.membershipId, contractId: args.contractId },
 			prepared.destination
 		);
 

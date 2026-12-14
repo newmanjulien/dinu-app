@@ -1,4 +1,3 @@
-import { getContext, setContext } from 'svelte';
 import { ImmutableContentStore } from '$lib/document/source/immutable-content';
 import { HelpSession } from '$lib/help/session.svelte';
 import type { SnapshotClient } from '$lib/data/query-once';
@@ -27,13 +26,7 @@ import {
 	type BuyerStartupContent,
 	type BuyerStartupStreams
 } from '../startup';
-import {
-	hasCachedQueryError,
-	holdRetryFeedback,
-	logReadError,
-	waitForQueryEviction
-} from '$lib/data/convex-read-retry';
-import { releaseStartupRouteReads } from '$lib/data/startup/route-reads';
+import { LiveQuery } from '$lib/data/state/live-query.svelte';
 import { afterPaint, DocumentScheduler, type Priority } from '$lib/document/runtime/scheduler';
 import type { PresentationOutcome } from '$lib/workspace/state/presentation.svelte';
 import { recordColdStart } from '$lib/document/runtime/render-perf';
@@ -41,27 +34,27 @@ import { BuyerDownload } from './download.svelte';
 import type { DocumentToolControls } from '$lib/document/components/tools/document-tools';
 
 export type BuyerLinkState = FunctionReturnType<typeof api.buyer.links.currentState>;
-export type BuyerDocumentState = Extract<BuyerLinkState, { kind: 'current' }>;
+export type BuyerDocumentState = Extract<BuyerLinkState, { status: 'current' }>;
 export type BuyerTemplateContent = Infer<typeof buyerTemplateContent>;
 export type BuyerDocumentContent = BuyerDocumentState & {
 	blocks: BuyerTemplateContent['blocks'];
 	rawExplanations: BuyerTemplateContent['explanations'];
 };
 
-type Content = BuyerDocumentContent;
-type Host = typeof import('../components/BuyerDocument.svelte').default;
-type FailureStage =
+export type BuyerFailureStage =
 	'content' | 'code' | 'construction' | 'source' | 'preparation' | 'page-mount' | 'opening';
-const key = Symbol('buyer-contract');
 
-/** One buyer-link shell; each document opening owns its preparation and capabilities. */
-export class BuyerContract {
+/**
+ * Pure buyer document data, cache, LiveQuery access, and scheduler store.
+ * DOM host module loading and paint/Help presentation belong to BuyerContractPage.svelte.
+ */
+export class BuyerDocumentStore {
 	readonly help = new HelpSession();
 	buyerName = $state<string | null>(null);
-	content = $state.raw<Content>();
-	displayed = $state.raw<Content>();
+	content = $state.raw<BuyerDocumentContent>();
+	displayed = $state.raw<BuyerDocumentContent>();
 	private displayOwner?: symbol;
-	bindDisplay(generation: number, content: Content) {
+	bindDisplay(generation: number, content: BuyerDocumentContent) {
 		if (
 			generation !== this.generation ||
 			!this.allowed ||
@@ -78,8 +71,6 @@ export class BuyerContract {
 			}
 		};
 	}
-	Host = $state.raw<Host>();
-	target = $state.raw<HTMLElement>();
 	allowed = $state(false);
 	headerPresented = $state(false);
 	connected = $state(false);
@@ -95,11 +86,8 @@ export class BuyerContract {
 	linkRejected = $state(false);
 	linkSettled = $state(false);
 	retryingLink = $state(false);
-	private stopLink?: () => void;
+	private linkQuery?: LiveQuery<typeof api.buyer.links.currentState>;
 	private linkGeneration = 0;
-	private linkTimer?: ReturnType<typeof setTimeout>;
-	private cancelLinkHold?: () => void;
-	private linkEvictionAbort?: AbortController;
 	private stateListeners = new Set<{
 		accept: (state: BuyerDocumentState) => void;
 		fail: (error: Error) => void;
@@ -128,40 +116,43 @@ export class BuyerContract {
 	private readonly initialGeneration: number;
 	private readonly startupBootstrap: Promise<BuyerStartup | null>;
 	private readonly startupContent: Promise<BuyerStartupContent | null>;
-	private settledStartupContent: BuyerStartupContent | null | undefined;
 	private startupMetadata?: Promise<BuyerReadIdentity | null>;
 	private startupIdentity?: BuyerReadIdentity;
+	private settledStartupContent?: BuyerStartupContent;
 	private latestStateSeq = 0;
-	tools = $state.raw<DocumentToolControls>();
-	private toolsOwner?: symbol;
+	private foregroundTarget?: () => boolean;
 	private lifetime?: AbortController;
 	private opening?: ReadAttempt;
+	private openedAt = 0;
 	private presentation: PresentationOutcome = 'pending';
 	private presentationRevision = 0;
-	private openedAt = 0;
-	private failureStage?: FailureStage;
-	private code?: Promise<Host>;
+	private failureStage?: BuyerFailureStage;
 	private destroyed = false;
+	tools = $state.raw<DocumentToolControls>();
+	private toolsOwner?: symbol;
 
 	constructor(
 		readonly token: string,
-		private client: SnapshotClient,
-		startup: BuyerStartupStreams = {}
+		private readonly client: SnapshotClient,
+		startup?: BuyerStartupStreams
 	) {
 		this.initialGeneration = this.generation;
-		// Observe both original handles immediately, including a content rejection before metadata.
-		this.startupBootstrap = startup.bootstrap?.catch(() => null) ?? Promise.resolve(null);
-		this.startupContent = startup.content?.catch(() => null) ?? Promise.resolve(null);
-		void this.startupContent.then((value) => {
-			this.settledStartupContent = value;
-		});
-		this.download = new BuyerDownload(token, this);
+		this.startupBootstrap = Promise.resolve(startup?.bootstrap ?? null);
+		this.startupContent = Promise.resolve(startup?.content ?? null);
+		void this.startupContent.then(
+			(result) => {
+				if (result && !this.startupRetired && !this.destroyed) this.settledStartupContent = result;
+			},
+			() => {}
+		);
+		this.download = new BuyerDownload(this);
 	}
+
 	get initialPresentationEligible() {
 		return !this.liveLinkObserved && !this.startupRetired && !this.destroyed;
 	}
 	get viewState() {
-		return this.liveLinkObserved || this.linkState?.kind === 'unavailable' || !this.startupRetired
+		return this.liveLinkObserved || this.linkState?.status === 'unavailable' || !this.startupRetired
 			? this.linkState
 			: undefined;
 	}
@@ -202,7 +193,7 @@ export class BuyerContract {
 		try {
 			const bootstrap = await waitForRead(this.startupBootstrap, attempt.signal);
 			if (!bootstrap || !this.startupCurrent()) return null;
-			if (bootstrap.kind === 'unavailable') {
+			if (bootstrap.status === 'unavailable') {
 				this.linkState = bootstrap;
 				this.markStartupRetired();
 				this.setAccess(false);
@@ -220,7 +211,6 @@ export class BuyerContract {
 			for (const listener of [...this.stateListeners]) listener.accept(identity.displayState);
 			return identity;
 		} catch {
-			// Optional missing/timed-out assistance is not proof of revoked token access.
 			return null;
 		} finally {
 			attempt.complete();
@@ -248,7 +238,7 @@ export class BuyerContract {
 				this.startupIdentity !== identity ||
 				identity.token !== this.token ||
 				!sameBuyerReadIdentity(identity, result.identity) ||
-				state?.kind !== 'current' ||
+				state?.status !== 'current' ||
 				state.templateVersionId !== templateVersionId ||
 				!sameFrozenContentIdentity(identity, result.content.identity)
 			)
@@ -259,7 +249,7 @@ export class BuyerContract {
 				!this.startupCurrent() ||
 				this.liveTemplateVersions.has(templateVersionId) ||
 				this.startupIdentity !== identity ||
-				this.viewState?.kind !== 'current' ||
+				this.viewState?.status !== 'current' ||
 				this.viewState.templateVersionId !== templateVersionId
 			)
 				return null;
@@ -309,17 +299,6 @@ export class BuyerContract {
 		signal: AbortSignal
 	) {
 		signal.throwIfAborted();
-		if (
-			!this.allowed ||
-			this.destroyed ||
-			this.linkRejected ||
-			this.viewState?.kind !== 'current' ||
-			this.viewState.templateVersionId !== wire.identity.templateVersionId ||
-			value.templateVersionId !== wire.identity.templateVersionId
-		)
-			return;
-		// Canonical version admission belongs to the settling live/stream branch. A slow
-		// stream digest must not seed memory after the live branch has already rejected.
 		const { blocks: ownedBlocks, ...metadata } = value;
 		this.templateWires.set(
 			value,
@@ -338,116 +317,53 @@ export class BuyerContract {
 		return value;
 	}
 	private observeLink(isRetry = false) {
-		if (this.stopLink || this.destroyed) return;
+		if (this.linkQuery || this.destroyed) return;
 		const generation = ++this.linkGeneration;
-		const startedAt = isRetry ? Date.now() : undefined;
 		const current = () => !this.destroyed && generation === this.linkGeneration;
 		this.retryingLink = isRetry;
 		if (isRetry) {
 			this.linkError = undefined;
 			this.linkSettled = false;
 		}
-		let settledFailure = false;
-		const accept = (state: BuyerLinkState) => {
-			if (!current()) return;
-			this.liveLinkObserved = true;
-			this.markStartupRetired();
-			settledFailure = false;
-			clearTimeout(this.linkTimer);
-			this.linkTimer = undefined;
-			this.cancelLinkHold?.();
-			this.cancelLinkHold = undefined;
-			this.linkState = state;
-			this.linkSettled = true;
-			this.linkError = undefined;
-			this.linkRejected = false;
-			this.retryingLink = false;
-			this.setAccess(state.kind === 'current');
-			if (state.kind === 'current')
-				for (const listener of [...this.stateListeners]) listener.accept(state);
-		};
-		const fail = (error: Error, markRejected = true) => {
-			if (!current()) return;
-			if (markRejected) {
+		const query = (this.linkQuery = new LiveQuery(this.client, api.buyer.links.currentState, {
+			isCurrent: current,
+			onValue: (state) => {
 				this.liveLinkObserved = true;
 				this.markStartupRetired();
-				this.linkState = undefined;
-				this.linkRejected = true;
-				this.setAccess(false);
-			}
-			settledFailure = true;
-			clearTimeout(this.linkTimer);
-			this.linkTimer = undefined;
-			this.cancelLinkHold?.();
-			logReadError('Buyer link query failed.', error);
-			this.cancelLinkHold = holdRetryFeedback(startedAt, () => {
-				if (!current()) return;
-				clearTimeout(this.linkTimer);
-				this.linkTimer = undefined;
+				this.linkState = state;
 				this.linkSettled = true;
-				this.linkError = error;
+				this.linkError = undefined;
+				this.linkRejected = false;
 				this.retryingLink = false;
-			});
-		};
-		const startTimeout = () => {
-			if (!this.linkSettled && !settledFailure && this.linkTimer === undefined)
-				this.linkTimer = setTimeout(() => {
-					if (!current()) return;
-					fail(new Error('We couldn’t check link access. Please try again.'), false);
-				}, 15_000);
-		};
-		// Install the ownership sentinel before SDK callbacks can synchronously deliver data.
-		this.stopLink = () => {};
-		const subscribe = () => {
-			if (!current()) return;
-			try {
-				const subscription = this.client.onUpdate(
-					api.buyer.links.currentState,
-					{ token: this.token },
-					accept,
-					(cause) => fail(cause, true)
-				);
-				if (!current()) {
-					subscription();
-					return;
+				this.setAccess(state.status === 'current');
+				if (state.status === 'current')
+					for (const listener of [...this.stateListeners]) listener.accept(state);
+			},
+			onFailure: (_error, rejected) => {
+				if (rejected) {
+					this.liveLinkObserved = true;
+					this.markStartupRetired();
+					this.linkState = undefined;
+					this.linkRejected = true;
+					this.setAccess(false);
 				}
-				this.stopLink = subscription;
-				const cached = subscription.getCurrentValue?.();
-				if (cached !== undefined) accept(cached);
-				startTimeout();
-			} catch (cause) {
-				fail(cause instanceof Error ? cause : new Error('Link unavailable.'), true);
+			},
+			onErrorCommitted: (error, rejected) => {
+				this.linkSettled = true;
+				this.linkError = rejected
+					? error
+					: new Error('We couldn’t check link access. Please try again.');
+				this.retryingLink = false;
 			}
-		};
-		if (isRetry) releaseStartupRouteReads();
-		if (
-			isRetry &&
-			hasCachedQueryError(this.client, api.buyer.links.currentState, { token: this.token })
-		) {
-			startTimeout();
-			const abort = (this.linkEvictionAbort = new AbortController());
-			void waitForQueryEviction(
-				this.client,
-				api.buyer.links.currentState,
-				{ token: this.token },
-				abort.signal
-			).then(subscribe);
-		} else {
-			subscribe();
-		}
+		}));
+		query.start({ token: this.token }, isRetry);
 	}
 	retryLink() {
 		if (this.retryingLink) return;
 		this.retireStartup();
 		this.linkGeneration++;
-		clearTimeout(this.linkTimer);
-		this.linkTimer = undefined;
-		this.cancelLinkHold?.();
-		this.cancelLinkHold = undefined;
-		this.linkEvictionAbort?.abort();
-		this.linkEvictionAbort = undefined;
-		this.stopLink?.();
-		this.stopLink = undefined;
+		this.linkQuery?.dispose();
+		this.linkQuery = undefined;
 		this.linkError = undefined;
 		this.observeLink(true);
 	}
@@ -461,64 +377,26 @@ export class BuyerContract {
 		};
 	}
 	get foreground() {
-		return Boolean(this.target);
+		return Boolean(this.foregroundTarget);
 	}
 	private createScheduler() {
 		return new DocumentScheduler();
 	}
-	/** Shell speculation shares code only; access still owns every content/render lifetime. */
-	warmCode() {
-		if (this.destroyed) return;
-		void this.loadCode().catch(() => {});
-	}
-	private loadCode(): Promise<Host> {
-		if (!this.code) {
-			const startedAt = performance.now();
-			recordColdStart('buyer-viewer-code-start');
-			const code = import('../components/BuyerDocument.svelte')
-				.then((module) => {
-					if (!this.destroyed) recordColdStart('buyer-viewer-code-ready', startedAt);
-					return module.default;
-				})
-				.catch((error) => {
-					if (this.code === code) this.code = undefined;
-					throw error;
-				});
-			this.code = code;
-		}
-		return this.code;
-	}
 	private loadTemplate(
 		templateVersionId: Id<'templateVersions'>,
-		signal: AbortSignal
+		signal?: AbortSignal
 	): Promise<BuyerTemplateContent> {
-		signal.throwIfAborted();
-		const state = this.viewState;
-		if (
-			!this.allowed ||
-			this.destroyed ||
-			this.linkRejected ||
-			state?.kind !== 'current' ||
-			state.templateVersionId !== templateVersionId
-		)
-			return Promise.reject(new Error('Buyer access is required.'));
-		const storage = (this.disk ??= new BuyerContentStorage());
-		storage.demand();
-		const cached = this.templates.version(templateVersionId)?.content;
-		if (cached) return Promise.resolve(cached);
+		const cached = this.templates.version(templateVersionId);
+		if (cached) return Promise.resolve(cached.content);
 		const existing = this.templateReads.get(templateVersionId);
 		if (existing) return existing;
+		const storage = (this.disk ??= new BuyerContentStorage());
+		storage.demand();
 		const generation = this.generation;
 		const attempt = new ReadAttempt(15_000, signal);
 		this.templateAttempts.add(attempt);
 		const current = () =>
-			this.allowed &&
-			!this.destroyed &&
-			!this.linkRejected &&
-			generation === this.generation &&
-			!attempt.signal.aborted &&
-			this.viewState?.kind === 'current' &&
-			this.viewState.templateVersionId === templateVersionId;
+			!this.destroyed && this.allowed && generation === this.generation && !attempt.signal.aborted;
 		let liveSettled = false;
 		let assisted = false;
 		let readContent: BuyerTemplateContent | undefined;
@@ -621,7 +499,6 @@ export class BuyerContract {
 							if (!accepted) return;
 							const value = this.admitTemplateContent(accepted.content, accepted.wire, signal);
 							if (!value || !current()) return;
-							// Canonical intake is optional too: a malformed disk receipt must recover.
 							return acceptTemplate(value);
 						}
 					: undefined,
@@ -629,7 +506,6 @@ export class BuyerContract {
 			);
 			attempt.signal.throwIfAborted();
 			if (!current()) throw new Error('The buyer document read was retired.');
-			// A streamed winner keeps the original losing authorized read and rejection precedence.
 			if (persisted && !assisted) {
 				fromDisk = true;
 				return persisted;
@@ -646,7 +522,6 @@ export class BuyerContract {
 				if (!current()) return value;
 				if (!fromDisk && this.initialPresentationEligible)
 					this.liveTemplateVersions.add(templateVersionId);
-				// Verify the complete immutable definition, retaining matching streamed prose in place.
 				const accepted = acceptTemplate(value);
 				if (!fromDisk && (!usedSettledStartup || this.liveLinkObserved)) {
 					if (this.rejectedDiskVersion === templateVersionId) this.rejectedDiskVersion = undefined;
@@ -674,7 +549,6 @@ export class BuyerContract {
 			});
 		const streamed = this.readStartupTemplate(templateVersionId, attempt.signal);
 		const read = new Promise<BuyerTemplateContent>((resolve, reject) => {
-			// The owned disk/recovery result settles this branch; a late stream cannot overrule it.
 			void live.then(resolve, reject);
 			void streamed.then((value) => {
 				if (!value || liveSettled || !current() || !this.startupCurrent()) return;
@@ -688,7 +562,6 @@ export class BuyerContract {
 			});
 		});
 		this.templateReads.set(templateVersionId, read);
-		// A streamed success must not remove the losing live read's deadline or cancellation owner.
 		void Promise.allSettled([live, streamed]).then(() => {
 			for (const release of readLeases) release();
 			attempt.complete();
@@ -731,7 +604,6 @@ export class BuyerContract {
 			this.templates.clear();
 			this.sourceReceipts.clear();
 			this.templateReads.clear();
-			this.Host = undefined;
 			this.error = null;
 		} else {
 			this.observeLink();
@@ -742,7 +614,7 @@ export class BuyerContract {
 	private prefetchInitialTemplate() {
 		if (!this.mounted) return;
 		const state = this.viewState;
-		if (!this.allowed || this.linkRejected || state?.kind !== 'current') return;
+		if (!this.allowed || this.linkRejected || state?.status !== 'current') return;
 		const templateVersionId = state.templateVersionId;
 		if (this.templates.version(templateVersionId) || this.templateReads.has(templateVersionId))
 			return;
@@ -754,9 +626,10 @@ export class BuyerContract {
 				attempt.complete();
 			});
 	}
-	attach(target: HTMLElement) {
-		if (this.target && this.target !== target) this.release();
-		this.target = target;
+	/** Foreground page attachment (tracks connected host target without importing DOM host modules). */
+	attachForeground(isConnected: () => boolean) {
+		if (this.foregroundTarget && this.foregroundTarget !== isConnected) this.release();
+		this.foregroundTarget = isConnected;
 		this.scheduler.wake();
 		if (this.allowed && !this.error) {
 			this.beginOpening();
@@ -764,8 +637,8 @@ export class BuyerContract {
 			this.present(this.generation, this.presentation);
 		}
 		return () => {
-			if (this.target !== target) return;
-			this.target = undefined;
+			if (this.foregroundTarget !== isConnected) return;
+			this.foregroundTarget = undefined;
 			this.release();
 		};
 	}
@@ -794,7 +667,7 @@ export class BuyerContract {
 		if (this.foreground && !this.opening) this.beginOpening();
 		if (!this.content) recordColdStart('buyer-content-start');
 		const content = this.content
-			? Promise.resolve(this.content)
+			? Promise.resolve()
 			: new Promise<void>((resolve, reject) => {
 					const onAbort = () => reject(lifetime.signal.reason ?? new Error('Aborted'));
 					lifetime.signal.addEventListener('abort', onAbort, { once: true });
@@ -812,28 +685,11 @@ export class BuyerContract {
 				}).catch(() => {
 					if (this.isCurrent(generation, lifetime)) this.fail(generation, 'content');
 				});
-		const code = this.Host
-			? Promise.resolve(this.Host)
-			: this.loadCode()
-					.then((Host) => {
-						if (this.isCurrent(generation, lifetime)) {
-							this.Host = Host;
-						}
-					})
-					.catch(() => {
-						if (this.isCurrent(generation, lifetime)) this.fail(generation, 'code');
-					});
-		void Promise.all([content, code])
-			.then(() => {
-				if (!this.isCurrent(generation, lifetime) || this.error || !this.content || !this.Host)
-					return;
-				// Header/Help gate the host; profiling and renderer slices retain their own scheduler.
-				this.mountReady = true;
-				recordColdStart('buyer-workspace-admitted', startedAt);
-			})
-			.catch(() => {
-				if (this.isCurrent(generation, lifetime)) this.fail(generation, 'construction');
-			});
+		void content.then(() => {
+			if (!this.isCurrent(generation, lifetime) || this.error || !this.content) return;
+			this.mountReady = true;
+			recordColdStart('buyer-workspace-admitted', startedAt);
+		});
 	}
 	private subscribeState(
 		generation: number,
@@ -881,7 +737,6 @@ export class BuyerContract {
 						!this.foreground
 					)
 						return;
-					// Eviction is optional; delivered live rejection still retires an assisted receipt.
 					if (this.rejectedTemplates.has(template))
 						throw new Error('The buyer document read was retired.');
 					this.acceptDocumentContent(state, template);
@@ -920,7 +775,7 @@ export class BuyerContract {
 		listener = { accept: applyState, fail };
 		this.stateListeners.add(listener);
 		this.observeLink();
-		if (this.viewState?.kind === 'current' && !this.linkRejected) applyState(this.viewState);
+		if (this.viewState?.status === 'current' && !this.linkRejected) applyState(this.viewState);
 		else if (this.linkError) fail(this.linkError);
 	}
 
@@ -945,21 +800,19 @@ export class BuyerContract {
 		if (generation !== this.generation || !this.allowed || this.error) return;
 		const revision = ++this.presentationRevision;
 		this.presentation = outcome;
-		// A completed attempt has no timer. Layout invalidation needs a new bounded attempt,
-		// even if another success notification is still waiting for its paint opportunity.
 		if (outcome === 'pending' && !this.opening && this.foreground) this.beginOpening();
 		if (outcome === 'error') return this.fail(generation, 'preparation');
 		if (outcome !== 'success') return;
 		const attempt = this.opening;
-		const target = this.target;
+		const target = this.foregroundTarget;
 		if (!attempt || !target) return;
 		void afterPaint(attempt.signal)
 			.then(() => {
 				if (
 					this.opening !== attempt ||
 					this.presentationRevision !== revision ||
-					this.target !== target ||
-					!target.isConnected ||
+					this.foregroundTarget !== target ||
+					!target() ||
 					this.presentation !== 'success' ||
 					this.error ||
 					!this.allowed ||
@@ -970,9 +823,9 @@ export class BuyerContract {
 				recordColdStart('buyer-contract-visible', this.openedAt);
 				attempt.complete();
 			})
-			.catch(() => {}); // Only this attempt's owned paint cancellation rejects.
+			.catch(() => {});
 	}
-	fail(generation: number, stage: FailureStage) {
+	fail(generation: number, stage: BuyerFailureStage) {
 		if (!this.allowed || generation !== this.generation || this.error) return;
 		this.tools = undefined;
 		this.failureStage = stage;
@@ -990,8 +843,7 @@ export class BuyerContract {
 	retry() {
 		this.retireStartup();
 		if (!this.allowed) return;
-		const compatible =
-			this.mountReady && this.content && this.Host && this.failureStage === 'opening';
+		const compatible = this.mountReady && this.content && this.failureStage === 'opening';
 		if (compatible) {
 			this.lifetime?.abort();
 			this.lifetime = undefined;
@@ -1028,7 +880,6 @@ export class BuyerContract {
 			this.clearDocumentContent();
 			this.templates.clear();
 			this.sourceReceipts.clear();
-			this.Host = undefined;
 		}
 		this.scheduler.destroy();
 		this.scheduler = this.createScheduler();
@@ -1037,17 +888,10 @@ export class BuyerContract {
 		this.help.destroy();
 		this.destroyed = true;
 		this.linkGeneration++;
-		clearTimeout(this.linkTimer);
-		this.linkTimer = undefined;
-		this.cancelLinkHold?.();
-		this.cancelLinkHold = undefined;
-		this.linkEvictionAbort?.abort();
-		this.linkEvictionAbort = undefined;
 		this.retryingLink = false;
-		this.stopLink?.();
-		this.stopLink = undefined;
+		this.linkQuery?.dispose();
+		this.linkQuery = undefined;
 		this.stateListeners.clear();
-		this.code = undefined;
 		this.allowed = false;
 		this.disk?.close();
 		this.disk = undefined;
@@ -1059,10 +903,6 @@ export class BuyerContract {
 		this.templates.close();
 		this.sourceReceipts.clear();
 		this.templateReads.clear();
-		this.Host = undefined;
-		this.target = undefined;
+		this.foregroundTarget = undefined;
 	}
 }
-
-export const setBuyerContract = (contract: BuyerContract) => setContext(key, contract);
-export const getBuyerContract = () => getContext<BuyerContract>(key);

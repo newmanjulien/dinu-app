@@ -1,6 +1,6 @@
 import { getContext, setContext } from 'svelte';
 import { api } from '../../../convex/_generated/api.js';
-import { useReadQuery } from '../../data/state/read-query.svelte';
+import { useLiveQuery } from '../../data/state/live-query.svelte';
 import { useViewer, useViewerSession } from './viewer-session.svelte';
 
 /** Setup stays live after the first template visit until the source is released. */
@@ -8,7 +8,7 @@ export function createWorkspaceTemplateReads() {
 	const viewer = useViewer();
 	const session = useViewerSession();
 	let opened = $state(false);
-	const status = useReadQuery(
+	const status = useLiveQuery(
 		api.templates.setup.status,
 		() =>
 			opened &&

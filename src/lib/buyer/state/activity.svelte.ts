@@ -1,4 +1,3 @@
-import { getContext, setContext } from 'svelte';
 import {
 	MAX_CLAUSE_BATCH,
 	type BuyerClauseBatchRequest,
@@ -16,7 +15,6 @@ type Session = {
 type QueuedEvent =
 	BuyerOpenOrActiveRequest | ({ kind: 'clause'; token: string; openingId: string } & ClauseEvent);
 type Pending = { body: QueuedEvent; at: number; generation: number };
-const key = Symbol('buyer-activity');
 const MAX_AGE = 120_000;
 const CLAUSE_BATCH_DELAY_MS = 150;
 type ActivityAccount = {
@@ -378,10 +376,4 @@ export class BuyerActivity {
 			index = end;
 		}
 	};
-}
-export function setBuyerActivity() {
-	return setContext(key, new BuyerActivity());
-}
-export function getBuyerActivity() {
-	return getContext<BuyerActivity | undefined>(key);
 }

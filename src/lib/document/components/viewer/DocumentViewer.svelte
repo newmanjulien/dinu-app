@@ -1,7 +1,7 @@
 <script lang="ts">
 	import DiscussionLayer from '$lib/discussions/components/DiscussionLayer.svelte';
 	import { loadComponent } from '$lib/data/state/component-loader.svelte';
-	import type { DiscussionSession } from '$lib/discussions/state/session.svelte';
+	import type { DiscussionStore } from '$lib/discussions/state/discussion-store.svelte';
 	import type { DeepReadonly } from '$lib/utils/immutable';
 
 	import { readableAnnotations } from '$lib/document/annotations/readable-annotations';
@@ -148,7 +148,7 @@
 		discussions
 	}: {
 		reserveReviewGutter?: boolean;
-		discussions?: DiscussionSession;
+		discussions?: DiscussionStore;
 		annotationItems?: readonly import('$lib/playbook/document-overlay').DocumentAnnotationItem[];
 		active?: boolean;
 		foreground?: boolean;
@@ -533,8 +533,10 @@
 	) {
 		const previous = notifiedController === controller ? notifiedRevision : null;
 		if (previous === revision) return;
+		// Progressive page appends and final selectionDocument attachment keep already mounted
+		// PaginatedPage objects identical; only newly mounted or replaced pages need line-map work.
 		const changed =
-			previous && previous.selectionDocument === revision.selectionDocument
+			previous && previous.layoutEpoch === revision.layoutEpoch
 				? revision.pages.filter((page, i) => page !== previous.pages[i]).map((page) => page.number)
 				: revision.pages.map((page) => page.number);
 		for (const page of previous?.pages.slice(revision.pages.length) ?? [])
@@ -548,24 +550,69 @@
 			revision = viewer.mountedDomRevision;
 		if (controller && revision) notifyMountedContent(controller, revision);
 	});
+	// Incremental itemPreload index: preserve annotation positions and eager-page subscription across
+	// progressive page appends instead of rescanning all mounted pages on every appended page.
+	let preloadScope:
+		| {
+				report: NonNullable<ViewerBindings['itemPreload']>;
+				controller: DocumentHighlightController;
+				annotations: typeof displayedAnnotations;
+				commit: NonNullable<typeof pageElementsSnapshot>;
+				navigation: boolean;
+				projection: DocumentAnnotationProjection | undefined;
+				byPage: Map<number, Set<string>>;
+				indexedPages: Set<number>;
+				eagerPages: ReadonlySet<number>;
+				previous: string[] | undefined;
+				positions: Map<string, number>;
+				release: () => void;
+		  }
+		| undefined;
 	$effect(() => {
 		const report = itemPreload,
 			controller = highlights,
 			annotations = displayedAnnotations,
 			commit = pageElementsSnapshot,
-			navigation = navigationCapable;
-		void mountedPages;
-		void annotationProjection;
+			navigation = navigationCapable,
+			projection = annotationProjection;
+		const mounted = mountedPages;
 		if (
 			!active ||
 			!report ||
 			!controller ||
 			!commit ||
 			commit.source.sourceIndex !== source.compiled?.index
-		)
+		) {
+			preloadScope?.release();
+			preloadScope = undefined;
 			return;
+		}
 		let cancelled = false;
-		let release: (() => void) | undefined;
+		const publish = (scope: NonNullable<typeof preloadScope>) => {
+			const ids = [
+				...new Set(
+					[...scope.eagerPages]
+						.sort((a, b) => a - b)
+						.flatMap((page) => [...(scope.byPage.get(page) ?? [])])
+				)
+			];
+			if (
+				scope.previous &&
+				ids.length === scope.previous.length &&
+				ids.every((id, i) => id === scope.previous![i])
+			)
+				return;
+			scope.previous = ids;
+			scope.report(ids);
+		};
+		const sameBase =
+			preloadScope &&
+			preloadScope.report === report &&
+			preloadScope.controller === controller &&
+			preloadScope.annotations === annotations &&
+			preloadScope.commit === commit &&
+			preloadScope.navigation === navigation &&
+			preloadScope.projection === projection;
 		// Both projected text owners and Svelte boundary/grouped controls commit before this tick.
 		void tick().then(() => {
 			if (
@@ -576,9 +623,62 @@
 				displayedAnnotations !== annotations ||
 				pageElementsSnapshot !== commit ||
 				commit.source.sourceIndex !== source.compiled?.index ||
-				navigationCapable !== navigation
+				navigationCapable !== navigation ||
+				annotationProjection !== projection
 			)
 				return;
+			const mountedSet = new Set(mounted.map((page) => page.number));
+			let scope = sameBase ? preloadScope : undefined;
+			let targetPages: Set<number>;
+			if (scope) {
+				targetPages = new Set<number>();
+				for (const num of scope.indexedPages) {
+					if (!mountedSet.has(num)) {
+						scope.indexedPages.delete(num);
+						scope.byPage.delete(num);
+					}
+				}
+				for (const num of mountedSet) {
+					if (!scope.indexedPages.has(num)) targetPages.add(num);
+				}
+				if (!targetPages.size) {
+					publish(scope);
+					return;
+				}
+			} else {
+				preloadScope?.release();
+				const positions = new Map<string, number>();
+				for (const item of annotations) {
+					if (item.itemId.startsWith('pending:')) continue;
+					for (const annotation of item.annotations) {
+						try {
+							positions.set(
+								annotation.id,
+								targetPosition(commit.source.sourceIndex, annotation.target)
+							);
+						} catch (error) {
+							if (error instanceof PlaybookValidationError) continue;
+							throw error;
+						}
+					}
+				}
+				targetPages = mountedSet;
+				scope = {
+					report,
+					controller,
+					annotations,
+					commit,
+					navigation,
+					projection,
+					byPage: new Map(),
+					indexedPages: new Set(),
+					eagerPages: new Set(),
+					previous: undefined,
+					positions,
+					release: () => {}
+				};
+				preloadScope = scope;
+			}
 			const occurrences: {
 				page: number;
 				position: number;
@@ -588,18 +688,13 @@
 			for (const item of annotations) {
 				if (item.itemId.startsWith('pending:')) continue;
 				for (const annotation of item.annotations) {
-					let position: number;
-					try {
-						position = targetPosition(commit.source.sourceIndex, annotation.target);
-					} catch (error) {
-						if (error instanceof PlaybookValidationError) continue;
-						throw error;
-					}
+					const position = scope.positions.get(annotation.id);
+					if (position === undefined) continue;
 					for (const owner of annotationRegistry.forAnnotation(annotation.id)) {
 						if (!owner.isConnected) continue;
 						const page = owner.closest<HTMLElement>('.document-page');
 						const number = Number(page?.dataset.pageNumber ?? owner.dataset.pageNumber);
-						if (!Number.isInteger(number) || number < 1) continue;
+						if (!Number.isInteger(number) || number < 1 || !targetPages.has(number)) continue;
 						occurrences.push({
 							page: number,
 							position,
@@ -616,31 +711,31 @@
 					(a.annotationId < b.annotationId ? -1 : a.annotationId > b.annotationId ? 1 : 0) ||
 					(a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)
 			);
-			const byPage = new Map<number, Set<string>>();
+			for (const num of targetPages) scope.indexedPages.add(num);
 			for (const occurrence of occurrences) {
-				let ids = byPage.get(occurrence.page);
-				if (!ids) byPage.set(occurrence.page, (ids = new Set()));
+				let ids = scope.byPage.get(occurrence.page);
+				if (!ids) scope.byPage.set(occurrence.page, (ids = new Set()));
 				ids.add(occurrence.itemId);
 			}
-			let previous: string[] | undefined;
-			// Subscribe after the complete map exists; the controller replays its current pages.
-			release = controller.subscribeEagerPages((pages) => {
-				if (cancelled) return;
-				const ids = [
-					...new Set(
-						[...pages].sort((a, b) => a - b).flatMap((page) => [...(byPage.get(page) ?? [])])
-					)
-				];
-				if (previous && ids.length === previous.length && ids.every((id, i) => id === previous![i]))
-					return;
-				previous = ids;
-				report(ids);
-			});
+			if (sameBase) {
+				publish(scope);
+			} else {
+				const currentScope = scope;
+				// Subscribe after the initial map exists; the controller replays its current pages.
+				currentScope.release = controller.subscribeEagerPages((pages) => {
+					if (preloadScope !== currentScope) return;
+					currentScope.eagerPages = pages;
+					publish(currentScope);
+				});
+			}
 		});
 		return () => {
 			cancelled = true;
-			release?.();
 		};
+	});
+	onDestroy(() => {
+		preloadScope?.release();
+		preloadScope = undefined;
 	});
 	const authoringRanges = new Map<
 		SourceTarget,
@@ -2014,7 +2109,7 @@
 			These applied concessions conflict with current contract changes. Remove an alternative to
 			continue.
 			{#each requestedModel.conflicts as conflict}
-				{@const item = source.items?.find((item) => item._id === conflict.itemId)}
+				{@const item = source.items?.find((item) => item.id === conflict.itemId)}
 				{@const concession = item?.concessions.find(
 					(concession) => concession.id === conflict.concession.id
 				)}

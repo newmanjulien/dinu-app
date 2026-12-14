@@ -18,7 +18,7 @@ describe('route and editing lifetimes', () => {
 			expect(editor.definitionsReady).toBe(true);
 			const input = editor.documentInput;
 			expect(input.kind).toBe('records');
-			expect(input.items?.data?.map((item) => item._id)).toEqual(['item-a']);
+			expect(input.items?.data?.map((item) => item.id)).toEqual(['item-a']);
 			for (let i = 0; i < 5; i++) {
 				expect(editor.definitionsReady).toBe(true);
 				expect(editor.documentInput).toBe(input);

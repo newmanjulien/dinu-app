@@ -1,4 +1,4 @@
-/** Download a server-generated file; keep the browser URL only for this click. */
+/** Trigger a browser file download; keep the object URL only for this click. */
 export function downloadWord(blob: Blob, filename: string): void {
 	const url = URL.createObjectURL(blob);
 	const anchor = document.createElement('a');

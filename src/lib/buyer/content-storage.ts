@@ -8,7 +8,7 @@ import {
 	isValidSourceOffset,
 	isNonBlankText
 } from '$lib/playbook/item-content-predicates';
-import type { BuyerTemplateContent } from './state/contract.svelte';
+import type { BuyerTemplateContent } from './state/document-store.svelte';
 
 export const BUYER_CONTENT_COUNT = 24;
 export const BUYER_CONTENT_BYTES = 32 * 1024 * 1024;

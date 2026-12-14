@@ -1,3 +1,4 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { ConvexError, v } from 'convex/values';
 import { internal } from '../_generated/api';
 import {
@@ -126,12 +127,12 @@ async function operationOutcome(
 	if (prior) return receiptOutcome(ctx, prior.result, access);
 	const target = await credentialConnection(ctx, args.expectedConnectionId);
 	if (target && target.companyId !== access.companyId)
-		throw new ConvexError('HubSpot changed. Reload before linking a deal.');
+		throw apiError('CONFLICT', 'HubSpot changed. Reload before linking a deal.');
 	if (
 		args.contractId &&
 		!accessibleContract(await ctx.db.get('contracts', args.contractId), access)
 	)
-		throw new ConvexError('This contract was deleted.');
+		throw apiError('NOT_FOUND', 'This contract was deleted.');
 	const retired = !target || target.status === 'retiring';
 	if (!retired) return null;
 	await remember(ctx, access.companyId, key, inputs, retiredReceipt);
@@ -150,7 +151,7 @@ export const prepare = internalMutation({
 		if (outcome) return outcome;
 		const connection = await attachCredentials(ctx, await installation(ctx, access.companyId));
 		if (!connection || connection.status !== 'connected')
-			throw new ConvexError('HubSpot is not connected.');
+			throw apiError('VALIDATION', 'HubSpot is not connected.');
 		return { status: 'ready' as const, connection };
 	}
 });
@@ -169,7 +170,7 @@ export const commit = internalMutation({
 		const prior = await operationOutcome(ctx, args, access);
 		if (prior) return prior;
 		if (args.expectedConnectionId !== args.connectionId)
-			throw new ConvexError('HubSpot changed. Reload before linking a deal.');
+			throw apiError('CONFLICT', 'HubSpot changed. Reload before linking a deal.');
 		const connection = await credentialConnection(ctx, args.connectionId);
 		if (
 			!connection ||
@@ -177,12 +178,12 @@ export const commit = internalMutation({
 			connection.status !== 'connected' ||
 			connection.generation !== args.credentialGeneration
 		)
-			throw new ConvexError('HubSpot changed. Try again.');
+			throw apiError('CONFLICT', 'HubSpot changed. Try again.');
 		const current = args.contractId
 			? await accessibleContractState(ctx, args.contractId, access)
 			: null;
 		if (args.contractId) {
-			if (!current) throw new ConvexError('This contract was deleted.');
+			if (!current) throw apiError('NOT_FOUND', 'This contract was deleted.');
 			if (current.hubspot) {
 				const sameInstallation =
 					current.hubspot.connectionId === connection._id &&
@@ -191,12 +192,12 @@ export const commit = internalMutation({
 					(sameInstallation && current.hubspot.availability !== 'unavailable') ||
 					current.hubspot.generation !== args.expectedGeneration
 				)
-					throw new ConvexError('This HubSpot link changed. Reload before trying again.');
+					throw apiError('CONFLICT', 'This HubSpot link changed. Reload before trying again.');
 			} else if (args.expectedGeneration !== null) {
-				throw new ConvexError('This HubSpot link changed. Reload before trying again.');
+				throw apiError('CONFLICT', 'This HubSpot link changed. Reload before trying again.');
 			}
 		} else if (args.expectedGeneration !== undefined) {
-			throw new ConvexError('Invalid HubSpot creation request.');
+			throw apiError('VALIDATION', 'Invalid HubSpot creation request.');
 		}
 		if (
 			await hasOtherHubspotAssociation(
@@ -251,7 +252,7 @@ export const link = action({
 		try {
 			const connection = await connectionToken(ctx, previous.connection);
 			if (args.expectedConnectionId !== connection._id)
-				throw new ConvexError('HubSpot changed. Reload before linking a deal.');
+				throw apiError('CONFLICT', 'HubSpot changed. Reload before linking a deal.');
 			const deal = await resolveDeal(ctx, connection, args.dealId);
 			const outcome = await ctx.runMutation(internal.hubspot.deals.commit, {
 				...args,
@@ -272,7 +273,6 @@ export const link = action({
 /** Live local ownership, separate from the cached provider metadata. */
 export const eligibility = query({
 	args: {
-		membershipId: v.id('memberships'),
 		dealIds: v.array(v.string()),
 		accountId: v.string(),
 		installedAt: v.number(),
@@ -289,18 +289,18 @@ export const eligibility = query({
 		v.null()
 	),
 	handler: async (ctx, args) => {
-		const access = await requireMembership(ctx, args.membershipId);
+		const access = await requireMembership(ctx);
 		if (
 			args.dealIds.length > 13 ||
 			args.dealIds.some((id) => !id.trim() || id.length > 200) ||
 			args.requestIdentity.length > 2000
 		)
-			throw new ConvexError('Invalid HubSpot eligibility request.');
+			throw apiError('VALIDATION', 'Invalid HubSpot eligibility request.');
 		if (
 			args.contractId &&
 			!accessibleContract(await ctx.db.get('contracts', args.contractId), access)
 		)
-			throw new ConvexError('This contract was deleted.');
+			throw apiError('NOT_FOUND', 'This contract was deleted.');
 		const connection = await attachCredentials(ctx, await installation(ctx, access.companyId));
 		if (
 			!connection ||
@@ -339,7 +339,8 @@ export const pageEligibility = internalQuery({
 	returns: v.array(v.string()),
 	handler: async (ctx, args) => {
 		const access = await requireMembership(ctx, args.membershipId);
-		if (args.dealIds.length > DEAL_PAGE_SIZE) throw new ConvexError('Invalid HubSpot deal page.');
+		if (args.dealIds.length > DEAL_PAGE_SIZE)
+			throw apiError('VALIDATION', 'Invalid HubSpot deal page.');
 		const connection = await installation(ctx, access.companyId);
 		if (
 			!connection ||
@@ -347,7 +348,7 @@ export const pageEligibility = internalQuery({
 			connection.status !== 'connected' ||
 			!hubspotConfigured()
 		)
-			throw new ConvexError('HubSpot changed. Reload before choosing a deal.');
+			throw apiError('CONFLICT', 'HubSpot changed. Reload before choosing a deal.');
 		const occupied = await Promise.all(
 			args.dealIds.map((dealId) =>
 				hasOtherHubspotAssociation(ctx, access.companyId, { connectionId: connection._id, dealId })
@@ -380,12 +381,12 @@ export const list = action({
 	}> => {
 		const search = args.search.trim().slice(0, 200);
 		if (args.cursor !== undefined && (search || args.cursor.length > 2048))
-			throw new ConvexError('Invalid HubSpot browse cursor.');
+			throw apiError('VALIDATION', 'Invalid HubSpot browse cursor.');
 		const initial = await ctx.runQuery(internal.hubspot.connections.forMember, {
 			membershipId: args.membershipId
 		});
 		if (initial._id !== args.expectedConnectionId)
-			throw new ConvexError('HubSpot changed. Reload before choosing a deal.');
+			throw apiError('CONFLICT', 'HubSpot changed. Reload before choosing a deal.');
 		await requireRateLimit(
 			ctx,
 			'hubspotDealRead',
@@ -441,7 +442,7 @@ export const list = action({
 			const next = decodeNextCursor(page);
 			if (browsing && next !== null) {
 				if (cursors.has(next))
-					throw new ConvexError('HubSpot couldn’t load the next deals. Try again.');
+					throw apiError('VALIDATION', 'HubSpot couldn’t load the next deals. Try again.');
 				cursors.add(next);
 			}
 			const linked: string[] = await ctx.runQuery(internal.hubspot.deals.pageEligibility, {
@@ -474,7 +475,7 @@ export const checkTarget = internalQuery({
 	handler: async (ctx, args) => {
 		const access = await requireMembership(ctx, args.membershipId);
 		const contract = await accessibleContractState(ctx, args.contractId, access);
-		if (!contract) throw new ConvexError('This contract was deleted.');
+		if (!contract) throw apiError('NOT_FOUND', 'This contract was deleted.');
 		const connection = await attachCredentials(ctx, await installation(ctx, access.companyId));
 		if (
 			!contract.hubspot ||
@@ -522,13 +523,13 @@ export const unavailable = internalMutation({
 export const check = action({
 	args: { membershipId: v.id('memberships'), contractId: v.id('contracts') },
 	returns: v.object({
-		outcome: v.union(v.literal('available'), v.literal('unavailable'), v.literal('indeterminate')),
+		status: v.union(v.literal('available'), v.literal('unavailable'), v.literal('indeterminate')),
 		generation: v.optional(v.number())
 	}),
 	handler: async (
 		ctx,
 		args
-	): Promise<{ outcome: 'available' | 'unavailable' | 'indeterminate'; generation?: number }> => {
+	): Promise<{ status: 'available' | 'unavailable' | 'indeterminate'; generation?: number }> => {
 		const target = await ctx.runQuery(internal.hubspot.deals.checkTarget, args);
 		if (target)
 			await requireRateLimit(

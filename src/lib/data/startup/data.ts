@@ -8,7 +8,7 @@ export type StartupIdentity = {
 	sessionId: string;
 	userId: string;
 };
-export type StartupData = FunctionReturnType<typeof api.accounts.accounts.homeBootstrap> &
+export type StartupData = FunctionReturnType<typeof api.platform.startup.homeBootstrap> &
 	StartupIdentity;
 const key = Symbol('startup-data');
 export const setStartupData = (read: () => StartupData | null) => setContext(key, read);
@@ -43,14 +43,14 @@ export const useStartupPreview = () =>
 	getContext<() => StartupData | null>(previewKey) ?? (() => null);
 
 export type StartupHome = NonNullable<
-	FunctionReturnType<typeof api.accounts.accounts.homeBootstrap>['home']
+	FunctionReturnType<typeof api.platform.startup.homeBootstrap>['home']
 > &
 	StartupIdentity;
 const homeKey = Symbol('startup-home');
 export const setStartupHome = (read: () => StartupHome | null) => setContext(homeKey, read);
 
 export type StartupSetup = NonNullable<
-	FunctionReturnType<typeof api.accounts.accounts.homeBootstrap>['setup']
+	FunctionReturnType<typeof api.platform.startup.homeBootstrap>['setup']
 > &
 	StartupIdentity;
 

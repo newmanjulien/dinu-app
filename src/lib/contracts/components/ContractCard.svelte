@@ -6,7 +6,7 @@
 	import { workBlockMessage } from '$lib/contracts/work-policy';
 	import type { ClassValue } from 'clsx';
 	import Avatar from '$lib/ui/Avatar.svelte';
-	import type { SaveStatus } from '$lib/contracts/state/editors.svelte';
+	import type { SaveStatus } from '$lib/contracts/state/contract-session.svelte';
 	import type { SavedContractCard } from '$lib/contracts/card';
 	import type { Action } from 'svelte/action';
 	let {
@@ -42,7 +42,7 @@
 					: null;
 		return !buyerLinkToken && metadataCurrent && workBlock ? workBlockMessage(workBlock) : null;
 	});
-	const date = $derived(formatCardDate(contract._creationTime));
+	const date = $derived(formatCardDate(contract.createdAt));
 	let hovered = false;
 	let focused = false;
 </script>
@@ -55,8 +55,8 @@
 	]}
 >
 	<a
-		href={`/contracts/${contract._id}`}
-		data-contract-destination={contract._id}
+		href={`/contracts/${contract.id}`}
+		data-contract-destination={contract.id}
 		data-sveltekit-preload-data="off"
 		onmouseenter={() => {
 			hovered = true;
@@ -105,13 +105,13 @@
 		</div>
 		{#if status}<p class="text-xs text-ink-muted" role="status">{status}</p>{/if}
 		<p class="text-xs text-ink-muted">
-			Created <time datetime={new Date(contract._creationTime).toISOString()}>{date}</time>
+			Created <time datetime={new Date(contract.createdAt).toISOString()}>{date}</time>
 		</p>
 	</a>
 	<div class="absolute top-[9px] right-[11px] z-10 inline-flex items-center gap-1">
-		<CopyBuyerLink id={contract._id} token={buyerLinkToken} {actions} {previewAuthority} {reason} />
+		<CopyBuyerLink id={contract.id} token={buyerLinkToken} {actions} {previewAuthority} {reason} />
 		{#if hasActivity}
-			<LinkActivity id={contract._id} {actions} />
+			<LinkActivity id={contract.id} {actions} />
 		{/if}
 	</div>
 </article>

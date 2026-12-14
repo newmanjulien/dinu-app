@@ -1,5 +1,5 @@
 import { ReadAttempt, waitForRead } from '../attempt';
-import { holdRetryFeedback, logReadError } from '../convex-read-retry';
+import { holdRetryFeedback, logReadError } from './eviction';
 import { untrack } from 'svelte';
 
 /**

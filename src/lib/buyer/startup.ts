@@ -5,7 +5,7 @@ import { canonicalJson } from '$lib/utils/canonical-json';
 
 export type BuyerPageContext = Extract<
 	FunctionReturnType<typeof api.buyer.links.pageContext>,
-	{ kind: 'current' }
+	{ status: 'current' }
 >;
 export type BuyerStartup = FunctionReturnType<typeof api.buyer.links.routeBootstrap>;
 export type BuyerReadIdentity = NonNullable<
@@ -26,7 +26,7 @@ export function sameBuyerDisplayState(
 	actual: BuyerReadIdentity['displayState']
 ) {
 	return (
-		expected.kind === actual.kind &&
+		expected.status === actual.status &&
 		expected.companyName === actual.companyName &&
 		expected.buyerName === actual.buyerName &&
 		expected.buyerRefreshable === actual.buyerRefreshable &&

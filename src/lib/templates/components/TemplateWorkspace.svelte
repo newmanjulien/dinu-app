@@ -26,8 +26,11 @@
 		type DocumentSourceInput
 	} from '$lib/document/runtime/source.svelte';
 	import type { AuthoringOutcome } from '$lib/playbook/state/authoring-controller.svelte';
-	import { getTemplateAuthoringSession } from '$lib/playbook/state/template-authoring-session.svelte';
-	import { getDocumentResources } from '$lib/document/runtime/resources.svelte';
+	import { getPlaybookStore } from '$lib/playbook/state/playbook-store.svelte';
+	import {
+		getDocumentResources,
+		type ViewerBindings
+	} from '$lib/document/runtime/resources.svelte';
 	import DocumentViewerSlot from '$lib/document/components/viewer/DocumentViewerSlot.svelte';
 	import SourceSelectionToolbar from '$lib/document/components/tools/SourceSelectionToolbar.svelte';
 	import BoxDismissal from '$lib/playbook/components/BoxDismissal.svelte';
@@ -58,8 +61,8 @@
 	const runtime = getWorkspaceRuntime();
 	const accountViewer = useViewer();
 	const canManageTemplate = $derived(accountViewer().permissions.manageTemplate);
-	const repAuthoring = getTemplateAuthoringSession('rep');
-	const buyerAuthoring = getTemplateAuthoringSession('buyer');
+	const repAuthoring = getPlaybookStore('rep');
+	const buyerAuthoring = getPlaybookStore('buyer');
 	repAuthoring.installController(AuthoringController);
 	buyerAuthoring.installController(AuthoringController);
 	// Controller construction mutates its session; keep it outside reactive derived evaluation.
@@ -361,18 +364,46 @@
 				? draft.concessions.find((concession) => concession.id === authoring.previewConcessionId)
 				: undefined)
 	);
-	const previewChanges = $derived(
+	const rawPreviewChanges = $derived(
 		previewConcession
-			? immutable(
-					semanticConcession(previewConcession).changes.filter((change) =>
-						change.replacement.some(
-							(atom) =>
-								atom.kind === 'reference' || (atom.kind === 'text' && Boolean(atom.text.trim()))
-						)
+			? semanticConcession(previewConcession).changes.filter((change) =>
+					change.replacement.some(
+						(atom) =>
+							atom.kind === 'reference' || (atom.kind === 'text' && Boolean(atom.text.trim()))
 					)
 				)
 			: EMPTY_PREVIEW_CHANGES
 	);
+	const PREVIEW_DEBOUNCE_MS = 120;
+	let previewChanges = $state.raw<typeof EMPTY_PREVIEW_CHANGES>(EMPTY_PREVIEW_CHANGES);
+	let lastPreviewOwner:
+		{ id: string; composing: boolean; targets: readonly SourceTarget[] } | undefined;
+	$effect(() => {
+		const concession = previewConcession;
+		const composing = Boolean(concession && concession === authoring.concessionComposer);
+		const nextChanges = rawPreviewChanges;
+		if (!concession || !nextChanges.length) {
+			lastPreviewOwner = undefined;
+			previewChanges = EMPTY_PREVIEW_CHANGES;
+			return;
+		}
+		const targets = nextChanges.map((change) => change.target);
+		const sameStructuralEdit =
+			composing &&
+			lastPreviewOwner?.composing &&
+			lastPreviewOwner.id === concession.id &&
+			lastPreviewOwner.targets.length === targets.length &&
+			lastPreviewOwner.targets.every((target, i) => sameSourceTarget(target, targets[i]));
+		lastPreviewOwner = { id: concession.id, composing, targets };
+		if (!sameStructuralEdit) {
+			previewChanges = immutable(nextChanges);
+			return;
+		}
+		const timer = setTimeout(() => {
+			previewChanges = immutable(nextChanges);
+		}, PREVIEW_DEBOUNCE_MS);
+		return () => clearTimeout(timer);
+	});
 	function isSelectedInsertionBoundary(range: SourceTarget) {
 		const index = viewer.displayedSnapshot?.source.sourceIndex;
 		if (!index) return false;
@@ -618,7 +649,112 @@
 		}
 		if (!authoring.leave(true)) navigation.cancel();
 	});
+	const EMPTY_CONCESSIONS = Object.freeze({});
+	const EMPTY_RANGES: readonly SourceTarget[] = Object.freeze([]);
+	const dismissBackground = () => dismiss(false);
+	const viewerBindings: ViewerBindings = {
+		get active() {
+			return available && renderMatches;
+		},
+		get annotationLabel() {
+			return buyerTemplate ? 'explanation' : 'instructions';
+		},
+		get annotationsVisible() {
+			return projectionMatches;
+		},
+		onPresentation: (outcome) => {
+			viewerPresentation = outcome;
+		},
+		get prepare() {
+			return !runtime.paused && source.renderReady;
+		},
+		get itemPreload() {
+			return itemPreload;
+		},
+		get interactive() {
+			return available && projectionMatches;
+		},
+		get hasPanel() {
+			return Boolean(entry || pendingPanel);
+		},
+		get followScroll() {
+			return locationPicking;
+		},
+		panelContent,
+		get selectedAnnotationId() {
+			return pendingPanel?.annotationId ?? (entry ? authoring.selectedAnnotationId : undefined);
+		},
+		get selectionRequest() {
+			return projectionMatches ? authoringSession.selectionRequest : null;
+		},
+		get selectedRanges() {
+			return projectionMatches && authoringSession.entryMatchesSource
+				? authoringHighlightRanges
+				: EMPTY_RANGES;
+		},
+		get previewChanges() {
+			return projectionMatches && authoringSession.entryMatchesSource
+				? previewChanges
+				: EMPTY_PREVIEW_CHANGES;
+		},
+		selectedConcessions: EMPTY_CONCESSIONS,
+		onRemoveConcession: () => authoring.clearPreview(),
+		get panelTarget() {
+			return projectionMatches && authoringSession.entryMatchesSource
+				? (pendingPanel?.target ?? authoring.panelTarget)
+				: undefined;
+		},
+		get picking() {
+			return locationPicking;
+		},
+		get sourceSelectionEnabled() {
+			return sourceSelectionEnabled;
+		},
+		get allowBoundarySelection() {
+			return !buyerTemplate;
+		},
+		allowPlaybookNavigation: true,
+		get playbookNavigationReady() {
+			return projectionMatches;
+		},
+		onSelect: selectItem,
+		get onDocumentBackground() {
+			return locationPicking ? undefined : dismissBackground;
+		}
+	};
 </script>
+
+{#snippet panelContent()}
+	{#if source.renderSource && (pendingPanel || entry)}
+		<DocumentPanelCard label={copy.editorLabel} viewportScrollable={locationPicking}>
+			<DocumentPanelBody>
+				{#if pendingPanel}
+					<div aria-busy={!pendingPanel.error} aria-label={copy.loading} class="grid gap-3">
+						<h2 class="text-sm font-medium">{copy.editingTitle}</h2>
+						{#if pendingPanel.body}<PlaybookReadBody item={pendingPanel.body} />{/if}
+					</div>
+					<div class="flex justify-end gap-2">
+						<Button variant="secondary" onclick={() => dismiss(true)}>Close</Button>
+						{#if pendingPanel.error}<Button
+								disabled={authoringSession.retryingReads}
+								onclick={() => authoringSession.retryReads()}
+								>{authoringSession.retryingReads ? 'Trying again…' : 'Try again'}</Button
+							>{/if}
+					</div>
+				{:else if entry}
+					<PlaybookEditor
+						bind:this={editor}
+						controller={authoring}
+						animateContent={animateEditorContent}
+						onCancel={() => dismiss(true)}
+						onPrimary={() => runEditorAction(() => authoring.primary())}
+						onDelete={remove}
+					/>
+				{/if}
+			</DocumentPanelBody>
+		</DocumentPanelCard>
+	{/if}
+{/snippet}
 
 {#if confirmation}
 	<ConfirmModal
@@ -722,76 +858,11 @@
 				class="template-selection-enabled [--document-section-bottom-padding:48px] [--workspace-loading-inset:calc(var(--spacing)*16+var(--mobile-utility-rail-height))] min-[1000px]:[--workspace-loading-inset:calc(var(--spacing)*27)]"
 				aria-label="Template editor"
 			>
-				{#snippet panelContent()}
-					{#if source.renderSource && (pendingPanel || entry)}
-						<DocumentPanelCard label={copy.editorLabel} viewportScrollable={locationPicking}>
-							<DocumentPanelBody>
-								{#if pendingPanel}
-									<div aria-busy={!pendingPanel.error} aria-label={copy.loading} class="grid gap-3">
-										<h2 class="text-sm font-medium">{copy.editingTitle}</h2>
-										{#if pendingPanel.body}<PlaybookReadBody item={pendingPanel.body} />{/if}
-									</div>
-									<div class="flex justify-end gap-2">
-										<Button variant="secondary" onclick={() => dismiss(true)}>Close</Button>
-										{#if pendingPanel.error}<Button
-												disabled={authoringSession.retryingReads}
-												onclick={() => authoringSession.retryReads()}
-												>{authoringSession.retryingReads ? 'Trying again…' : 'Try again'}</Button
-											>{/if}
-									</div>
-								{:else if entry}
-									<PlaybookEditor
-										bind:this={editor}
-										controller={authoring}
-										animateContent={animateEditorContent}
-										onCancel={() => dismiss(true)}
-										onPrimary={() => runEditorAction(() => authoring.primary())}
-										onDelete={remove}
-									/>
-								{/if}
-							</DocumentPanelBody>
-						</DocumentPanelCard>
-					{/if}
-				{/snippet}
 				{#if authoring.feedback}<p class="mx-auto max-w-3xl px-6 text-sm text-danger" role="status">
 						{authoring.feedback}
 					</p>{/if}
 				<div class="w-full">
-					<DocumentViewerSlot
-						{attachment}
-						entry={resource}
-						active={available && renderMatches}
-						annotationLabel={buyerTemplate ? 'explanation' : 'instructions'}
-						annotationsVisible={projectionMatches}
-						onPresentation={(outcome) => (viewerPresentation = outcome)}
-						prepare={!runtime.paused && source.renderReady}
-						{itemPreload}
-						interactive={available && projectionMatches}
-						hasPanel={Boolean(entry || pendingPanel)}
-						followScroll={locationPicking}
-						{panelContent}
-						selectedAnnotationId={pendingPanel?.annotationId ??
-							(entry ? authoring.selectedAnnotationId : undefined)}
-						selectionRequest={projectionMatches ? authoringSession.selectionRequest : null}
-						selectedRanges={projectionMatches && authoringSession.entryMatchesSource
-							? authoringHighlightRanges
-							: []}
-						previewChanges={projectionMatches && authoringSession.entryMatchesSource
-							? previewChanges
-							: EMPTY_PREVIEW_CHANGES}
-						selectedConcessions={{}}
-						onRemoveConcession={() => authoring.clearPreview()}
-						panelTarget={projectionMatches && authoringSession.entryMatchesSource
-							? (pendingPanel?.target ?? authoring.panelTarget)
-							: undefined}
-						picking={locationPicking}
-						{sourceSelectionEnabled}
-						allowBoundarySelection={!buyerTemplate}
-						allowPlaybookNavigation={true}
-						playbookNavigationReady={projectionMatches}
-						onSelect={selectItem}
-						onDocumentBackground={locationPicking ? undefined : () => dismiss(false)}
-					/>
+					<DocumentViewerSlot {attachment} entry={resource} bindings={viewerBindings} />
 				</div>
 			</main>
 		</InteractionInputScope>

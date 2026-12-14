@@ -14,8 +14,8 @@
 
 <div aria-label="Document surface">
 	{#each source.structuralItems ?? [] as item}
-		<button onclick={() => onSelect(item._id, documentAnnotations(item)[0].id)}
-			>Open {item._id}</button
+		<button onclick={() => onSelect(item.id, documentAnnotations(item)[0].id)}
+			>Open {item.id}</button
 		>
 	{/each}
 </div>

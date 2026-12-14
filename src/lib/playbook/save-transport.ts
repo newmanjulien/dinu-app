@@ -4,7 +4,7 @@ import { semanticTemplateItem } from './content';
 import type { ConvexClient } from 'convex/browser';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import { ConvexError } from 'convex/values';
-import { convexErrorMessage } from '../data/convex-error';
+import { apiErrorMessage } from '../data/convex-error';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 
@@ -43,7 +43,7 @@ export const convexSaveTransport =
 			return result;
 		} catch (error) {
 			if (error instanceof ConvexError) {
-				const message = convexErrorMessage(error, '');
+				const message = apiErrorMessage(error, '');
 				if (message) return { status: 'rejected', message };
 			}
 			throw error;

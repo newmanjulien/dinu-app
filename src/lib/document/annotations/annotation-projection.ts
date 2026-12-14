@@ -361,11 +361,10 @@ export class DocumentAnnotationProjection {
 		if (this.snapshot === snapshot && this.domRevision?.id === revision.id && !rebindPages.size)
 			return new Set<number>();
 		const previous = this.snapshot;
-		const oldRevision = this.domRevision;
+		// Progressive page appends and selectionDocument attachment keep existing page tokens intact.
 		const rebuildAll =
 			previous?.source.sourceIndex !== snapshot.source.sourceIndex ||
-			previous?.view !== snapshot.view ||
-			oldRevision?.selectionDocument !== revision.selectionDocument;
+			previous?.view !== snapshot.view;
 		this.snapshot = snapshot;
 		this.domRevision = revision;
 		for (const [page, layer] of this.layers)
@@ -401,8 +400,7 @@ export class DocumentAnnotationProjection {
 				!rebuildAll &&
 				!rebindPages.has(page.number) &&
 				cached?.page === page &&
-				cached.element === element &&
-				oldRevision?.pages.includes(page)
+				cached.element === element
 			)
 				continue;
 			dirtyPages.add(page.number);

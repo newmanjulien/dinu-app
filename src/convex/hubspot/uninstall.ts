@@ -1,5 +1,6 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { vOnCompleteArgs, type WorkId } from '@convex-dev/workpool';
-import { ConvexError, v, type Infer } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import { internal } from '../_generated/api';
 import { internalAction, internalMutation, mutation } from '../_generated/server';
 import { availableCompany, requirePermission } from '../accounts/lib/auth';
@@ -29,7 +30,7 @@ export const uninstall = mutation({
 		const connection = await ctx.db.get('hubspotConnections', args.connectionId);
 		if (connection) {
 			if (connection.companyId !== access.companyId)
-				throw new ConvexError('This HubSpot connection changed. Reload to see its status.');
+				throw apiError('CONFLICT', 'This HubSpot connection changed. Reload to see its status.');
 			return retireInstallation(ctx, connection, access.profile._id);
 		}
 		const previous = await ctx.db
@@ -37,7 +38,7 @@ export const uninstall = mutation({
 			.withIndex('by_connectionId', (q) => q.eq('connectionId', args.connectionId))
 			.unique();
 		if (previous?.companyId === access.companyId) return previous._id;
-		throw new ConvexError('This HubSpot connection changed. Reload to see its status.');
+		throw apiError('CONFLICT', 'This HubSpot connection changed. Reload to see its status.');
 	}
 });
 
@@ -411,7 +412,7 @@ export const reconcile = internalMutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		if (!args.evidence.trim() || args.evidence.length > 2000)
-			throw new ConvexError('Provide an evidence reference.');
+			throw apiError('VALIDATION', 'Provide an evidence reference.');
 		const operation = await ctx.db.get('hubspotRemovals', args.id);
 		if (
 			!operation ||
@@ -419,7 +420,7 @@ export const reconcile = internalMutation({
 			operation.provider !== 'unknown' ||
 			(operation.dispatchedAt ?? 0) + PROVIDER_LEASE > Date.now()
 		)
-			throw new ConvexError('This removal is not ready for reconciliation.');
+			throw apiError('UNAVAILABLE', 'This removal is not ready for reconciliation.');
 		const changes = {
 			provider: 'confirmed' as const,
 			diagnostic: `Operator verified removal: ${args.evidence}`

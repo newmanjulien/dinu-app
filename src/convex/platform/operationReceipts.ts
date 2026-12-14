@@ -1,3 +1,4 @@
+import { apiError } from './lib/apiErrors';
 import { ConvexError, v } from 'convex/values';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
@@ -40,7 +41,7 @@ export async function receipt(ctx: QueryCtx, key: string, inputs: string) {
 		.withIndex('by_key', (q) => q.eq('key', key))
 		.unique();
 	if (row && row.inputs !== inputs)
-		throw new ConvexError('This operation was already used with different inputs.');
+		throw apiError('OPERATION_INVALID', 'This operation was already used with different inputs.');
 	return row;
 }
 

@@ -37,8 +37,8 @@ export function validPlaybookItem(value: unknown, companyId: string) {
 	return (
 		object(value) &&
 		value.companyId === companyId &&
-		text(value._id) &&
-		finite(value._creationTime) &&
+		text(value.id) &&
+		finite(value.createdAt) &&
 		natural(value.contentRevision) &&
 		object(value.trigger) &&
 		text(value.trigger.id) &&

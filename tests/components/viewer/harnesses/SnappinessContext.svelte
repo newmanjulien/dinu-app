@@ -25,9 +25,9 @@
 		type StartupData
 	} from '../../../../src/lib/data/startup/data';
 	import {
-		setTemplateAuthoringSession,
-		type TemplateAuthoringSession
-	} from '../../../../src/lib/playbook/state/template-authoring-session.svelte';
+		setPlaybookStore,
+		type PlaybookStore
+	} from '../../../../src/lib/playbook/state/playbook-store.svelte';
 	import {
 		setDocumentResources,
 		type DocumentResources
@@ -69,8 +69,8 @@
 		children
 	}: {
 		state: CsmState;
-		authoring?: TemplateAuthoringSession;
-		buyerAuthoring?: TemplateAuthoringSession;
+		authoring?: PlaybookStore;
+		buyerAuthoring?: PlaybookStore;
 		resources?: DocumentResources;
 		workspace?: DocumentWorkspace;
 		startup?: StartupData | null;
@@ -211,7 +211,7 @@
 				if (!available()) return;
 				return operation({
 					client,
-					get editors(): import('../../../../src/lib/contracts/state/editors.svelte').ContractEditors {
+					get editors(): import('../../../../src/lib/contracts/state/contract-store.svelte').ContractStore {
 						throw new Error('No editor actions are installed in this fixture.');
 					}
 				});
@@ -252,8 +252,8 @@
 	onDestroy(() => feedback.destroy());
 	setStartupHome(() => startupHome ?? null);
 	untrack(() => {
-		if (authoring) setTemplateAuthoringSession(authoring, 'rep');
-		if (buyerAuthoring) setTemplateAuthoringSession(buyerAuthoring, 'buyer');
+		if (authoring) setPlaybookStore(authoring, 'rep');
+		if (buyerAuthoring) setPlaybookStore(buyerAuthoring, 'buyer');
 		if (resources) {
 			setDocumentResources(resources);
 			setDocumentLayoutProfiles(resources.profiles);

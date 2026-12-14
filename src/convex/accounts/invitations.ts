@@ -1,5 +1,6 @@
+import { apiError, apiErrorMessage } from '../platform/lib/apiErrors';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { ConvexError, v, type Infer } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import {
@@ -123,12 +124,18 @@ export const accept = mutation({
 		const { identity, profile } = await requireAccount(ctx);
 		const invitation = await ctx.db.get('invitations', args.invitationId);
 		if (!invitation || invitation.normalizedEmail !== emailAddress(identity.email))
-			throw new ConvexError('Log in with the email address this invitation was sent to.');
+			throw apiError(
+				'UNAUTHENTICATED',
+				'Log in with the email address this invitation was sent to.'
+			);
 		if (
 			args.deliveryGeneration !== undefined &&
 			args.deliveryGeneration !== invitation.deliveryGeneration
 		)
-			throw new ConvexError('This invitation was replaced. Open the latest invitation email.');
+			throw apiError(
+				'VALIDATION',
+				'This invitation was replaced. Open the latest invitation email.'
+			);
 		const membership = await membershipForProfile(ctx, profile._id);
 		await requireCompany(ctx, invitation.companyId);
 		if (
@@ -138,11 +145,15 @@ export const accept = mutation({
 		)
 			return membership._id;
 		if (invitation.status !== 'pending' || invitation.expiresAt <= Date.now())
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'This invitation has expired or was revoked. Ask a colleague for a new invitation.'
 			);
 		if (membership)
-			throw new ConvexError('Leave your current company before accepting this invitation.');
+			throw apiError(
+				'PRECONDITION',
+				'Leave your current company before accepting this invitation.'
+			);
 		const id = await ctx.db.insert('memberships', {
 			companyId: invitation.companyId,
 			profileId: profile._id,
@@ -163,7 +174,7 @@ export const revoke = mutation({
 		const access = await requirePermission(ctx, 'manageMembers', args.membershipId);
 		const invitation = await ctx.db.get('invitations', args.invitationId);
 		if (!invitation || invitation.companyId !== access.companyId)
-			throw new ConvexError('This invitation is unavailable.');
+			throw apiError('UNAVAILABLE', 'This invitation is unavailable.');
 		await revokeInvitation(ctx, invitation);
 		return null;
 	}
@@ -196,17 +207,17 @@ export const prepareDelivery = internalMutation({
 			args.inlineDeadline <= Date.now() ||
 			args.inlineDeadline > Date.now() + INLINE_DEADLINE
 		)
-			throw new ConvexError('Invitation sending timed out. Please try again.');
+			throw apiError('VALIDATION', 'Invitation sending timed out. Please try again.');
 		const profiles = await ctx.db
 			.query('profiles')
 			.withIndex('by_email', (q) => q.eq('email', email))
 			.take(101);
-		if (profiles.length > 100) throw new ConvexError('Unable to verify this email address.');
+		if (profiles.length > 100) throw apiError('VALIDATION', 'Unable to verify this email address.');
 		const memberships = await Promise.all(
 			profiles.map((profile) => membershipForProfile(ctx, profile._id))
 		);
 		if (memberships.some((member) => member?.companyId === access.companyId))
-			throw new ConvexError('This colleague already belongs to your company.');
+			throw apiError('CONFLICT', 'This colleague already belongs to your company.');
 		const pending = await ctx.db
 			.query('invitations')
 			.withIndex('by_companyId_and_normalizedEmail_and_status', (q) =>
@@ -226,7 +237,7 @@ export const prepareDelivery = internalMutation({
 			existing?.deliveryStatus === 'sending' &&
 			existing.deliveryStartedAt > Date.now() - STUCK_SEND_DELAY
 		)
-			throw new ConvexError('An invitation is already being sent. Please wait.');
+			throw apiError('CONFLICT', 'An invitation is already being sent. Please wait.');
 		if (
 			existing &&
 			!args.resend &&
@@ -307,7 +318,7 @@ export const send = action({
 	returns: v.array(invitationDelivery),
 	handler: async (ctx, args): Promise<InvitationDelivery[]> => {
 		if (!args.emails.length || args.emails.length > 50)
-			throw new ConvexError('Enter up to 50 valid email addresses.');
+			throw apiError('VALIDATION', 'Enter up to 50 valid email addresses.');
 		const emails = [...new Set(args.emails.map(emailAddress))];
 		const companyId: Id<'companies'> = await ctx.runQuery(
 			internal.accounts.invitations.authorizeSend,
@@ -323,7 +334,7 @@ export const send = action({
 		try {
 			config = configuration('invitation');
 		} catch {
-			throw new ConvexError('Email is unavailable.');
+			throw apiError('UNAVAILABLE', 'Email is unavailable.');
 		}
 		const deadline = Date.now() + INLINE_DEADLINE;
 		const controller = new AbortController();
@@ -393,7 +404,7 @@ export const send = action({
 			} catch (cause) {
 				return {
 					email,
-					error: cause instanceof ConvexError ? String(cause.data) : 'Unable to send invitations.'
+					error: apiErrorMessage(cause, 'Unable to send invitations.')
 				};
 			}
 		}
@@ -517,7 +528,10 @@ export const resolve = query({
 		const membership = await membershipForProfile(ctx, profile._id);
 		const sameCompany = membership?.companyId === invitation.companyId;
 		if (invitation.status === 'accepted')
-			return { status: sameCompany ? ('already-member' as const) : ('accepted' as const), companyName };
+			return {
+				status: sameCompany ? ('already-member' as const) : ('accepted' as const),
+				companyName
+			};
 		if (invitation.status === 'expired') return { status: 'expired' as const, companyName };
 		if (membership)
 			return {

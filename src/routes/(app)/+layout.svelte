@@ -1,9 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { env } from '$env/dynamic/public';
-	import AuthBridge from '$lib/auth/components/AuthBridge.svelte';
-	import AccountSession from '$lib/auth/components/AccountSession.svelte';
-	import StartupDataProvider from '$lib/data/components/StartupDataProvider.svelte';
+	import AppSessionProvider from '$lib/auth/components/AppSessionProvider.svelte';
 	import ClerkSessionProvider from '$lib/auth/components/ClerkSessionProvider.svelte';
 	import { setStartupPreparation } from '$lib/data/startup/preparation';
 
@@ -14,11 +12,7 @@
 
 {#if env.PUBLIC_CLERK_PUBLISHABLE_KEY && env.PUBLIC_CONVEX_URL}
 	<ClerkSessionProvider publishableKey={env.PUBLIC_CLERK_PUBLISHABLE_KEY}>
-		<AuthBridge
-			><StartupDataProvider
-				><AccountSession>{@render children()}</AccountSession></StartupDataProvider
-			></AuthBridge
-		>
+		<AppSessionProvider>{@render children()}</AppSessionProvider>
 	</ClerkSessionProvider>
 {:else}
 	<main class="grid min-h-dvh place-content-center bg-white p-8 text-center">

@@ -1,10 +1,11 @@
 import { untrack } from 'svelte';
 import type { ConvexClient } from 'convex/browser';
-import { ConvexError, type Infer } from 'convex/values';
+import { ConvexError } from 'convex/values';
 import { api } from '../../../convex/_generated/api';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { ReadAttempt, waitForRead } from '../../data/attempt';
-import { convexErrorMessage } from '$lib/data/convex-error';
+import { apiErrorMessage } from '$lib/data/convex-error';
+import { LiveQuery } from '$lib/data/state/live-query.svelte';
 import { validDiscussionText } from '../limits';
 import {
 	earliestPendingCreationAt,
@@ -14,103 +15,75 @@ import {
 	recordConfirmedWrite,
 	type ConfirmedDiscussionWrite
 } from '../reconcile';
+import {
+	isDefiniteDiscussionError,
+	postBuyerDiscussion,
+	sendDiscussionWrite,
+	type ScopedDiscussionAccess
+} from '../transport';
+import {
+	DiscussionComposer,
+	type ActiveComposer,
+	type CreateComposerState,
+	type EditComposerState,
+	type ReplyComposerState
+} from './composer.svelte';
 import { DiscussionReads } from './reads.svelte';
-import { DiscussionReadState } from './read-state.svelte';
 import type {
 	DiscussionAccess,
 	DiscussionAnchor,
 	DiscussionCommand,
+	DiscussionList,
 	DiscussionMessage,
 	DiscussionThread,
 	DiscussionWriteResult,
 	PublicAuthor
 } from '../validators';
 
+export type {
+	ActiveComposer,
+	CreateComposerState,
+	EditComposerState,
+	ReplyComposerState
+} from './composer.svelte';
 export type { DiscussionAccess, DiscussionMessage, DiscussionThread } from '../validators';
 export type DiscussionAuthor = PublicAuthor;
 
-export type DiscussionSessionOptions = {
+export type DiscussionStoreOptions = {
 	policy?: () => { readOnly: boolean; generation?: number };
 	buyerName?: () => string | null;
 	missingSellerName?: () => boolean;
 	sessionToken?: (signal: AbortSignal) => Promise<string | null>;
 };
 
-export type CreateComposerState = {
-	kind: 'create';
-	anchor: DiscussionAnchor;
-	contentRevision: number;
-	operationId: string;
-	text: string;
-	busy: boolean;
-	awaitingConfirmation: boolean;
-	error: string | null;
-};
-
-export type ReplyComposerState = {
-	kind: 'reply';
-	threadId: Id<'discussionThreads'>;
-	operationId: string;
-	text: string;
-	busy: boolean;
-	awaitingConfirmation: boolean;
-	error: string | null;
-};
-
-export type EditComposerState = {
-	kind: 'edit';
-	messageId: Id<'discussionMessages'>;
-	threadId: Id<'discussionThreads'>;
-	expected: number;
-	operationId: string;
-	text: string;
-	busy: boolean;
-	awaitingConfirmation: boolean;
-	error: string | null;
-};
-
-export type ActiveComposer = CreateComposerState | ReplyComposerState | EditComposerState;
-
 export type DeleteMessageResult =
 	| { status: 'ignored' }
 	| { status: 'deleted' }
 	| { status: 'error'; message: string; definite: boolean };
 
-class DiscussionRequestError extends Error {
-	constructor(
-		message: string,
-		readonly status?: number
-	) {
-		super(message);
-	}
-}
-
-function isDefiniteDiscussionError(error: unknown) {
-	if (error instanceof ConvexError) return true;
-	if (error instanceof DiscussionRequestError && error.status !== undefined) {
-		return (
-			error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429
-		);
-	}
-	return false;
-}
-
-const UNCERTAIN_WRITE_MESSAGE =
-	'Couldn’t confirm this message. Retry to check whether it was saved before editing.';
 const CONFIRMED_CREATE_TTL_MS = 10_000;
 
-/** Single-audience discussion session: buyer sessions use HTTP ingress; seller sessions use Convex directly. */
-export class DiscussionSession {
+/**
+ * Single-audience discussion store combining LiveQuery (with D01 immediate withdrawal),
+ * DiscussionComposer, DiscussionReads, and audience-scoped transport.
+ */
+export class DiscussionStore {
 	readonly reads = new DiscussionReads();
-	activeComposer = $state<ActiveComposer | null>(null);
+	readonly composerState = new DiscussionComposer();
 	deletingMessageId = $state<Id<'discussionMessages'> | null>(null);
 
-	readonly feed: DiscussionReadState;
+	private snapshot = $state.raw<DiscussionList>();
+	authorized = $state(false);
+	loading = $state(false);
+	private feedRetrying = $state(false);
+	private feedError = $state<string | null>(null);
+
 	readonly policy: () => { readOnly: boolean; generation?: number };
 	readonly buyerName: () => string | null;
 	readonly missingSellerName: () => boolean;
 	private readonly sessionToken?: (signal: AbortSignal) => Promise<string | null>;
-	private stopAccess: () => void;
+	private readonly live: LiveQuery<typeof api.discussions.discussions.list>;
+	private readonly readAccess: DiscussionAccess;
 	private releaseEffects: () => void;
 
 	private viewerIdentity = $state.raw<DiscussionAuthor>();
@@ -135,27 +108,41 @@ export class DiscussionSession {
 
 	constructor(
 		readonly client: ConvexClient,
-		readonly access:
-			| Extract<DiscussionAccess, { kind: 'buyer' }>
-			| (Extract<DiscussionAccess, { kind: 'seller' }> & { membershipId: Id<'memberships'> }),
+		readonly access: ScopedDiscussionAccess,
 		readonly contentRevision: () => number,
-		options: DiscussionSessionOptions = {}
+		options: DiscussionStoreOptions = {}
 	) {
 		this.policy = options.policy ?? (() => ({ readOnly: false }));
 		this.buyerName = options.buyerName ?? (() => null);
 		this.missingSellerName = options.missingSellerName ?? (() => false);
 		this.sessionToken = options.sessionToken;
-		this.feed = new DiscussionReadState(
-			client,
-			access.kind === 'seller' ? { kind: 'seller', id: access.id } : access
-		);
-		this.stopAccess = this.feed.onAccess(
-			() => {
+		this.readAccess = access.kind === 'seller' ? { kind: 'seller', id: access.id } : access;
+		this.live = new LiveQuery(client, api.discussions.discussions.list, {
+			withdrawOnTimeout: true,
+			isCurrent: () => this.alive && this.active,
+			onValue: (snapshot) => {
+				this.snapshot = snapshot;
+				this.loading = false;
+				this.feedRetrying = false;
+				this.feedError = null;
+				this.authorized = true;
 				this.bootstrapViewer();
 				this.pruneConfirmedWrites();
 			},
-			() => this.resetAfterDeauthorize()
-		);
+			onFailure: () => {
+				// D01: Withdraw thread visibility, composer, and pending writes immediately before the 350 ms hold.
+				this.snapshot = undefined;
+				this.authorized = false;
+				this.resetAfterDeauthorize();
+			},
+			onErrorCommitted: (cause, rejected) => {
+				this.loading = false;
+				this.feedRetrying = false;
+				this.feedError = rejected
+					? apiErrorMessage(cause, 'Comments are unavailable.')
+					: 'Comments are unavailable. Please try again.';
+			}
+		});
 		this.releaseEffects = $effect.root(() => {
 			let lastReadOnly: boolean | undefined;
 			$effect(() => {
@@ -172,7 +159,7 @@ export class DiscussionSession {
 						if (lastReadOnly === false) {
 							this.attempt?.abort();
 							this.attempt = undefined;
-							this.activeComposer = null;
+							this.composerState.reset();
 							this.deletingMessageId = null;
 							if (this.selectedThread === 'composer') this.selectedThread = null;
 						}
@@ -185,6 +172,9 @@ export class DiscussionSession {
 		});
 	}
 
+	get activeComposer(): ActiveComposer | null {
+		return this.composerState.active;
+	}
 	get isSeller() {
 		return this.access.kind === 'seller';
 	}
@@ -203,19 +193,16 @@ export class DiscussionSession {
 	}
 
 	private get baseThreads() {
-		return this.feed.threads;
+		return this.authorized ? (this.snapshot?.threads ?? []) : [];
+	}
+	private get feedViewer() {
+		return this.authorized ? (this.snapshot?.viewer ?? null) : null;
 	}
 	get threads() {
 		return this.reconciledThreads;
 	}
-	get authorized() {
-		return this.feed.authorized;
-	}
-	get loading() {
-		return this.feed.loading;
-	}
 	get viewer() {
-		const viewer = this.isSeller ? (this.feed.viewer ?? undefined) : this.viewerIdentity;
+		const viewer = this.isSeller ? (this.feedViewer ?? undefined) : this.viewerIdentity;
 		return viewer?.buyer ? { ...viewer, name: this.buyerName() || 'Buyer' } : viewer;
 	}
 	get readOnly() {
@@ -225,55 +212,35 @@ export class DiscussionSession {
 		return this.readOnly ? undefined : this.viewer?.key;
 	}
 	get composer(): CreateComposerState | null {
-		return !this.readOnly && this.authorized && this.activeComposer?.kind === 'create'
-			? this.activeComposer
-			: null;
+		return this.composerState.create(this.readOnly, this.authorized);
 	}
 	get replyingTo(): Id<'discussionThreads'> | null {
-		return !this.readOnly && this.activeComposer?.kind === 'reply'
-			? this.activeComposer.threadId
-			: null;
+		return this.composerState.replyingTo(this.readOnly);
 	}
 	get editingMessage(): Id<'discussionMessages'> | null {
-		return !this.readOnly && this.activeComposer?.kind === 'edit'
-			? this.activeComposer.messageId
-			: null;
+		return this.composerState.editingMessage(this.readOnly);
 	}
 	get hasVisibleRail() {
-		return Boolean(this.feed.pendingFirstPage || this.threads.length || this.composer);
+		return Boolean((this.loading && !this.authorized) || this.threads.length || this.composer);
 	}
 	get error() {
-		return (!this.readOnly && this.viewerError) || this.feed.error || null;
+		return (!this.readOnly && this.viewerError) || this.feedError || null;
 	}
 	get selected() {
 		return this.readOnly && this.selectedThread === 'composer' ? null : this.selectedThread;
 	}
 	set selected(id: string | null) {
 		if (this.readOnly && id === 'composer') return;
-		if (
-			this.selectedThread !== id &&
-			!this.activeComposer?.busy &&
-			!this.activeComposer?.awaitingConfirmation
-		) {
-			if (this.activeComposer?.kind === 'create' && id !== 'composer') this.activeComposer = null;
-			else if (this.activeComposer?.kind === 'reply' && this.activeComposer.threadId !== id)
-				this.activeComposer = null;
-			else if (this.activeComposer?.kind === 'edit' && this.activeComposer.threadId !== id)
-				this.activeComposer = null;
-		}
+		if (this.selectedThread !== id) this.composerState.onSelectionChange(id);
 		this.selectedThread = id;
 	}
 
 	replyComposer(id: Id<'discussionThreads'>): ReplyComposerState | undefined {
-		return this.activeComposer?.kind === 'reply' && this.activeComposer.threadId === id
-			? this.activeComposer
-			: undefined;
+		return this.composerState.replyFor(id);
 	}
 
 	editComposer(id: Id<'discussionMessages'>): EditComposerState | undefined {
-		return this.activeComposer?.kind === 'edit' && this.activeComposer.messageId === id
-			? this.activeComposer
-			: undefined;
+		return this.composerState.editFor(id);
 	}
 
 	isDeleting(id: Id<'discussionMessages'>) {
@@ -306,7 +273,7 @@ export class DiscussionSession {
 			if (connected) {
 				this.confirmed = pruneConfirmedWrites(
 					this.confirmed,
-					this.feed.threads,
+					this.baseThreads,
 					Date.now() - CONFIRMED_CREATE_TTL_MS
 				);
 				this.syncConfirmedExpireTimer();
@@ -319,7 +286,7 @@ export class DiscussionSession {
 	private recordConfirmed(write: ConfirmedDiscussionWrite) {
 		this.confirmed = pruneConfirmedWrites(
 			recordConfirmedWrite(this.confirmed, write),
-			this.feed.threads
+			this.baseThreads
 		);
 		this.syncConfirmedExpireTimer();
 	}
@@ -327,10 +294,27 @@ export class DiscussionSession {
 	private pruneConfirmedWrites() {
 		this.confirmed = pruneConfirmedWrites(
 			this.confirmed,
-			this.feed.threads,
+			this.baseThreads,
 			Date.now() - CONFIRMED_CREATE_TTL_MS
 		);
 		this.syncConfirmedExpireTimer();
+	}
+
+	private startFeed(isRetry = false) {
+		this.snapshot = undefined;
+		this.authorized = false;
+		this.loading = true;
+		this.feedRetrying = isRetry;
+		this.feedError = null;
+		this.live.start({ access: this.readAccess }, isRetry);
+	}
+
+	private stopFeed() {
+		this.live.stop();
+		this.snapshot = undefined;
+		this.authorized = false;
+		this.loading = false;
+		this.feedRetrying = false;
 	}
 
 	setActive(active: boolean) {
@@ -338,20 +322,20 @@ export class DiscussionSession {
 		this.active = active;
 		this.activityGeneration++;
 		if (!active) {
-			this.feed.setActive(false);
+			this.stopFeed();
 			this.attempt?.abort();
 			this.attempt = undefined;
 			this.viewerLoad?.attempt.abort();
 			this.viewerLoad = undefined;
 			this.reads.configure();
-			this.activeComposer = null;
+			this.composerState.reset();
 			this.deletingMessageId = null;
 			this.selectedThread = null;
 			this.viewerBootstrapped = false;
 			this.clearConfirmed();
 			return;
 		}
-		this.feed.setActive(true);
+		this.startFeed(false);
 		if (this.authorized) this.bootstrapViewer();
 	}
 
@@ -365,7 +349,7 @@ export class DiscussionSession {
 		this.viewerIdentity = undefined;
 		this.viewerError = null;
 		this.viewerBootstrapped = false;
-		this.activeComposer = null;
+		this.composerState.reset();
 		this.selectedThread = null;
 		this.deletingMessageId = null;
 		this.clearConfirmed();
@@ -374,7 +358,7 @@ export class DiscussionSession {
 	retry() {
 		if (!this.active) return;
 		if (!this.readOnly && this.viewerError) void this.loadViewer();
-		this.feed.retry();
+		if (!this.feedRetrying && (this.feedError || !this.authorized)) this.startFeed(true);
 	}
 
 	captureWriteAccess() {
@@ -389,177 +373,39 @@ export class DiscussionSession {
 			policyGeneration === this.policy().generation;
 	}
 
-	private requireWriteAccess(current: () => boolean) {
-		if (!current()) throw new Error('The discussion view changed. Reopen it and try again.');
-	}
-
 	closeEditors() {
-		if (
-			this.activeComposer &&
-			this.activeComposer.kind !== 'create' &&
-			!this.activeComposer.busy &&
-			!this.activeComposer.awaitingConfirmation
-		)
-			this.activeComposer = null;
+		this.composerState.closeEditors();
 	}
-
 	collapseReply(threadId: Id<'discussionThreads'>) {
-		if (
-			this.activeComposer?.kind === 'reply' &&
-			this.activeComposer.threadId === threadId &&
-			!this.activeComposer.busy &&
-			!this.activeComposer.awaitingConfirmation
-		)
-			this.activeComposer = null;
+		this.composerState.collapseReply(threadId);
 	}
-
 	collapseEdit(messageId: Id<'discussionMessages'>) {
-		if (
-			this.activeComposer?.kind === 'edit' &&
-			this.activeComposer.messageId === messageId &&
-			!this.activeComposer.busy &&
-			!this.activeComposer.awaitingConfirmation
-		)
-			this.activeComposer = null;
+		this.composerState.collapseEdit(messageId);
 	}
-
 	collapseCreate() {
-		if (
-			this.activeComposer?.kind === 'create' &&
-			!this.activeComposer.busy &&
-			!this.activeComposer.awaitingConfirmation
-		) {
-			this.activeComposer = null;
-			if (this.selectedThread === 'composer') this.selectedThread = null;
-		}
+		if (this.composerState.collapseCreate() && this.selectedThread === 'composer')
+			this.selectedThread = null;
 	}
 
 	openReply(threadId: Id<'discussionThreads'>) {
-		if (this.readOnly || this.activeComposer?.busy || this.activeComposer?.awaitingConfirmation)
-			return;
+		if (!this.composerState.openReply(threadId, this.readOnly)) return;
 		this.selectedThread = threadId;
-		if (this.activeComposer?.kind === 'reply' && this.activeComposer.threadId === threadId) return;
-		this.activeComposer = {
-			kind: 'reply',
-			threadId,
-			operationId: crypto.randomUUID(),
-			text: '',
-			busy: false,
-			awaitingConfirmation: false,
-			error: null
-		};
 		if (!this.viewer) void this.loadViewer();
 	}
 
 	openEdit(message: DiscussionMessage, threadId: Id<'discussionThreads'>) {
-		if (this.readOnly || this.activeComposer?.busy || this.activeComposer?.awaitingConfirmation)
-			return;
+		if (!this.composerState.openEdit(message, threadId, this.readOnly)) return;
 		this.selectedThread = threadId;
-		if (this.activeComposer?.kind === 'edit' && this.activeComposer.messageId === message.id)
-			return;
-		this.activeComposer = {
-			kind: 'edit',
-			messageId: message.id,
-			threadId,
-			expected: message.revision,
-			operationId: crypto.randomUUID(),
-			text: message.text,
-			busy: false,
-			awaitingConfirmation: false,
-			error: null
-		};
 	}
 
 	begin(anchor: DiscussionAnchor) {
-		if (this.readOnly || this.activeComposer?.busy || this.activeComposer?.awaitingConfirmation)
-			return;
-		if (this.activeComposer?.kind === 'create') {
-			const sameTarget =
-				this.activeComposer.contentRevision === this.contentRevision() &&
-				JSON.stringify(this.activeComposer.anchor) === JSON.stringify(anchor);
-			if (sameTarget) {
-				this.selectedThread = 'composer';
-				if (!this.viewer) void this.loadViewer();
-				return;
-			}
-		}
-		this.activeComposer = {
-			kind: 'create',
-			anchor,
-			contentRevision: this.contentRevision(),
-			operationId: crypto.randomUUID(),
-			text: '',
-			busy: false,
-			awaitingConfirmation: false,
-			error: null
-		};
+		if (!this.composerState.beginCreate(anchor, this.contentRevision(), this.readOnly)) return;
 		this.selectedThread = 'composer';
 		if (!this.viewer) void this.loadViewer();
 	}
 
 	updateComposerText(text: string) {
-		const composer = this.activeComposer;
-		if (this.readOnly || !composer || composer.busy || composer.awaitingConfirmation) return;
-		if (composer.text !== text) {
-			composer.text = text;
-			composer.operationId = crypto.randomUUID();
-		}
-		composer.error = null;
-	}
-
-	private async buyerRequest(
-		path: '/api/buyer/discussions' | '/api/buyer/discussions/viewer',
-		body: unknown,
-		signal: AbortSignal,
-		canDispatch: () => boolean
-	) {
-		try {
-			this.requireWriteAccess(canDispatch);
-			let token: string | null = null;
-			if (this.sessionToken) {
-				try {
-					token = await this.sessionToken(signal);
-				} catch {
-					token = null;
-				}
-			}
-			signal.throwIfAborted();
-			this.requireWriteAccess(canDispatch);
-			const response = await fetch(path, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					...(token ? { Authorization: `Bearer ${token}` } : {})
-				},
-				credentials: 'same-origin',
-				cache: 'no-store',
-				body: JSON.stringify(body),
-				signal
-			});
-			const result: unknown = await response.json().catch(() => null);
-			if (!response.ok)
-				throw Object.assign(
-					new Error(
-						result &&
-							typeof result === 'object' &&
-							'message' in result &&
-							typeof result.message === 'string'
-							? result.message
-							: 'We couldn’t save this message. Try again.'
-					),
-					{ status: response.status }
-				);
-			if (!result || typeof result !== 'object')
-				throw new Error('We couldn’t save this message. Try again.');
-			return result;
-		} catch (error) {
-			throw new DiscussionRequestError(
-				error instanceof Error ? error.message : 'We couldn’t save this message. Try again.',
-				error instanceof Error && 'status' in error && typeof error.status === 'number'
-					? error.status
-					: undefined
-			);
-		}
+		this.composerState.updateText(text, this.readOnly);
 	}
 
 	async loadViewer() {
@@ -576,11 +422,12 @@ export class DiscussionSession {
 				if (!load || load.generation !== generation) {
 					const loadAttempt = new ReadAttempt(15_000);
 					promise = (
-						this.buyerRequest(
+						postBuyerDiscussion(
 							'/api/buyer/discussions/viewer',
 							{ token },
 							loadAttempt.signal,
-							current
+							current,
+							this.sessionToken
 						) as Promise<DiscussionAuthor>
 					).finally(() => loadAttempt.complete());
 					load = this.viewerLoad = { generation, attempt: loadAttempt, promise };
@@ -592,8 +439,7 @@ export class DiscussionSession {
 				}
 				promise = load.promise;
 			} else {
-				this.requireWriteAccess(current);
-				const viewer = this.feed.viewer;
+				const viewer = this.feedViewer;
 				if (!viewer) throw new Error('Comments are unavailable. Please try again.');
 				promise = Promise.resolve(viewer);
 			}
@@ -617,32 +463,15 @@ export class DiscussionSession {
 		operationId: string
 	): Promise<DiscussionWriteResult> {
 		const current = this.captureWriteAccess();
-		this.requireWriteAccess(current);
-		if (command.kind !== 'delete' && !validDiscussionText(command.text))
-			throw new Error('Enter a message of 20,000 characters or fewer.');
-		if (this.access.kind === 'seller') {
-			return await waitForRead(
-				this.client.mutation(api.discussions.discussions.write, {
-					membershipId: this.access.membershipId,
-					id: this.access.id,
-					operationId,
-					command
-				}),
-				AbortSignal.timeout(15_000)
-			);
-		}
-		const result = (await this.buyerRequest(
-			'/api/buyer/discussions',
-			{
-				kind: 'write',
-				token: this.access.token,
-				operationId,
-				command
-			},
-			AbortSignal.timeout(15_000),
-			current
-		)) as DiscussionWriteResult & { authorKey?: string };
-		if (current() && typeof result.authorKey === 'string') {
+		const result = await sendDiscussionWrite({
+			access: this.access,
+			command,
+			operationId,
+			canDispatch: current,
+			writeSeller: (args) => this.client.mutation(api.discussions.discussions.write, args),
+			sessionToken: this.sessionToken
+		});
+		if (this.access.kind === 'buyer' && current() && typeof result.authorKey === 'string') {
 			const authorKey = result.authorKey;
 			this.viewerIdentity = this.viewerIdentity
 				? { ...this.viewerIdentity, key: authorKey }
@@ -656,19 +485,6 @@ export class DiscussionSession {
 			this.viewerError = null;
 		}
 		return result;
-	}
-
-	private setSubmissionError(composer: ActiveComposer, error: unknown, fallback: string) {
-		if (isDefiniteDiscussionError(error)) {
-			composer.awaitingConfirmation = false;
-			composer.operationId = crypto.randomUUID();
-			composer.error =
-				error instanceof Error && !(error instanceof ConvexError)
-					? error.message
-					: convexErrorMessage(error, fallback);
-		} else {
-			composer.error = UNCERTAIN_WRITE_MESSAGE;
-		}
 	}
 
 	async submit() {
@@ -708,14 +524,18 @@ export class DiscussionSession {
 						}
 					});
 				}
-				if (this.activeComposer === composer) {
-					this.activeComposer = null;
+				if (this.composerState.active === composer) {
+					this.composerState.clearIfCurrent(composer);
 					if (this.selectedThread === 'composer') this.selectedThread = result.threadId;
 				}
 			}
 		} catch (error) {
-			if (current() && this.activeComposer === composer) {
-				this.setSubmissionError(composer, error, 'We couldn’t post this message. Try again.');
+			if (current() && this.composerState.active === composer) {
+				this.composerState.setSubmissionError(
+					composer,
+					error,
+					'We couldn’t post this message. Try again.'
+				);
 			}
 		} finally {
 			composer.busy = false;
@@ -749,11 +569,11 @@ export class DiscussionSession {
 						}
 					});
 				}
-				if (this.activeComposer === composer) this.activeComposer = null;
+				this.composerState.clearIfCurrent(composer);
 			}
 		} catch (error) {
-			if (current() && this.activeComposer === composer) {
-				this.setSubmissionError(composer, error, 'We couldn’t reply. Try again.');
+			if (current() && this.composerState.active === composer) {
+				this.composerState.setSubmissionError(composer, error, 'We couldn’t reply. Try again.');
 			}
 		} finally {
 			composer.busy = false;
@@ -781,11 +601,15 @@ export class DiscussionSession {
 					text,
 					revision: expected + 1
 				});
-				if (this.activeComposer === composer) this.activeComposer = null;
+				this.composerState.clearIfCurrent(composer);
 			}
 		} catch (error) {
-			if (current() && this.activeComposer === composer) {
-				this.setSubmissionError(composer, error, 'We couldn’t save this message. Try again.');
+			if (current() && this.composerState.active === composer) {
+				this.composerState.setSubmissionError(
+					composer,
+					error,
+					'We couldn’t save this message. Try again.'
+				);
 			}
 		} finally {
 			composer.busy = false;
@@ -793,12 +617,12 @@ export class DiscussionSession {
 	}
 
 	async deleteMessage(
-		message: Infer<typeof import('../validators').discussionMessage>,
+		message: DiscussionMessage,
 		threadId: Id<'discussionThreads'>,
 		reply: boolean,
 		operationId: string = crypto.randomUUID()
 	): Promise<DeleteMessageResult> {
-		if (this.readOnly || this.deletingMessageId || this.activeComposer?.busy)
+		if (this.readOnly || this.deletingMessageId || this.composerState.busy)
 			return { status: 'ignored' };
 		const current = this.captureWriteAccess();
 		this.deletingMessageId = message.id;
@@ -824,14 +648,7 @@ export class DiscussionSession {
 					: { kind: 'delete', target: 'thread', threadId: result.threadId }
 			);
 			if (!reply && this.selectedThread === result.threadId) this.selectedThread = null;
-			if (
-				(this.activeComposer?.kind === 'edit' && this.activeComposer.messageId === message.id) ||
-				(!reply &&
-					(this.activeComposer?.kind === 'reply' || this.activeComposer?.kind === 'edit') &&
-					this.activeComposer.threadId === result.threadId)
-			) {
-				this.activeComposer = null;
-			}
+			this.composerState.clearIfDeleted(message.id, result.threadId, reply);
 			return { status: 'deleted' };
 		} catch (error) {
 			if (!current()) return { status: 'ignored' };
@@ -840,7 +657,7 @@ export class DiscussionSession {
 				message:
 					error instanceof Error && !(error instanceof ConvexError)
 						? error.message
-						: convexErrorMessage(error, 'We couldn’t delete this message. Try again.'),
+						: apiErrorMessage(error, 'We couldn’t delete this message. Try again.'),
 				definite: isDefiniteDiscussionError(error)
 			};
 		} finally {
@@ -852,9 +669,9 @@ export class DiscussionSession {
 		this.setActive(false);
 		this.alive = false;
 		this.releaseEffects();
-		this.stopAccess();
-		this.feed.destroy();
-		this.activeComposer = null;
+		this.live.dispose();
+		this.feedError = null;
+		this.composerState.reset();
 		this.deletingMessageId = null;
 		this.clearConfirmed();
 	}

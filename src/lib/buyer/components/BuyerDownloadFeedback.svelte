@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { getBuyerContract } from '../state/contract.svelte';
-	const contract = getBuyerContract();
+	import { getBuyerSession } from '../state/buyer-session.svelte';
+	const contract = getBuyerSession().document;
 	const download = contract.download;
 </script>
 

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { useAccount } from '../../../../src/lib/workspace/state/viewer-session.svelte';
 	import { useAccountContext } from '../../../../src/lib/auth/state/account-context.svelte';
-	import { useReadQuery } from '../../../../src/lib/data/state/read-query.svelte';
+	import { useLiveQuery } from '../../../../src/lib/data/state/live-query.svelte';
 	import { api } from '../../../../src/convex/_generated/api';
 	const account = useAccount();
 	const auth = useAccountContext()!;
-	const region = useReadQuery(api.accounts.accounts.setupHints, () =>
+	const region = useLiveQuery(api.accounts.accounts.setupHints, () =>
 		auth.authenticated ? {} : 'skip'
 	);
 </script>

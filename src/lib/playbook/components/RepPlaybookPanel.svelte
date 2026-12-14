@@ -25,7 +25,7 @@
 	} = $props();
 
 	let open = $state<string | null>(null);
-	const itemId = $derived(item._id);
+	const itemId = $derived(item.id);
 	const instructions = $derived(item.instructions);
 	const approvalGuidance = $derived(
 		item.approvalPolicy.kind === 'required' ? item.approvalPolicy.instructions : ''

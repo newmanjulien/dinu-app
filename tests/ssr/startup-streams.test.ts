@@ -57,9 +57,9 @@ it('returns Contracts HTML immediately with one bounded, scoped bootstrap stream
 	const result = await loadHome();
 	expect(result.initialRouteData.pathname).toBe('/contracts');
 	await vi.advanceTimersByTimeAsync(0);
-	expect([...requests.pending.keys()]).toEqual(['accounts/accounts:homeBootstrap']);
+	expect([...requests.pending.keys()]).toEqual(['platform/startup:homeBootstrap']);
 	requests.pending
-		.get('accounts/accounts:homeBootstrap')!
+		.get('platform/startup:homeBootstrap')!
 		.resolve({ viewer: null, home: null, setup: null });
 	expect(await result.initialRouteData.startup).toEqual({
 		viewer: null,
@@ -71,10 +71,10 @@ it('returns Contracts HTML immediately with one bounded, scoped bootstrap stream
 	requests.pending.clear();
 	const stalled = await loadHome();
 	await vi.advanceTimersByTimeAsync(0);
-	expect(requests.pending.get('accounts/accounts:homeBootstrap')!.signal.aborted).toBe(false);
+	expect(requests.pending.get('platform/startup:homeBootstrap')!.signal.aborted).toBe(false);
 	await vi.advanceTimersByTimeAsync(5_001);
 	expect(await stalled.initialRouteData.startup).toBeNull();
-	expect(requests.pending.get('accounts/accounts:homeBootstrap')!.signal.aborted).toBe(true);
+	expect(requests.pending.get('platform/startup:homeBootstrap')!.signal.aborted).toBe(true);
 });
 it('streams an anonymous invitation and bounds a service that ignores cancellation', async () => {
 	vi.useFakeTimers();

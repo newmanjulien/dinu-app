@@ -1,6 +1,6 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BuyerContract } from '../../../src/lib/buyer/state/contract.svelte';
+import { BuyerDocumentStore } from '../../../src/lib/buyer/state/document-store.svelte';
 import { createDocumentWorkspace } from '../../../src/lib/document/runtime/workspace-factory';
 import { orderedTools, type ToolStates } from '../../../src/lib/document/components/tools/document-tools';
 import { csmState } from '../csm/harnesses/csm-state.svelte';
@@ -27,7 +27,7 @@ vi.mock('../../../src/lib/document/components/tools/document-tools', async (orig
 	}
 }));
 let component: ReturnType<typeof mount> | undefined;
-let buyer: BuyerContract | undefined;
+let buyer: BuyerDocumentStore | undefined;
 let workspace: ReturnType<typeof createDocumentWorkspace>;
 let dom: ReturnType<typeof documentDom>;
 beforeEach(() => {
@@ -63,9 +63,9 @@ function fixture(variant: 'contract' | 'template' | 'buyer-template' | 'buyer' =
 	workspace = createDocumentWorkspace({ kind: 'prose', blocks: { data: undefined } });
 	const download = vi.fn();
 	if (variant === 'buyer') {
-		buyer = new BuyerContract('Ab3Cd4Ef5Gh6I', network.client);
+		buyer = new BuyerDocumentStore('Ab3Cd4Ef5Gh6I', network.client);
 		buyer.allowed = true;
-		buyer.target = document.createElement('div');
+		buyer.attachForeground(() => true);
 	}
 	component = mount(Harness, {
 		target: document.body,

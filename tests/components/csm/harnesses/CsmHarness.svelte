@@ -15,9 +15,9 @@
 	} from '../../../../src/lib/workspace/state/viewer-session.svelte';
 	import { TemplateSource } from '../../../../src/lib/playbook/state/template-source.svelte';
 	import {
-		TemplateAuthoringSession,
-		setTemplateAuthoringSession
-	} from '../../../../src/lib/playbook/state/template-authoring-session.svelte';
+		PlaybookStore,
+		setPlaybookStore
+	} from '../../../../src/lib/playbook/state/playbook-store.svelte';
 	import type { CsmState } from './csm-state.svelte';
 	let { state }: { state: CsmState } = $props();
 	const owner = untrack(() => setAccountContext(state.session));
@@ -46,7 +46,7 @@
 	}));
 	const templateSource = new TemplateSource(client, ids.membershipId);
 	const sessions = (['rep', 'buyer'] as const).map((audience) => {
-		const session = new TemplateAuthoringSession({
+		const session = new PlaybookStore({
 			client,
 			membershipId: ids.membershipId,
 			companyId: ids.companyId,
@@ -54,7 +54,7 @@
 			templateSource,
 			registerEditor: () => () => {}
 		});
-		setTemplateAuthoringSession(session, audience);
+		setPlaybookStore(session, audience);
 		return session;
 	});
 	onDestroy(() => {

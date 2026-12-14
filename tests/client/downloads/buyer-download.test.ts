@@ -1,57 +1,85 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BuyerDownload } from '../../../src/lib/buyer/state/download.svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BuyerDownload, type DownloadDocument } from '../../../src/lib/buyer/state/download.svelte';
+import { composeExport } from '../../../src/lib/document/export/content';
 import { downloadWord } from '../../../src/lib/document/export/download';
+import { DOCX_MIME, generateWord } from '../../../src/lib/document/export/word';
+import { elements, readDocx, textContent } from '../../backend/exports/docx';
 import { deferred } from '../../support/transport';
 
-vi.mock('$env/dynamic/public', () => ({
-	env: { PUBLIC_CONVEX_SITE_URL: 'https://test.convex.site' }
-}));
 vi.mock('../../../src/lib/document/export/download', () => ({ downloadWord: vi.fn() }));
-beforeEach(() => vi.useFakeTimers());
+
 afterEach(() => {
-	vi.clearAllTimers();
-	vi.useRealTimers();
+	vi.restoreAllMocks();
+	vi.mocked(downloadWord).mockClear();
 });
-const response = () =>
-	new Response(new Blob(['docx']), {
-		headers: { 'Content-Disposition': "attachment; filename*=UTF-8''Caf%C3%A9%20Contract.docx" }
-	});
-const buyerCode = 'Ab3Cd4Ef5Gh6I';
+
+function doc(overrides?: Partial<DownloadDocument>): DownloadDocument {
+	return {
+		displayIdentity: 'a'.repeat(64),
+		title: 'Café',
+		blocks: [
+			{
+				kind: 'paragraph',
+				blockKey: 'b1',
+				order: 0,
+				role: 'body',
+				content: [{ kind: 'text', sourceKey: 't1', text: 'Synthetic contract.' }]
+			}
+		],
+		appliedOverlays: [],
+		concessions: {},
+		...overrides
+	};
+}
+
 function fixture() {
 	const state = {
 		allowed: true,
 		foreground: true,
 		connected: true,
-		displayed: { displayIdentity: 'a'.repeat(64) }
+		displayed: doc() as DownloadDocument | undefined
 	};
-	const result = deferred<Response>();
-	const fetcher = vi.fn(() => result.promise);
-	vi.stubGlobal('fetch', fetcher);
-	return { state, result, fetcher, download: new BuyerDownload(buyerCode, state) };
+	const generate = vi.fn(generateWord);
+	const loaded = deferred<{ composeExport: typeof composeExport; generateWord: typeof generateWord }>();
+	const loadExporter = vi.fn(() => loaded.promise);
+	return {
+		state,
+		generate,
+		loaded,
+		loadExporter,
+		download: new BuyerDownload(state, loadExporter)
+	};
 }
+
 describe('buyer download ownership', () => {
-	it('posts the displayed identity and triggers one download with the decoded filename', async () => {
+	it('generates a real DOCX locally once and triggers download with the contract filename', async () => {
 		const f = fixture();
 		const pending = f.download.start();
 		await f.download.start();
-		expect(f.fetcher).toHaveBeenCalledTimes(1);
-		expect(f.fetcher).toHaveBeenCalledWith(
-			'https://test.convex.site/buyer/download',
-			expect.objectContaining({
-				method: 'POST',
-				cache: 'no-store',
-				body: JSON.stringify({
-					token: buyerCode,
-					displayIdentity: f.state.displayed.displayIdentity
-				})
+		expect(f.loadExporter).toHaveBeenCalledTimes(1);
+		f.loaded.resolve({ composeExport, generateWord: f.generate });
+		await pending;
+		expect(f.generate).toHaveBeenCalledTimes(1);
+		expect(downloadWord).toHaveBeenCalledTimes(1);
+		const [blob, filename] = vi.mocked(downloadWord).mock.calls[0];
+		expect(filename).toBe('Café - Contract.docx');
+		expect(blob.type).toBe(DOCX_MIME);
+		const bytes = new Uint8Array(
+			await new Promise<ArrayBuffer>((resolve, reject) => {
+				const reader = new FileReader();
+				reader.onload = () => resolve(reader.result as ArrayBuffer);
+				reader.onerror = () => reject(reader.error);
+				reader.readAsArrayBuffer(blob);
 			})
 		);
-		f.result.resolve(response());
-		await pending;
-		expect(downloadWord).toHaveBeenCalledWith(expect.any(Blob), 'Café Contract.docx');
+		const parts = await readDocx(bytes);
+		expect(elements(parts['word/document.xml'], 'w:t').map(textContent)).toEqual([
+			'Synthetic contract.'
+		]);
 		f.download.destroy();
 	});
+
 	it.each([
 		'new display',
 		'background',
@@ -59,32 +87,32 @@ describe('buyer download ownership', () => {
 		'permission lost',
 		'destroyed',
 		'reset'
-	] as const)('ignores a completed request after %s', async (change) => {
+	] as const)('ignores a completed export after %s', async (change) => {
 		const f = fixture();
 		const pending = f.download.start();
-		if (change === 'new display') f.state.displayed = { displayIdentity: 'b'.repeat(64) };
+		if (change === 'new display') f.state.displayed = doc({ displayIdentity: 'b'.repeat(64) });
 		if (change === 'background') f.state.foreground = false;
 		if (change === 'disconnected') f.state.connected = false;
 		if (change === 'permission lost') f.state.allowed = false;
 		if (change === 'destroyed') f.download.destroy();
 		if (change === 'reset') f.download.reset();
-		f.result.resolve(response());
+		f.loaded.resolve({ composeExport, generateWord: f.generate });
 		await pending;
+		expect(f.generate).not.toHaveBeenCalled();
 		expect(downloadWord).not.toHaveBeenCalled();
 		f.download.destroy();
 	});
-	it('times out a hung request, ignores its late response, and allows a fresh retry', async () => {
+
+	it('reports generation failures and allows a fresh retry', async () => {
 		const f = fixture();
 		const pending = f.download.start();
-		await vi.advanceTimersByTimeAsync(60_001);
+		f.loaded.reject(new Error('boom'));
 		await pending;
 		expect(f.download.error).toContain('couldn’t download');
-		f.result.resolve(response());
-		await Promise.resolve();
 		expect(downloadWord).not.toHaveBeenCalled();
-		f.fetcher.mockResolvedValueOnce(response());
+		f.loadExporter.mockResolvedValueOnce({ composeExport, generateWord: f.generate });
 		await f.download.start();
-		expect(downloadWord).toHaveBeenCalledTimes(1);
+		expect(downloadWord).toHaveBeenCalledWith(expect.any(Blob), 'Café - Contract.docx');
 		expect(f.download.error).toBeNull();
 		f.download.destroy();
 	});

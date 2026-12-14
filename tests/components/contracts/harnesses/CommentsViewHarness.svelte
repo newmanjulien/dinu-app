@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { ContractBuyerLink } from '../../../../src/lib/contracts/saved';
-	import type { ContractEditor } from '../../../../src/lib/contracts/state/editors.svelte';
+	import type { ContractSession } from '../../../../src/lib/contracts/state/contract-session.svelte';
 	import {
 		InteractionController,
 		setInteractionController
@@ -19,7 +19,7 @@
 		viewer,
 		session
 	}: {
-		editor: ContractEditor;
+		editor: ContractSession;
 		buyerLink: ContractBuyerLink;
 		viewer: Viewer;
 		session: Parameters<typeof setViewerSession>[0];

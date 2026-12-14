@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { composeExport } from '../../../src/lib/server/docx/export/content';
+import { composeExport } from '../../../src/lib/document/export/content';
 import type { SourceBlock } from '../../../src/lib/document/source/source-model';
-import { generateWord } from '../../../src/lib/server/docx/word';
+import { generateWord } from '../../../src/lib/document/export/word';
 import { elements, readDocx, textContent } from './docx';
 
 const blocks: SourceBlock[] = [
@@ -91,7 +91,7 @@ describe('real Word document generation', () => {
 			'3(a) Keep  two spaces.\nSecond line.',
 			'See clause 3(a)'
 		]);
-		const parts = await readDocx(await generateWord(resolved, 'Agreement & café <2026>'));
+		const parts = await readDocx(generateWord(resolved, 'Agreement & café <2026>'));
 		const document = parts['word/document.xml'];
 		const texts = elements(document, 'w:t').map(textContent);
 		expect(texts).toEqual([
@@ -154,7 +154,7 @@ describe('real Word document generation', () => {
 	});
 
 	it('keeps table headers repeatable and signature rows together without visible borders', async () => {
-		const parts = await readDocx(await generateWord(composeExport({ blocks }), 'Agreement'));
+		const parts = await readDocx(generateWord(composeExport({ blocks }), 'Agreement'));
 		const tables = elements(parts['word/document.xml'], 'w:tbl');
 		expect(tables).toHaveLength(2);
 		expect(elements(elements(tables[0], 'w:tr')[0], 'w:tblHeader')).toHaveLength(1);

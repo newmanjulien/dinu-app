@@ -23,8 +23,8 @@ export const authoringWatermark = authoringSourceIdentity.extend({
 	structuralGeneration: v.number()
 });
 const structureItem = v.object({
-	_id: v.id('playbookItems'),
-	_creationTime: v.number(),
+	id: v.id('playbookItems'),
+	createdAt: v.number(),
 	companyId: v.id('companies'),
 	contentRevision: v.number(),
 	renderKey: v.string(),
@@ -47,8 +47,8 @@ export const currentStructureView = authoringWatermark.extend({
 
 // Historical identity describes the original item, never the transport operation.
 const historicalFields = {
-	_id: v.id('playbookItems'),
-	_creationTime: v.number(),
+	id: v.id('playbookItems'),
+	createdAt: v.number(),
 	companyId: v.id('companies'),
 	contentRevision: v.number()
 };

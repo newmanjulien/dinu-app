@@ -1,11 +1,12 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import { BuyerContract } from '../../../src/lib/buyer/state/contract.svelte';
+import { BuyerDocumentStore } from '../../../src/lib/buyer/state/document-store.svelte';
+import type { BuyerHostComponent } from '../../../src/lib/buyer/state/buyer-session.svelte';
 import {
-	DiscussionSession,
+	DiscussionStore,
 	type DiscussionThread
-} from '../../../src/lib/discussions/state/session.svelte';
+} from '../../../src/lib/discussions/state/discussion-store.svelte';
 import DiscussionRootCard from '../../../src/lib/discussions/components/DiscussionRootCard.svelte';
 import { settle } from '../../support/svelte';
 import { controlledClient } from '../../support/transport';
@@ -40,8 +41,8 @@ afterEach(async () => {
 describe('buyer discussion regressions', () => {
 	it('renders a thread without creating reply or edit composers during render', async () => {
 		const transport = controlledClient();
-		const session = new DiscussionSession(
-			transport.client as unknown as ConstructorParameters<typeof DiscussionSession>[0],
+		const session = new DiscussionStore(
+			transport.client as unknown as ConstructorParameters<typeof DiscussionStore>[0],
 			{ kind: 'buyer', token: 'Ab3Cd4Ef5Gh6I' },
 			() => 1
 		);
@@ -61,14 +62,14 @@ describe('buyer discussion regressions', () => {
 
 	it('shows a retryable error when the contract renderer throws', async () => {
 		const transport = controlledClient();
-		const contract = new BuyerContract('Ab3Cd4Ef5Gh6I', transport.client);
+		const contract = new BuyerDocumentStore('Ab3Cd4Ef5Gh6I', transport.client);
 		contract.help.configure({ kind: 'manual', variant: 'buyer-link-buyer' });
 		contract.help.considerAutomatic();
 		contract.headerPresented = true;
 		contract.allowed = true;
 		contract.content = {
 			templateVersionId: 'version' as Id<'templateVersions'>,
-			kind: 'current',
+			status: 'current',
 			companyName: 'Ocean Company',
 			buyerName: 'Ocean Buyer',
 			buyerRefreshable: false,
@@ -80,15 +81,15 @@ describe('buyer discussion regressions', () => {
 			appliedOverlays: [],
 			rawExplanations: []
 		};
-		contract.Host = (() => {
+		const failingHost = (() => {
 			throw new Error('Renderer failed');
-		}) as BuyerContract['Host'];
+		}) as unknown as BuyerHostComponent;
 		contract.mountReady = true;
 		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
 		try {
 			component = mount(BuyerContractFailureHarness, {
 				target: document.body,
-				props: { contract }
+				props: { contract, host: failingHost }
 			});
 			await settle();
 			expect(contract.error).toContain('We couldn’t display this contract.');

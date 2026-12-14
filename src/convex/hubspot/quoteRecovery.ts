@@ -1,4 +1,5 @@
-import { ConvexError, v } from 'convex/values';
+import { apiError } from '../platform/lib/apiErrors';
+import { v } from 'convex/values';
 import { internal } from '../_generated/api';
 import { internalAction, internalMutation, internalQuery } from '../_generated/server';
 import { availableCompany } from '../accounts/lib/auth';
@@ -12,7 +13,8 @@ import schema from '../schema';
 
 const evidence = (value: string) => {
 	if (value.trim().length < 10 || value.length > 1000)
-		throw new ConvexError(
+		throw apiError(
+			'VALIDATION',
 			'Provide a concise operator evidence reference (10–1000 characters), without contract text or credentials.'
 		);
 };
@@ -30,10 +32,10 @@ export const data = internalQuery({
 			!(await availableCompany(ctx, push.companyId)) ||
 			!['unknown', 'attention', 'verified'].includes(push.state)
 		)
-			throw new ConvexError('This push is not available for operator recovery.');
+			throw apiError('VALIDATION', 'This push is not available for operator recovery.');
 		const connection = await attachCredentials(ctx, await installation(ctx, push.companyId));
 		if (!connection || connection.accountId !== push.destination.accountId)
-			throw new ConvexError('Connect the original HubSpot account before reconciliation.');
+			throw apiError('PRECONDITION', 'Connect the original HubSpot account before reconciliation.');
 		return { push, connection };
 	}
 });
@@ -44,7 +46,7 @@ export const attach = internalAction({
 	returns: v.null(),
 	handler: async (ctx, args): Promise<null> => {
 		evidence(args.evidence);
-		if (!numericQuoteId(args.quoteId)) throw new ConvexError('Invalid quote ID.');
+		if (!numericQuoteId(args.quoteId)) throw apiError('VALIDATION', 'Invalid quote ID.');
 		const { push, connection } = await ctx.runQuery(internal.hubspot.quoteRecovery.data, {
 			id: args.id
 		});
@@ -60,7 +62,8 @@ export const attach = internalAction({
 			typeof properties.hs_title !== 'string' ||
 			!properties.hs_title.endsWith(`— Dinu ${push.fingerprint.slice(0, 8)}`)
 		)
-			throw new ConvexError(
+			throw apiError(
+				'VALIDATION',
 				'The quote does not positively identify this contract handoff. No recovery was committed.'
 			);
 		await ctx.runMutation(internal.hubspot.quoteRecovery.resolve, {
@@ -80,7 +83,7 @@ export const replaceArchived = internalAction({
 		const { push, connection } = await ctx.runQuery(internal.hubspot.quoteRecovery.data, {
 			id: args.id
 		});
-		if (!push.quoteId) throw new ConvexError('This push has no known quote.');
+		if (!push.quoteId) throw apiError('VALIDATION', 'This push has no known quote.');
 		const raw: unknown = await hubspot(
 			ctx,
 			await connectionToken(ctx, connection),
@@ -92,7 +95,7 @@ export const replaceArchived = internalAction({
 			(raw as Record<string, unknown>).archived !== true ||
 			String((raw as Record<string, unknown>).id) !== push.quoteId
 		)
-			throw new ConvexError('HubSpot has not confirmed that this quote is archived.');
+			throw apiError('VALIDATION', 'HubSpot has not confirmed that this quote is archived.');
 		await ctx.runMutation(internal.hubspot.quoteRecovery.resolve, {
 			...args,
 			quoteId: push.quoteId,
@@ -121,7 +124,7 @@ export const resolve = internalMutation({
 			(args.disposition !== 'confirmed-not-created') !== Boolean(args.quoteId) ||
 			(args.quoteId && !numericQuoteId(args.quoteId))
 		)
-			throw new ConvexError('Invalid operator disposition.');
+			throw apiError('VALIDATION', 'Invalid operator disposition.');
 		const row = await ctx.db.get('hubspotQuotePushes', args.id);
 		if (
 			!row ||
@@ -130,22 +133,23 @@ export const resolve = internalMutation({
 			).includes(row.state) ||
 			quoteRunningUntil(row) > Date.now()
 		)
-			throw new ConvexError('Wait for the push to settle before operator recovery.');
+			throw apiError('PRECONDITION', 'Wait for the push to settle before operator recovery.');
 		if (
 			!(await availableCompany(ctx, row.companyId)) ||
 			!(await ctx.db.get('contracts', row.contractId))
 		)
-			throw new ConvexError('This contract is unavailable.');
+			throw apiError('UNAVAILABLE', 'This contract is unavailable.');
 		if (args.quoteId && row.quoteId && args.quoteId !== row.quoteId)
-			throw new ConvexError('This push already has a different quote identity.');
+			throw apiError('CONFLICT', 'This push already has a different quote identity.');
 		if (!args.quoteId && row.quoteId)
-			throw new ConvexError(
+			throw apiError(
+				'VALIDATION',
 				'A known quote cannot be cleared without a separate verified deletion procedure.'
 			);
 		const now = Date.now();
 		if (args.disposition === 'archived') {
 			if (args.quoteId !== row.quoteId)
-				throw new ConvexError('The original quote identity is required.');
+				throw apiError('VALIDATION', 'The original quote identity is required.');
 			await ctx.db.patch('hubspotQuotePushes', row._id, {
 				state: 'retired',
 				previousQuoteId: row.quoteId,

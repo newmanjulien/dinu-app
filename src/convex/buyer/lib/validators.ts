@@ -52,7 +52,7 @@ export const buyerContentWire = immutableContentWire(buyerTemplateContent.omit('
 
 /** Small reactive state pushed to a buyer link when title or approved concessions change. */
 export const currentBuyerDocumentState = v.object({
-	kind: v.literal('current'),
+	status: v.literal('current'),
 	companyName: v.string(),
 	buyerName: v.union(v.string(), v.null()),
 	buyerRefreshable: v.boolean(),
@@ -65,7 +65,7 @@ export const currentBuyerDocumentState = v.object({
 });
 
 export const buyerDocumentState = v.union(
-	v.object({ kind: v.literal('unavailable') }),
+	v.object({ status: v.literal('unavailable') }),
 	currentBuyerDocumentState
 );
 
@@ -75,26 +75,6 @@ export const buyerReadIdentity = frozenVersionIdentity.extend({
 	companyId: v.id('companies'),
 	displayState: currentBuyerDocumentState
 });
-
-/** One authorized acquisition for a buyer Word download. */
-export const buyerDownloadSnapshot = v.union(
-	v.object({
-		kind: v.literal('ready'),
-		companyId: v.id('companies'),
-		title: v.string(),
-		blocks: v.array(sourceBlock),
-		concessions: v.record(v.id('playbookItems'), v.string()),
-		appliedOverlays: v.array(appliedOverlay)
-	}),
-	v.object({
-		kind: v.literal('too-large'),
-		companyId: v.id('companies'),
-		templateVersionId: v.id('templateVersions'),
-		title: v.string(),
-		concessions: v.record(v.id('playbookItems'), v.string()),
-		appliedOverlays: v.array(appliedOverlay)
-	})
-);
 
 export const linkCapture = v.object({
 	id: v.id('buyerLinks'),

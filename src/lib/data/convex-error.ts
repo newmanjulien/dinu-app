@@ -32,7 +32,19 @@ export function isWorkspaceScopeError(error: unknown): boolean {
 	return code !== undefined && code !== 'unauthenticated';
 }
 
-export function convexErrorMessage(error: unknown, fallback: string) {
+export function apiErrorCode(error: unknown): string | undefined {
+	if (!(error instanceof ConvexError)) return undefined;
+	if (
+		error.data &&
+		typeof error.data === 'object' &&
+		'code' in error.data &&
+		typeof error.data.code === 'string'
+	)
+		return error.data.code;
+	return undefined;
+}
+
+export function apiErrorMessage(error: unknown, fallback: string) {
 	if (!(error instanceof ConvexError)) return fallback;
 	if (typeof error.data === 'string') return error.data;
 	if (

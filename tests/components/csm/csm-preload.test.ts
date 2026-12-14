@@ -1,11 +1,16 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Harness from './harnesses/CsmHarness.svelte';
 import { controlledClient, deferred } from '../../support/transport';
-import { csmState } from './harnesses/csm-state.svelte';
+import { csmState, runEffectRoot } from './harnesses/csm-state.svelte';
 import { page, navigating, setNavigate } from '../../support/navigation.svelte';
 import type { Availability } from '../../../src/lib/csm/state/availability.svelte';
 import type { ConvexClient, OptimisticLocalStore } from 'convex/browser';
+import { ConvexError } from 'convex/values';
+import { api } from '../../../src/convex/_generated/api';
+import { createLiveQuery } from '../../../src/lib/data/state/live-query.svelte';
+import { createPaginatedQuery } from '../../../src/lib/data/state/paginated-query.svelte';
 
 const context = vi.hoisted(() => ({ client: undefined as unknown, getToken: vi.fn() }));
 vi.mock('convex-svelte', () => ({ useConvexClient: () => context.client }));
@@ -109,8 +114,8 @@ function receipt(value: unknown) {
 	});
 }
 function sharedSetup() {
-	const status = setupStatus as { kind: string; progress?: { state: string } };
-	return status.kind === 'booking'
+	const status = setupStatus as { status: string; progress?: { state: string } };
+	return status.status === 'booking'
 		? (status.progress ?? { state: 'ready' })
 		: { state: 'completed' };
 }
@@ -177,7 +182,7 @@ beforeEach(() => {
 	HTMLDialogElement.prototype.close = function () {
 		this.open = false;
 	};
-	setupStatus = { kind: 'booking', progress: { state: 'ready' }, pending: null };
+	setupStatus = { status: 'booking', progress: { state: 'ready' }, pending: null };
 	setupReceipt = null;
 	mounted = [];
 	availabilitySubscribe = vi.fn((observation) => observation.update(ready));
@@ -348,7 +353,7 @@ it.each(['/template', '/contracts/new'])(
 			start: '2026-11-14T15:00:00Z',
 			end: '2026-11-14T15:30:00Z'
 		};
-		setup({ kind: 'upload' });
+		setup({ status: 'upload' });
 		await settle();
 		vi.setSystemTime(now + 120_001);
 		const order: string[] = [],
@@ -372,12 +377,12 @@ it.each(['/template', '/contracts/new'])(
 		upload.resolve(
 			new Response(JSON.stringify({ pendingTemplateSourceId: 'templateSource', issues: [] }))
 		);
-		setup({ kind: 'waiting', pending });
+		setup({ status: 'waiting', pending });
 		await settle();
 		expect(document.querySelector('[aria-label="Waiting for Julien"]')!.textContent).toContain(
 			'contract.docx'
 		);
-		expect(button('Choose a different file')).toBeDefined();
+		expect(button('Swap for a different file')).toBeDefined();
 		expect(mutation).not.toHaveBeenCalled();
 		expect(page.url.pathname).toBe('/template/setup');
 		expect(document.querySelector('.widget-action')).toBeNull();
@@ -436,7 +441,7 @@ it('repeated uploads on /template/setup never render support or trigger calendar
 		start: '2026-11-14T15:00:00Z',
 		end: '2026-11-14T15:30:00Z'
 	};
-	setupStatus = { kind: 'upload' };
+	setupStatus = { status: 'upload' };
 	attach(state);
 	await paint();
 	expect(document.querySelector('.widget-action')).toBeNull();
@@ -450,7 +455,7 @@ it('repeated uploads on /template/setup never render support or trigger calendar
 	const upload = async () => {
 		chooseFile();
 		await settle();
-		setup({ kind: 'waiting', pending });
+		setup({ status: 'waiting', pending });
 		await settle();
 		expect(document.querySelector('[aria-label="Waiting for Julien"]')!.textContent).toContain(
 			'contract.docx'
@@ -458,7 +463,7 @@ it('repeated uploads on /template/setup never render support or trigger calendar
 		expect(document.querySelector('[role=alert]')).toBeNull();
 	};
 	await upload();
-	button('Choose a different file').click();
+	button('Swap for a different file').click();
 	await settle();
 	await upload();
 	expect(availabilitySubscribe).not.toHaveBeenCalled();
@@ -506,4 +511,289 @@ it('submission invalidates before waiting and preserves expanded widget after bo
 	document.querySelector('.widget-action')!.dispatchEvent(new Event('pointerenter'));
 	await settle();
 	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
+});
+
+it('switches timezone locally with zero RPCs, keeps SWR selection across refresh, and holds zero idle subscriptions', async () => {
+	const secondStart = '2026-11-07T14:00:00.000Z';
+	const twoSlots: Availability = {
+		...ready,
+		slots: [
+			{ start, end: '2026-11-07T12:30:00.000Z' },
+			{ start: secondStart, end: '2026-11-07T14:30:00.000Z' }
+		]
+	};
+	availabilitySubscribe.mockImplementation((observation) => observation.update(twoSlots));
+	const state = attach();
+	await paint();
+	await imports();
+	// Zero active availability subscriptions while support modal is closed.
+	expect(network.live('csm/bookings:cachedAvailability')).toHaveLength(0);
+
+	await open();
+	receipt(null);
+	await settle();
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
+	expect(action).not.toHaveBeenCalled();
+
+	// Select the first UTC slot.
+	const firstButton = document.querySelectorAll<HTMLButtonElement>('.slot-button')[0]!;
+	firstButton.click();
+	await settle();
+	expect(firstButton.getAttribute('aria-pressed')).toBe('true');
+	expect(button('Book')).toBeDefined();
+
+	// 1. Timezone switch is 100% local: 0 RPCs, 0 new subscriptions, no skeleton, selection preserved.
+	const zone = document.querySelector<HTMLSelectElement>('select')!;
+	zone.value = 'Europe/London';
+	zone.dispatchEvent(new Event('change', { bubbles: true }));
+	await settle();
+	expect(availabilitySubscribe).toHaveBeenCalledTimes(1);
+	expect(action).not.toHaveBeenCalled();
+	expect(document.querySelector('[aria-busy=true]')).toBeNull();
+	expect(document.querySelectorAll<HTMLButtonElement>('.slot-button')[0]!.getAttribute('aria-pressed')).toBe('true');
+	expect(button('Book')).toBeDefined();
+
+	// 2. SWR refresh (soft TTL + visibilitychange) never blanks slots or clears still-valid selectedSlot.
+	vi.setSystemTime(now + 50_000);
+	document.dispatchEvent(new Event('visibilitychange'));
+	await settle();
+	expect(action).toHaveBeenCalledTimes(1);
+	expect(document.querySelectorAll<HTMLButtonElement>('.slot-button')).toHaveLength(2);
+	network.publish('csm/bookings:cachedAvailability', {
+		...twoSlots,
+		slotsFetchedAt: now + 50_000
+	});
+	await settle();
+	expect(document.querySelectorAll<HTMLButtonElement>('.slot-button')[0]!.getAttribute('aria-pressed')).toBe('true');
+	expect(button('Book')).toBeDefined();
+
+	// 3. Closing modal detaches availability subscription completely.
+	await close();
+	expect(network.live('csm/bookings:cachedAvailability')).toHaveLength(0);
+	void state;
+});
+
+it('displays structured apiError message, clears unresolved state, and restores slot selection on booking rejection', async () => {
+	const state = attach();
+	await paint();
+	await open();
+	receipt(null);
+	await settle();
+	mutation.mockRejectedValueOnce(
+		new ConvexError({ code: 'CONFLICT', message: 'That time was just taken.' })
+	);
+	const slot = document.querySelector<HTMLButtonElement>('.slot-button')!;
+	slot.click();
+	await settle();
+	button('Book').click();
+	await settle();
+	const booking = document.querySelector('.booking')!;
+	expect(booking.textContent).toContain('That time was just taken.');
+	const restoredSlot = document.querySelector<HTMLButtonElement>('.slot-button')!;
+	expect(restoredSlot).not.toBeNull();
+	expect(restoredSlot.disabled).toBe(false);
+	expect(restoredSlot.getAttribute('aria-pressed')).toBe('false');
+	expect(network.live('csm/bookings:cachedAvailability')).toHaveLength(1);
+	void state;
+});
+
+it('keeps companion setup booking subscription single-shot across cached submitting snapshots and advances to intake on settlement', async () => {
+	route('/template/setup');
+	const state = csmState();
+	state.form = true;
+	state.viewer.templateReady = false;
+	attach(state);
+	await paint();
+	await settle();
+
+	const operationIds: string[] = [];
+	mutation.mockImplementationOnce(async (_ref, args) => {
+		operationIds.push(args.operationId);
+		return { bookingId: 'booking_setup_1', operationId: args.operationId };
+	});
+
+	const slot = document.querySelector<HTMLButtonElement>('.slot-button')!;
+	slot.click();
+	await settle();
+	button('Book').click();
+	await settle();
+
+	const opId = operationIds[0]!;
+	const submittingRow = () => ({
+		id: 'booking_setup_1',
+		operationId: opId,
+		mode: 'setup' as const,
+		status: 'submitting' as const,
+		start,
+		timeZone: 'UTC',
+		error: null
+	});
+
+	// Deliver multiple fresh JSON-parsed submitting snapshots (mirroring real Convex transitions).
+	setupStatus = { status: 'booking', progress: { state: 'in-progress' }, pending: null };
+	receipt(submittingRow());
+	await settle();
+	receipt({ ...submittingRow() });
+	await settle();
+
+	const companionReads = network.observations.filter(
+		(o) => o.name === 'templates/setup:status' && o.args.bookingId === 'booking_setup_1'
+	);
+	expect(companionReads).toHaveLength(1);
+	expect(companionReads[0].released).toBe(false);
+
+	// Updating viewer (e.g. setupCall) must not tear down the stable templates/setup:status({}) query.
+	const primaryReadsBefore = network.observations.filter(
+		(o) => o.name === 'templates/setup:status' && !o.args.bookingId
+	).length;
+	state.viewer = {
+		...state.viewer,
+		company: {
+			...state.viewer.company,
+			setupCall: { state: 'scheduled', start, end: '2026-11-07T12:30:00.000Z' }
+		}
+	};
+	await settle();
+	const primaryReadsAfter = network.observations.filter(
+		(o) => o.name === 'templates/setup:status' && !o.args.bookingId
+	).length;
+	expect(primaryReadsAfter).toBe(primaryReadsBefore);
+
+	// Settling to scheduled transitions cleanly to intake and disposes the companion watch.
+	setupStatus = { status: 'intake', step: 'team', progress: { state: 'completed' } };
+	receipt({ ...submittingRow(), status: 'scheduled' });
+	await settle();
+	expect(companionReads[0].released).toBe(true);
+	expect(document.body.textContent).toContain('Help us prepare for your call');
+});
+
+it('keeps companion support booking subscription single-shot across cached submitting snapshots and completes on settlement', async () => {
+	const state = attach();
+	await paint();
+	await open();
+	receipt(null);
+	await settle();
+
+	const operationIds: string[] = [];
+	mutation.mockImplementationOnce(async (_ref, args) => {
+		operationIds.push(args.operationId);
+		return { bookingId: 'booking_support_1', operationId: args.operationId };
+	});
+
+	const slot = document.querySelector<HTMLButtonElement>('.slot-button')!;
+	slot.click();
+	await settle();
+	button('Book').click();
+	await settle();
+
+	const opId = operationIds[0]!;
+	const submittingRow = () => ({
+		id: 'booking_support_1',
+		operationId: opId,
+		mode: 'support' as const,
+		status: 'submitting' as const,
+		start,
+		timeZone: 'UTC',
+		error: null
+	});
+
+	receipt(submittingRow());
+	await settle();
+	receipt({ ...submittingRow() });
+	await settle();
+
+	const companionReads = network.observations.filter(
+		(o) => o.name === 'csm/bookings:current' && o.args.bookingId === 'booking_support_1'
+	);
+	expect(companionReads).toHaveLength(1);
+	expect(companionReads[0].released).toBe(false);
+
+	receipt({ ...submittingRow(), status: 'scheduled' });
+	await settle();
+	expect(companionReads[0].released).toBe(true);
+	expect(document.body.textContent).toContain('Your call is booked');
+	void state;
+});
+
+it('keeps LiveQuery and PaginatedQuery subscriptions intact when unrelated reactive inputs produce the same args key', () => {
+	const liveSubscribes = vi.fn();
+	const liveReleases = vi.fn();
+	const paginatedSubscribes = vi.fn();
+	const paginatedReleases = vi.fn();
+
+	const liveClient = {
+		onUpdate: vi.fn((_query, _args, accept) => {
+			liveSubscribes();
+			accept({ status: 'booking' });
+			return () => liveReleases();
+		})
+	};
+	const paginatedClient = {
+		disabled: false,
+		closed: false,
+		onPaginatedUpdate_experimental: vi.fn((_query, _args, _opts, onUpdate) => {
+			paginatedSubscribes();
+			const handle = {
+				unsubscribe: () => paginatedReleases(),
+				getCurrentValue: () => ({
+					results: [],
+					status: 'Exhausted' as const,
+					loadMore: () => false
+				})
+			};
+			queueMicrotask(onUpdate);
+			return handle;
+		})
+	};
+
+	const reactive = new SvelteMap<string, number>([
+		['viewerTick', 0],
+		['enabled', 1]
+	]);
+
+	const cleanup = runEffectRoot(() => {
+		createLiveQuery(
+			liveClient as never,
+			api.templates.setup.status,
+			() => {
+				void reactive.get('viewerTick');
+				return reactive.get('enabled') ? {} : 'skip';
+			},
+			() => 1
+		);
+		createPaginatedQuery(
+			paginatedClient as never,
+			api.contracts.contracts.browse,
+			() => {
+				void reactive.get('viewerTick');
+				return reactive.get('enabled') ? { search: '' } : 'skip';
+			},
+			{ initialNumItems: 24, generation: () => 1 }
+		);
+	});
+
+	flushSync();
+	expect(liveSubscribes).toHaveBeenCalledTimes(1);
+	expect(liveReleases).toHaveBeenCalledTimes(0);
+	expect(paginatedSubscribes).toHaveBeenCalledTimes(1);
+	expect(paginatedReleases).toHaveBeenCalledTimes(0);
+
+	// Updating an unrelated reactive dependency (like `viewer()`) with identical serialized args
+	// must NOT tear down or re-subscribe either query.
+	reactive.set('viewerTick', 1);
+	flushSync();
+	reactive.set('viewerTick', 2);
+	flushSync();
+	expect(liveSubscribes).toHaveBeenCalledTimes(1);
+	expect(liveReleases).toHaveBeenCalledTimes(0);
+	expect(paginatedSubscribes).toHaveBeenCalledTimes(1);
+	expect(paginatedReleases).toHaveBeenCalledTimes(0);
+
+	// Real args transition to 'skip' DOES tear down cleanly.
+	reactive.set('enabled', 0);
+	flushSync();
+	expect(liveReleases).toHaveBeenCalledTimes(1);
+	expect(paginatedReleases).toHaveBeenCalledTimes(1);
+
+	cleanup();
 });

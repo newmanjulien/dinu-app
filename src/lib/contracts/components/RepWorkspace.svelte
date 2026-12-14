@@ -3,7 +3,8 @@
 	import { ConvexError } from 'convex/values';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { navigating, page } from '$app/state';
-	import { useConvexClient, useQuery } from 'convex-svelte';
+	import { useConvexClient } from 'convex-svelte';
+	import { useLiveQuery } from '$lib/data/state/live-query.svelte';
 	import { api } from '../../../convex/_generated/api';
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import { useAccountContext } from '$lib/auth/state/account-context.svelte';
@@ -23,10 +24,10 @@
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { deriveReviewTags } from '$lib/contracts/approval';
 	import { contractReadiness } from '$lib/contracts/changes';
-	import type { ContractEditor } from '$lib/contracts/state/editors.svelte';
+	import type { ContractSession } from '$lib/contracts/state/contract-session.svelte';
 	import { IdempotentAction } from '$lib/contracts/state/idempotent-action.svelte';
 	import { ContractReviewController } from '$lib/contracts/state/review-controller.svelte';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import { workBlockMessage } from '$lib/contracts/work-policy';
 	import { downloadWord } from '$lib/document/export/download';
 	import type { ViewerBindings } from '$lib/document/runtime/resources.svelte';
@@ -50,19 +51,19 @@
 		onBindings,
 		onChrome
 	}: {
-		editor: ContractEditor;
+		editor: ContractSession;
 		active?: boolean;
 		interactionAdmitted?: boolean;
 		onVisible?: () => void;
 		openingRevision?: unknown;
 		onFailure?: () => void;
 		onRetry: () => void;
-		onBindings: (bindings: ViewerBindings) => void;
+		onBindings: (bindings: ViewerBindings) => (() => void) | void;
 		onChrome: (chrome: {
 			feedback: OperationStatus | null;
 			onDownload?: () => void;
 			downloadReason: string | null;
-		}) => void;
+		}) => (() => void) | void;
 	} = $props();
 
 	let repairHubSpot = $state(false);
@@ -99,13 +100,14 @@
 	const session = useViewerSession();
 	const accountViewer = useViewer();
 	const membershipId = accountViewer().membership.id;
-	const contractId = untrack(() => initialContract._id);
+	const contractId = untrack(() => initialContract.id);
 
 	const hubspot = useHubSpotDeals();
 	const hubspotConnection = hubspot.connection;
 	const quotesInstalled = $derived(Boolean(hubspotConnection.data?.quotes?.installed));
 	let quoteId = $state<Id<'hubspotQuotePushes'>>();
 	let pushingQuote = $state(false);
+	let checkingQuote = $state(false);
 	let quoteGeneration = 0;
 	let quoteDispatched = $state(false);
 	let _quoteError = $state.raw<{ key: string; message: string } | null>(null);
@@ -114,14 +116,17 @@
 		FunctionReturnType<typeof api.hubspot.quoteActions.push>
 	>();
 	let quoteRunId = 0;
-	const quoteQuery = useQuery(api.hubspot.quotes.latest, () =>
-		auth.authenticated &&
-		quotesInstalled &&
-		!runtime.paused &&
-		quoteId &&
-		quoteId !== contractEditor.latestQuote?.id
-			? { id: contractId, pushId: quoteId }
-			: 'skip'
+	const quoteQuery = useLiveQuery(
+		api.hubspot.quotes.latest,
+		() =>
+			auth.authenticated &&
+			quotesInstalled &&
+			!runtime.paused &&
+			quoteId &&
+			quoteId !== contractEditor.latestQuote?.id
+				? { contractId, pushId: quoteId }
+				: 'skip',
+		() => session.transportGeneration
 	);
 	const quote = $derived(
 		quoteId && quoteId !== contractEditor.latestQuote?.id
@@ -133,9 +138,14 @@
 	);
 
 	async function prepareSavedContract(signal: AbortSignal) {
-		if (contractEditor.pending || persistence.conflict) {
-			const saved = await waitForRead(contractEditor.savePending(), signal);
-			if (!saved || contractEditor.pending || persistence.conflict)
+		const needsSave = contractEditor.pending || persistence.conflict;
+		const needsDealCheck = Boolean(persistence.confirmed.hubspot);
+		if (needsSave || needsDealCheck) {
+			const [, saved] = await Promise.all([
+				needsDealCheck ? waitForRead(checkDeal(), signal) : Promise.resolve(),
+				needsSave ? waitForRead(contractEditor.savePending(), signal) : Promise.resolve(true)
+			]);
+			if (needsSave && (!saved || contractEditor.pending || persistence.conflict))
 				throw new ConvexError('Resolve unsaved changes before continuing.');
 		}
 		if (!active || session.blocked || runtime.paused)
@@ -169,7 +179,7 @@
 					const { availability: _availability, ...capturedDestination } = destination;
 					return {
 						membershipId,
-						id: contractId,
+						contractId,
 						operationId: crypto.randomUUID(),
 						expectedStateRevision,
 						destination: capturedDestination
@@ -187,7 +197,7 @@
 			if (active && runId === quoteRunId && session.transportGeneration === generation)
 				_quoteError = {
 					key: quoteErrorKey,
-					message: convexErrorMessage(
+					message: apiErrorMessage(
 						error,
 						'We couldn’t confirm this push. Click Push to HubSpot again to check the saved result.'
 					)
@@ -447,8 +457,8 @@
 	let animateInspectorContent = $state(false);
 	let selectedItemId = $state<string | null>(null),
 		selectedAnnotationId = $state<string | null>(null);
-	const item = $derived(source.items?.find((i) => i._id === selectedItemId));
-	const activeItemId = $derived(item?._id);
+	const item = $derived(source.items?.find((i) => i.id === selectedItemId));
+	const activeItemId = $derived(item?.id);
 	let interactedConcession = $state<string | null>(null);
 	$effect(() => {
 		void activeItemId;
@@ -469,14 +479,14 @@
 		}
 	});
 	function toggle(optionId: string | null) {
-		if (item && editable) persistence.setOption(item._id, optionId);
+		if (item && editable) persistence.setOption(item.id, optionId);
 	}
 
 	function selectClause(itemId: string, annotationId: string) {
 		if (
 			!displayedStateReconciled ||
 			!viewer.interactionEnabled ||
-			!contractItems.some((item) => item._id === itemId)
+			!contractItems.some((item) => item.id === itemId)
 		)
 			return false;
 		animateInspectorContent = inspectorVisible && selectedItemId !== itemId;
@@ -495,7 +505,7 @@
 
 	const isAdmin = $derived(accountViewer().membership.role === 'admin');
 	const playbookHint = $derived<HintId | null>(
-		item && interactedConcession && persistence.choices[item._id] === interactedConcession
+		item && interactedConcession && persistence.choices[item.id] === interactedConcession
 			? isAdmin
 				? 'concessionAutoApproved'
 				: item.approvalPolicy.kind === 'required'
@@ -727,15 +737,23 @@
 			: [];
 		if (quote.state === 'attention')
 			actions.push({
-				label: 'Check status',
+				label: checkingQuote ? 'Checking…' : 'Check status',
 				run: () => {
+					if (!active || checkingQuote) return;
+					const generation = session.transportGeneration;
+					checkingQuote = true;
 					void client
 						.mutation(api.hubspot.quotes.check, { membershipId, id: currentQuote.id })
 						.catch((error) => {
-							_quoteError = {
-								key: quoteErrorKey,
-								message: convexErrorMessage(error, 'We couldn’t check this quote. Try again.')
-							};
+							if (active && session.transportGeneration === generation) {
+								_quoteError = {
+									key: quoteErrorKey,
+									message: apiErrorMessage(error, 'We couldn’t check this quote. Try again.')
+								};
+							}
+						})
+						.finally(() => {
+							if (active) checkingQuote = false;
 						});
 				}
 			});
@@ -821,7 +839,7 @@
 					const expectedStateRevision = await prepareSavedContract(signal);
 					return {
 						membershipId,
-						id: contractId,
+						contractId,
 						operationId: crypto.randomUUID(),
 						expectedStateRevision
 					};
@@ -857,56 +875,80 @@
 			if (active && runId === wordRunId && session.transportGeneration === generation)
 				_exportError = {
 					key: exportErrorKey,
-					message: convexErrorMessage(error, 'We couldn’t prepare this download. Try again.')
+					message: apiErrorMessage(error, 'We couldn’t prepare this download. Try again.')
 				};
 		} finally {
 			if (runId === wordRunId) preparingWord = false;
 		}
 	}
 
-	$effect(() =>
-		onChrome({
-			feedback,
-			onDownload: quotesInstalled
-				? () => {
-						void downloadSavedWord();
-					}
-				: undefined,
-			downloadReason: downloadDisabledReason
-		})
+	const triggerWordDownload = () => {
+		void downloadSavedWord();
+	};
+	const definitionsFailure = $derived(
+		definitionsFailed
+			? {
+					message:
+						contractEditor.documentInput.items?.error instanceof Error
+							? contractEditor.documentInput.items.error.message
+							: 'The approved contract is unavailable.'
+				}
+			: undefined
 	);
-	$effect(() =>
-		onBindings({
-			panelContent,
-			footerContent,
-			onPresentation: (outcome) => {
-				viewerPresentation = outcome;
-			},
-			failure: definitionsFailed
-				? {
-						message:
-							contractEditor.documentInput.items?.error instanceof Error
-								? contractEditor.documentInput.items.error.message
-								: 'The approved contract is unavailable.'
-					}
-				: undefined,
-			onRetry: definitionsFailed ? onRetry : undefined,
-			hasPanel: inspectorVisible,
-			selectedAnnotationId,
-			reviewTags,
-			reviewNavigation: reviews.navigation,
-			onReviewDecision: (tag, status) => void reviews.decide(tag, status),
-			selectedConcessions: renderChoices,
-			allowPlaybookNavigation: true,
-			playbookNavigationReady: displayedStateReconciled && viewer.interactionEnabled,
-			onRemoveConcession: (itemId) => {
-				if (editable) persistence.setOption(itemId as Id<'playbookItems'>, null);
-			},
-			panelTarget: item?.trigger.target,
-			onSelect: selectClause,
-			onDocumentBackground: () => close(false)
-		})
-	);
+	const repChrome = {
+		get feedback() {
+			return feedback;
+		},
+		get onDownload() {
+			return quotesInstalled ? triggerWordDownload : undefined;
+		},
+		get downloadReason() {
+			return downloadDisabledReason;
+		}
+	};
+	const repBindings: ViewerBindings = {
+		panelContent,
+		footerContent,
+		onPresentation: (outcome) => {
+			viewerPresentation = outcome;
+		},
+		get failure() {
+			return definitionsFailure;
+		},
+		get onRetry() {
+			return definitionsFailed ? onRetry : undefined;
+		},
+		get hasPanel() {
+			return inspectorVisible;
+		},
+		get selectedAnnotationId() {
+			return selectedAnnotationId;
+		},
+		get reviewTags() {
+			return reviewTags;
+		},
+		get reviewNavigation() {
+			return reviews.navigation;
+		},
+		onReviewDecision: (tag, status) => void reviews.decide(tag, status),
+		get selectedConcessions() {
+			return renderChoices;
+		},
+		allowPlaybookNavigation: true,
+		get playbookNavigationReady() {
+			return displayedStateReconciled && viewer.interactionEnabled;
+		},
+		onRemoveConcession: (itemId) => {
+			if (editable) persistence.setOption(itemId as Id<'playbookItems'>, null);
+		},
+		get panelTarget() {
+			return item?.trigger.target;
+		},
+		onSelect: selectClause,
+		onDocumentBackground: () => close(false)
+	};
+	$effect(() => onChrome(repChrome));
+	$effect(() => onBindings(repBindings));
 </script>
 
 {#if repairHubSpot}<HubSpotRelink
@@ -1000,7 +1042,7 @@
 				<DocumentPanelBody>
 					<RepPlaybookPanel
 						{item}
-						selectedOptionId={persistence.choices[item._id] ?? null}
+						selectedOptionId={persistence.choices[item.id] ?? null}
 						animateContent={animateInspectorContent}
 						disabled={!editable}
 						onConcessionInteraction={(id) => (interactedConcession = id)}

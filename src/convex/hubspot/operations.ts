@@ -1,4 +1,5 @@
-import { ConvexError, v } from 'convex/values';
+import { apiError } from '../platform/lib/apiErrors';
+import { v } from 'convex/values';
 import { enqueueDelivery } from './lib/deliveryQueue';
 import { backgroundPool } from './lib/pools';
 import type { WorkId } from '@convex-dev/workpool';
@@ -14,23 +15,24 @@ export const recover = internalMutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		if (!args.evidence.trim() || args.evidence.length > 2000)
-			throw new ConvexError('Provide a concise evidence reference.');
+			throw apiError('VALIDATION', 'Provide a concise evidence reference.');
 		const event = await ctx.db.get('hubspotEvents', args.id);
 		if (
 			!event ||
 			!['attention', 'uncertain', 'blocked', 'paused'].includes(event.status) ||
 			(event.leaseUntil ?? 0) + 30_000 > Date.now()
 		)
-			throw new ConvexError('This activity is not ready for operator recovery.');
+			throw apiError('UNAVAILABLE', 'This activity is not ready for operator recovery.');
 		if (args.disposition === 'reconcile' && !event.dispatch)
-			throw new ConvexError('There is no ambiguous write to reconcile.');
+			throw apiError('VALIDATION', 'There is no ambiguous write to reconcile.');
 		const facts = await deliveryFacts(ctx, event);
 		if (!facts.connection || facts.connection.status === 'retiring')
-			throw new ConvexError(
+			throw apiError(
+				'VALIDATION',
 				'This HubSpot installation was removed. Its activity cannot be resumed.'
 			);
 		if (args.disposition === 'confirmed-not-sent' && (!facts.linkValid || !facts.accountValid))
-			throw new ConvexError('The original live deal link is required for a fresh write.');
+			throw apiError('VALIDATION', 'The original live deal link is required for a fresh write.');
 		if (event.workId) await backgroundPool.cancel(ctx, event.workId as WorkId);
 		await ctx.db.patch('hubspotEvents', event._id, {
 			status: args.disposition === 'reconcile' ? 'uncertain' : 'pending',

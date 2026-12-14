@@ -58,11 +58,11 @@ export function createVisibleContractWarming(options: WarmingOptions) {
 		// Inspect actual layout on every event-driven reconciliation, including without IntersectionObserver.
 		const entries = [...cards.entries()].filter(([node, card]) => {
 			if (!visible(node)) {
-				promoted.delete(card._id);
+				promoted.delete(card.id);
 				return false;
 			}
-			if (intent(node)) promote(card._id);
-			else promoted.delete(card._id);
+			if (intent(node)) promote(card.id);
+			else promoted.delete(card.id);
 			return true;
 		});
 		const ranked = entries
@@ -72,14 +72,14 @@ export function createVisibleContractWarming(options: WarmingOptions) {
 			.map(([, card], order) => ({ card, order }))
 			.sort(
 				(a, b) =>
-					Number(promoted.has(b.card._id)) - Number(promoted.has(a.card._id)) ||
+					Number(promoted.has(b.card.id)) - Number(promoted.has(a.card.id)) ||
 					b.card.savedAt - a.card.savedAt ||
 					a.order - b.order
 			)
 			.map(({ card }) => card);
 		home.publish(
 			ranked,
-			ranked.filter((card) => promoted.has(card._id)).map((card) => card._id),
+			ranked.filter((card) => promoted.has(card.id)).map((card) => card.id),
 			searching,
 			pending
 		);
@@ -117,7 +117,7 @@ export function createVisibleContractWarming(options: WarmingOptions) {
 		return {
 			update(next) {
 				if (destroyed || !options.current()) return;
-				if (card._id !== next._id) promoted.delete(card._id);
+				if (card.id !== next.id) promoted.delete(card.id);
 				card = next;
 				cards.set(node, next);
 				candidates();
@@ -127,7 +127,7 @@ export function createVisibleContractWarming(options: WarmingOptions) {
 				intersecting.delete(node);
 				resizeObserver?.unobserve(node);
 				cards.delete(node);
-				promoted.delete(card._id);
+				promoted.delete(card.id);
 				candidates();
 			}
 		};
@@ -184,7 +184,7 @@ export function createVisibleContractWarming(options: WarmingOptions) {
 			if (!destroyed && pending !== value) pending = value;
 		},
 		warm(id: string) {
-			if (!ready() || ![...cards].some(([node, card]) => card._id === id && visible(node))) return;
+			if (!ready() || ![...cards].some(([node, card]) => card.id === id && visible(node))) return;
 			promote(id);
 			candidates();
 		},

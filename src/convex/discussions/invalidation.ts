@@ -237,7 +237,7 @@ export async function deleteAffectedComments(
 			missingIds.length > 0 ? reader.readItemsByIds(missingIds) : Promise.resolve([])
 		]);
 		facts = loadedFacts;
-		for (const item of loadedItems) mergedItems.set(item._id, item);
+		for (const item of loadedItems) mergedItems.set(item.id, item);
 	}
 
 	const overlays = allItemIds.flatMap((id) => {

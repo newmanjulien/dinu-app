@@ -36,13 +36,13 @@ export function changeStructure({
 	};
 }
 export type StructureItem<ItemId extends string = Id<'playbookItems'>> = ItemStructure & {
-	_id: ItemId;
-	_creationTime: number;
+	id: ItemId;
+	createdAt: number;
 	contentRevision: number;
 	renderKey: string;
 };
 export type OwnedStructureItem = StructureItem & {
-	_id: Id<'playbookItems'>;
+	id: Id<'playbookItems'>;
 	companyId: Id<'companies'>;
 };
 export type AuthoringWatermark = {
@@ -63,11 +63,11 @@ export type StructureSnapshot = DeepReadonly<
 >;
 type ItemIdentity = Pick<
 	RepInstructionRecord,
-	'_id' | '_creationTime' | 'contentRevision' | 'renderKey'
+	'id' | 'createdAt' | 'contentRevision' | 'renderKey'
 >;
 export type TemplateItemRecord = ItemIdentity & TemplateItem;
 type DetailIdentity = {
-	_id: Id<'playbookItems'>;
+	id: Id<'playbookItems'>;
 	companyId: Id<'companies'>;
 	currentRevisionId: Id<'playbookItemRevisions'>;
 	lastOperation?: { id: string; callerId: Id<'profiles'> };
@@ -102,14 +102,14 @@ export function itemStructure<ItemId extends string = Id<'playbookItems'>>(
 	item: DeepReadonly<
 		Pick<
 			RepInstructionRecord<ItemId>,
-			'_id' | '_creationTime' | 'contentRevision' | 'renderKey' | 'trigger'
+			'id' | 'createdAt' | 'contentRevision' | 'renderKey' | 'trigger'
 		> & { audience: TemplateAudience; concessions?: import('./model').Concession[] }
 	>,
-	renderKey = item.renderKey ?? item._id
+	renderKey = item.renderKey ?? item.id
 ): StructureItem<ItemId> {
 	return {
-		_id: item._id as ItemId,
-		_creationTime: item._creationTime,
+		id: item.id as ItemId,
+		createdAt: item.createdAt,
 		contentRevision: item.contentRevision,
 		renderKey,
 		...playbookStructure(item)

@@ -13,8 +13,7 @@ import {
 	type QueryCtx
 } from '../_generated/server';
 import { hubspotConfigured } from '../hubspot/lib/config';
-import { sourceBlock } from '../../lib/document/source/source-validators';
-import { apiError } from '../platform/lib/apiErrors';
+import { apiError, apiErrorMessage } from '../platform/lib/apiErrors';
 import {
 	buyerCodeAlphabet,
 	buyerCodeLength,
@@ -25,7 +24,6 @@ import { approvedConcessionMap, contractReadiness } from '../../lib/contracts/ch
 import { availableCompany, memberForCompany } from '../accounts/lib/auth';
 import {
 	buyerDocumentState,
-	buyerDownloadSnapshot,
 	buyerReadIdentity,
 	buyerContentWire,
 	linkCapture
@@ -46,7 +44,7 @@ import {
 
 export { seller } from '../contracts/lib/state';
 
-const sellerArgs = { membershipId: v.id('memberships'), id: v.id('contracts') };
+const sellerArgs = { membershipId: v.id('memberships'), contractId: v.id('contracts') };
 const tokenArgs = { token: v.string() };
 
 function summary(link: Doc<'buyerLinks'>) {
@@ -247,40 +245,44 @@ export const capture = internalMutation({
 		const { access, contract } = await seller(ctx, args);
 		validateOperationId(args.operationId);
 		const key = actionKey(access, 'buyer-link', args.operationId);
-		const inputs = JSON.stringify([args.id, args.expectedStateRevision, 'buyer-link']);
+		const inputs = JSON.stringify([args.contractId, args.expectedStateRevision, 'buyer-link']);
 		const prior = await receipt(ctx, key, inputs);
 		if (prior) {
-			if (prior.companyId !== access.companyId || prior.contractId !== args.id)
-				throw new ConvexError('This link request is unavailable.');
-			const link = await linkFor(ctx, args.id);
-			if (!link?.currentView) throw new ConvexError('This link is unavailable.');
+			if (prior.companyId !== access.companyId || prior.contractId !== args.contractId)
+				throw apiError('UNAVAILABLE', 'This link request is unavailable.');
+			const link = await linkFor(ctx, args.contractId);
+			if (!link?.currentView) throw apiError('UNAVAILABLE', 'This link is unavailable.');
 			return { ...summary(link), created: true };
 		}
-		const existing = await linkFor(ctx, args.id);
+		const existing = await linkFor(ctx, args.contractId);
 		if (existing?.currentView) return { ...summary(existing), created: false };
-		if (existing) throw new ConvexError('This link is unavailable.');
+		if (existing) throw apiError('UNAVAILABLE', 'This link is unavailable.');
 
 		await requireContractWork(ctx, contract);
 		if (contract.root.stateRevision !== args.expectedStateRevision)
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'The saved contract changed. Review the current contract and try again.'
 			);
 		if (!contractReadiness(contract.root.concessions).ready)
-			throw new ConvexError('Approve or remove pending concessions before sharing a buyer link.');
-		if (!isBuyerCode(args.token)) throw new ConvexError('Invalid link request.');
+			throw apiError(
+				'PRECONDITION',
+				'Approve or remove pending concessions before sharing a buyer link.'
+			);
+		if (!isBuyerCode(args.token)) throw apiError('VALIDATION', 'Invalid link request.');
 		if (
 			await ctx.db
 				.query('buyerLinks')
 				.withIndex('by_token', (q) => q.eq('token', args.token))
 				.unique()
 		)
-			throw new ConvexError(buyerTokenCollision);
+			throw apiError('VALIDATION', buyerTokenCollision);
 
 		const concessions = approvedConcessionMap(contract.root.concessions);
 		const createdAt = Date.now();
 		const value = {
 			companyId: access.companyId,
-			contractId: args.id,
+			contractId: args.contractId,
 			creatorId: access.profile._id,
 			token: args.token,
 			createdAt,
@@ -299,9 +301,9 @@ export const capture = internalMutation({
 			}
 		};
 		const id = await ctx.db.insert('buyerLinks', value);
-		await markDirectoryBuyerLinkPublished(ctx, args.id, value.token, access.profile._id);
+		await markDirectoryBuyerLinkPublished(ctx, args.contractId, value.token, access.profile._id);
 		const result = { id, token: value.token, createdAt, created: true };
-		await remember(ctx, access.companyId, key, inputs, JSON.stringify(result), args.id);
+		await remember(ctx, access.companyId, key, inputs, JSON.stringify(result), args.contractId);
 		return result;
 	}
 });
@@ -314,10 +316,10 @@ export const capture = internalMutation({
 export const pageContext = query({
 	args: tokenArgs,
 	returns: v.union(
-		v.object({ kind: v.literal('unavailable') }),
-		v.object({ kind: v.literal('account-error') }),
+		v.object({ status: v.literal('unavailable') }),
+		v.object({ status: v.literal('account-error') }),
 		v.object({
-			kind: v.literal('current'),
+			status: v.literal('current'),
 			audience: v.literal('buyer'),
 			buyerName: v.union(v.string(), v.null()),
 			companyName: v.string(),
@@ -326,7 +328,7 @@ export const pageContext = query({
 			templateVersionId: v.id('templateVersions')
 		}),
 		v.object({
-			kind: v.literal('current'),
+			status: v.literal('current'),
 			audience: v.literal('seller'),
 			contractId: v.id('contracts'),
 			buyerName: v.union(v.string(), v.null()),
@@ -338,18 +340,18 @@ export const pageContext = query({
 	),
 	handler: async (ctx, { token }) => {
 		const found = await resolveView(ctx, token);
-		if (!found) return { kind: 'unavailable' as const };
+		if (!found) return { status: 'unavailable' as const };
 		let member: Awaited<ReturnType<typeof memberForCompany>>;
 		try {
 			member = await memberForCompany(ctx, found.link.companyId);
 		} catch (error) {
-			if (error instanceof ConvexError) return { kind: 'account-error' as const };
+			if (error instanceof ConvexError) return { status: 'account-error' as const };
 			throw error;
 		}
 		const contract = member ? await ctx.db.get('contracts', found.link.contractId) : null;
 		if (member && contract?.companyId === found.link.companyId) {
 			return {
-				kind: 'current' as const,
+				status: 'current' as const,
 				audience: 'seller' as const,
 				contractId: contract._id,
 				buyerName: found.view.buyerName,
@@ -360,7 +362,7 @@ export const pageContext = query({
 			};
 		}
 		return {
-			kind: 'current' as const,
+			status: 'current' as const,
 			audience: 'buyer' as const,
 			buyerName: found.view.buyerName,
 			companyName: found.company.name,
@@ -399,10 +401,10 @@ export const ensureLatest = action({
 					token: buyerCode()
 				});
 			} catch (error) {
-				if (!(error instanceof ConvexError) || error.data !== buyerTokenCollision) throw error;
+				if (apiErrorMessage(error, '') !== buyerTokenCollision) throw error;
 			}
 		}
-		throw new ConvexError('We couldn’t allocate a link code. Try again.');
+		throw apiError('VALIDATION', 'We couldn’t allocate a link code. Try again.');
 	}
 });
 
@@ -419,7 +421,7 @@ async function readCurrentState(ctx: QueryCtx, found: BuyerView, reader?: BuyerV
 				)
 			: [];
 	return {
-		kind: 'current' as const,
+		status: 'current' as const,
 		companyName: found.company.name,
 		buyerName: view.buyerName,
 		buyerRefreshable: view.buyerRefreshable && hubspotConfigured(),
@@ -454,7 +456,7 @@ async function readTemplateContent(
 		{
 			templateVersionId,
 			explanations: rawExplanations.map((item) => ({
-				itemId: item._id,
+				itemId: item.id,
 				trigger: item.trigger,
 				explanation: item.explanation
 			}))
@@ -489,7 +491,7 @@ export const currentState = query({
 	returns: buyerDocumentState,
 	handler: async (ctx, { token }) => {
 		const found = await resolveView(ctx, token);
-		return found ? readCurrentState(ctx, found) : { kind: 'unavailable' as const };
+		return found ? readCurrentState(ctx, found) : { status: 'unavailable' as const };
 	}
 });
 
@@ -497,14 +499,14 @@ export const currentState = query({
 export const routeBootstrap = query({
 	args: tokenArgs,
 	returns: v.union(
-		v.object({ kind: v.literal('unavailable') }),
-		v.object({ kind: v.literal('current'), identity: buyerReadIdentity })
+		v.object({ status: v.literal('unavailable') }),
+		v.object({ status: v.literal('current'), identity: buyerReadIdentity })
 	),
 	handler: async (ctx, { token }) => {
 		const opening = await readOpening(ctx, token);
 		return opening
-			? { kind: 'current' as const, identity: opening.identity }
-			: { kind: 'unavailable' as const };
+			? { status: 'current' as const, identity: opening.identity }
+			: { status: 'unavailable' as const };
 	}
 });
 
@@ -520,7 +522,7 @@ export const routeContent = query({
 			content: await readTemplateContent(opening.identity.templateVersionId, opening.reader, hints)
 		};
 		if (getConvexSize(result) > 15_000_000)
-			throw new ConvexError('This contract exceeds supported response capacity.');
+			throw apiError('PAYLOAD_TOO_LARGE', 'This contract exceeds supported response capacity.');
 		return result;
 	}
 });
@@ -536,90 +538,11 @@ export const templateContent = query({
 	handler: async (ctx, { token, templateVersionId, hints }) => {
 		const found = await resolveView(ctx, token);
 		if (!found || found.view.templateVersionId !== templateVersionId)
-			throw new ConvexError('This link is unavailable.');
+			throw apiError('UNAVAILABLE', 'This link is unavailable.');
 		const reader = await versionReader(ctx, templateVersionId, found.link.companyId, true);
 		const result = await readTemplateContent(templateVersionId, reader, hints);
 		if (getConvexSize(result) > 15_000_000)
-			throw new ConvexError('This contract exceeds supported response capacity.');
+			throw apiError('PAYLOAD_TOO_LARGE', 'This contract exceeds supported response capacity.');
 		return result;
-	}
-});
-
-/** One consistent link/template snapshot for Word generation. */
-export const downloadSnapshot = internalQuery({
-	args: { token: v.string(), displayIdentity: v.string() },
-	returns: buyerDownloadSnapshot,
-	handler: async (ctx, { token, displayIdentity }) => {
-		const found = await resolveView(ctx, token);
-		if (!found || found.view.displayIdentity !== displayIdentity)
-			throw apiError(
-				'CONFLICT',
-				'The displayed contract changed. Review the current contract and try again.'
-			);
-		const { link, view } = found;
-		const reader = await versionReader(ctx, view.templateVersionId, link.companyId, true);
-		const appliedOverlays =
-			Object.keys(view.concessions).length > 0
-				? await readAppliedOverlays(reader, view.concessions)
-				: [];
-		// Reserve native read headroom for the link, company, and template wrappers.
-		if ((await reader.readBytes()) > 12_000_000)
-			return {
-				kind: 'too-large' as const,
-				companyId: link.companyId,
-				templateVersionId: view.templateVersionId,
-				title: view.title,
-				concessions: view.concessions,
-				appliedOverlays
-			};
-		const blocks = await reader.blocks();
-		const result = {
-			kind: 'ready' as const,
-			companyId: link.companyId,
-			title: view.title,
-			blocks,
-			concessions: view.concessions,
-			appliedOverlays
-		};
-		return getConvexSize(result) > 15_000_000
-			? {
-					kind: 'too-large' as const,
-					companyId: link.companyId,
-					templateVersionId: view.templateVersionId,
-					title: view.title,
-					concessions: view.concessions,
-					appliedOverlays
-				}
-			: result;
-	}
-});
-
-/** Blocks-only fallback when the combined buyer download snapshot exceeds one read envelope. */
-export const downloadBlocks = internalQuery({
-	args: { token: v.string(), templateVersionId: v.id('templateVersions') },
-	returns: v.array(sourceBlock),
-	handler: async (ctx, { token, templateVersionId }) => {
-		const found = await resolveView(ctx, token);
-		if (!found || found.view.templateVersionId !== templateVersionId)
-			throw apiError(
-				'CONFLICT',
-				'The displayed contract changed. Review the current contract and try again.'
-			);
-		const reader = await versionReader(ctx, templateVersionId, found.link.companyId, true);
-		return reader.blocks();
-	}
-});
-
-export const authorizeDownload = internalQuery({
-	args: { token: v.string(), displayIdentity: v.string() },
-	returns: v.null(),
-	handler: async (ctx, { token, displayIdentity }) => {
-		const found = await resolveView(ctx, token);
-		if (!found || found.view.displayIdentity !== displayIdentity)
-			throw apiError(
-				'CONFLICT',
-				'The displayed contract changed. Review the current contract and try again.'
-			);
-		return null;
 	}
 });

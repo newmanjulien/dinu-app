@@ -19,13 +19,21 @@ export function deferred<T>() {
 
 type Observation = {
 	name: string;
-	args: { id?: string; ids?: string[] };
+	args: {
+		id?: string;
+		ids?: string[];
+		contractId?: string;
+		contractIds?: string[];
+		bookingId?: string;
+		mode?: string;
+	};
 	update: (value: unknown) => void;
 	error: (error: Error) => void;
 	released: boolean;
 };
 export function controlledClient(onSubscribe?: (observation: Observation) => void) {
 	const observations: Observation[] = [];
+	const cachedValues = new Map<string, unknown>();
 	const mutation = vi.fn(() => new Promise<never>(() => {}));
 	const subscribe: SnapshotClient['onUpdate'] = <Query extends FunctionReference<'query'>>(
 		reference: Query,
@@ -33,20 +41,38 @@ export function controlledClient(onSubscribe?: (observation: Observation) => voi
 		update: (value: FunctionReturnType<Query>) => void,
 		error?: (error: Error) => unknown
 	) => {
+		const name = getFunctionName(reference);
+		const cacheKey = `${name}:${JSON.stringify(args)}`;
 		const observation: Observation = {
-			name: getFunctionName(reference),
+			name,
 			args,
-			update: (value) => update(value as FunctionReturnType<Query>),
+			update: (value) => {
+				cachedValues.set(cacheKey, value);
+				update(value as FunctionReturnType<Query>);
+			},
 			error: (failure) => {
+				cachedValues.delete(cacheKey);
 				error?.(failure);
 			},
 			released: false
 		};
 		observations.push(observation);
 		onSubscribe?.(observation);
-		return () => {
+		const release: ReturnType<SnapshotClient['onUpdate']> = () => {
 			observation.released = true;
+			// Mirror real ConvexClient: synchronous unsubscribe+resubscribe in the same flush still
+			// sees the cached value, while detached queries evict asynchronously (like QueryRemoved).
+			queueMicrotask(() => {
+				if (
+					!observations.some(
+						(o) => !o.released && `${o.name}:${JSON.stringify(o.args)}` === cacheKey
+					)
+				)
+					cachedValues.delete(cacheKey);
+			});
 		};
+		release.getCurrentValue = () => cachedValues.get(cacheKey) as FunctionReturnType<Query>;
+		return release;
 	};
 	const onUpdate = vi.fn(subscribe);
 	const live = (name: string) => observations.filter((o) => o.name === name && !o.released);
@@ -67,7 +93,7 @@ export function controlledClient(onSubscribe?: (observation: Observation) => voi
 	const publishDetails = (values: TemplateContentSnapshot[]) => {
 		for (const value of values) {
 			if (value.status !== 'present') throw new Error('Specify an item for a batch fixture.');
-			publishDetail(value.item._id, value);
+			publishDetail(value.item.id, value);
 		}
 	};
 	return {

@@ -11,7 +11,7 @@
 	import WorkspaceRouteFrame from '$lib/workspace/components/chrome/WorkspaceRouteFrame.svelte';
 	import type { TemplateRouteFrameState } from '$lib/templates/route-frame';
 	import { loadDocumentSearch } from '$lib/document/components/tools/document-tools';
-	import { getTemplateAuthoringSession } from '$lib/playbook/state/template-authoring-session.svelte';
+	import { getPlaybookStore } from '$lib/playbook/state/playbook-store.svelte';
 	import type { TemplateAudience } from '$lib/playbook/model';
 	import { useViewer, useViewerSession } from '../state/viewer-session.svelte';
 	import { getWorkspaceDestinations, getWorkspaceRuntime } from '../state/context.svelte';
@@ -37,8 +37,8 @@
 	const viewer = useViewer();
 	const runtime = getWorkspaceRuntime();
 	const destinations = getWorkspaceDestinations();
-	const repAuthoring = getTemplateAuthoringSession('rep');
-	const buyerAuthoring = getTemplateAuthoringSession('buyer');
+	const repAuthoring = getPlaybookStore('rep');
+	const buyerAuthoring = getPlaybookStore('buyer');
 
 	const template = loadComponent(
 		loadTemplateWorkspace,

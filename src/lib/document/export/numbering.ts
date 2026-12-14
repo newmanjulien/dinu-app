@@ -1,4 +1,4 @@
-import type { SourceBlock } from '../../../document/source/source-model';
+import type { SourceBlock } from '../source/source-model';
 
 export type CanonicalNumbering = NonNullable<SourceBlock['numbering']> & { position: number };
 export const NUMBERING_NAMESPACE = 'urn:dinu:numbering';

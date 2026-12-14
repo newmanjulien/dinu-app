@@ -1,5 +1,6 @@
 import type { FunctionArgs } from 'convex/server';
 import type { api } from '../../../convex/_generated/api';
+import { MAX_MARK_SEEN_BATCH } from '../validators';
 
 export type SeenMessage = FunctionArgs<
 	typeof api.discussions.discussions.markSeen
@@ -52,8 +53,8 @@ export class DiscussionReads {
 		const send = this.send;
 		const entries = [...this.pending.entries()];
 		this.pending.clear();
-		for (let offset = 0; offset < entries.length; offset += 20) {
-			const batch = entries.slice(offset, offset + 20);
+		for (let offset = 0; offset < entries.length; offset += MAX_MARK_SEEN_BATCH) {
+			const batch = entries.slice(offset, offset + MAX_MARK_SEEN_BATCH);
 			const eligible = batch.filter(([, item]) => epoch === this.epoch && item.current());
 			let accepted = false;
 			try {

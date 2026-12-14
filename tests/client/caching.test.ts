@@ -11,7 +11,7 @@ import {
 	getContractSnapshotCache,
 	releaseContractSnapshotCache,
 	replaceContractCacheScope
-} from '../../src/lib/contracts/snapshot-cache';
+} from '../../src/lib/contracts/state/contract-store.svelte';
 import type { ReadyContract } from '../../src/lib/contracts/saved';
 import { block, item } from '../support/contract-data';
 import { observeSnapshotStorage } from './snapshot-storage-observer';
@@ -31,8 +31,8 @@ function fixture(): ReadyContract {
 		id,
 		status: 'ready',
 		contract: {
-			_id: id,
-			_creationTime: 1,
+			id,
+			createdAt: 1,
 			creatorId: 'synthetic-profile' as Id<'profiles'>,
 			companyId,
 			templateVersionId: 'synthetic-template' as Id<'templateVersions'>,
@@ -53,8 +53,8 @@ function fixture(): ReadyContract {
 					...item,
 					contentRevision: 1,
 					companyId,
-					_id: itemId,
-					_creationTime: 1
+					id: itemId,
+					createdAt: 1
 				}
 			]
 		}
@@ -84,13 +84,14 @@ function networkFixture() {
 					getFunctionName(reference) === getFunctionName(api.contracts.contracts.state)
 						? state()
 						: getFunctionName(reference) === getFunctionName(api.contracts.contracts.batchState)
-							? state().then((value: { _id: string } | null) =>
-									((args as { ids?: string[] } | undefined)?.ids ?? (value ? [value._id] : [])).map(
-										(id) => ({
-											id,
-											contract: value && value._id === id ? value : null
-										})
-									)
+							? state().then((value: { id: string } | null) =>
+									(
+										(args as { contractIds?: string[] } | undefined)?.contractIds ??
+										(value ? [value.id] : [])
+									).map((contractId) => ({
+										contractId,
+										contract: value && value.id === contractId ? value : null
+									}))
 								)
 							: version();
 				void work.then(

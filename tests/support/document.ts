@@ -29,8 +29,8 @@ export function documentFixture(count = 12) {
 	}));
 	const records: RepInstructionDetailRecord[] = blocks.map((_, i) => ({
 		audience: 'rep',
-		_id: `item-${i}` as Id<'playbookItems'>,
-		_creationTime: 1,
+		id: `item-${i}` as Id<'playbookItems'>,
+		createdAt: 1,
 		companyId,
 		contentRevision: 1,
 		currentRevisionId: `rev-${i}` as Id<'playbookItemRevisions'>,
@@ -90,8 +90,8 @@ export function createdContract(
 		id,
 		status: 'ready',
 		contract: {
-			_id: id as Id<'contracts'>,
-			_creationTime: 1,
+			id: id as Id<'contracts'>,
+			createdAt: 1,
 			companyId,
 			creatorId: 'profile' as Id<'profiles'>,
 			templateVersionId: 'version' as Id<'templateVersions'>,

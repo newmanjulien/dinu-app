@@ -17,6 +17,11 @@ export function csmAvailabilityScope(
 	return userId && sessionId ? JSON.stringify([userId, sessionId, generation]) : undefined;
 }
 
+// INVARIANT: `csm.bookings.cachedAvailability` MUST remain strictly on-demand (never subscribed
+// globally on `AppSession` or `TenantWorkspace`) so idle tabs do not receive push fan-out on
+// every Cal.com refresh. Ready UTC snapshots stay warm in RAM for `AVAILABILITY_RETENTION_MS`
+// (2 min) after the last lease detaches to bridge `/onboarding` -> `/template/setup` and
+// modal reopens, while timezone switching groups/formats cached UTC slots locally with 0 RPCs.
 /**
  * Pure session-scoped on-demand reactive UTC availability store (SWR).
  *

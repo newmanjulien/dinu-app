@@ -5,12 +5,12 @@ import type { StartupIdentity } from './data';
 import type { AccountViewer } from '../../workspace/state/viewer-session.svelte';
 
 export type SavedStartup = Extract<
-	FunctionReturnType<typeof api.contracts.contracts.routeBootstrap>,
-	{ kind: 'current' }
+	FunctionReturnType<typeof api.platform.startup.savedBootstrap>,
+	{ status: 'current' }
 > &
 	StartupIdentity;
 export type SavedReadIdentity = NonNullable<
-	FunctionReturnType<typeof api.contracts.contracts.routeContent>
+	FunctionReturnType<typeof api.platform.startup.savedContent>
 >['identity'];
 export type SavedStartupIdentity = SavedReadIdentity & StartupIdentity;
 export type SavedStartupContent = StartupContent<
@@ -43,7 +43,7 @@ export function savedStartupScopeMatches(startup: SavedStartup, viewer: AccountV
 		!viewer.company.deletion &&
 		viewer.membership.role === identity.role &&
 		viewer.membership.isOwner === identity.isOwner &&
-		startup.state._id === identity.contractId &&
+		startup.state.id === identity.contractId &&
 		startup.state.companyId === identity.companyId &&
 		startup.state.stateRevision === identity.stateRevision &&
 		startup.state.metadataRevision === identity.metadataRevision &&

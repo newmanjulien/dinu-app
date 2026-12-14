@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
-	import { setBuyerActivity } from '$lib/buyer/state/activity.svelte';
+	import { BuyerActivity } from '$lib/buyer/state/activity.svelte';
 	import { page } from '$app/state';
 	import AnonymousProvider from '$lib/buyer/components/AnonymousProvider.svelte';
 	import BuyerShell from '$lib/buyer/components/BuyerShell.svelte';
 	import Button from '$lib/ui/Button.svelte';
 	let { children, data } = $props();
-	const activity = setBuyerActivity();
+	const activity = new BuyerActivity();
 	onMount(() => activity.mount());
 </script>
 
@@ -25,6 +25,7 @@
 	<AnonymousProvider
 		>{#key page.params.token}<BuyerShell
 				token={page.params.token!}
+				{activity}
 				initialPageContext={data.resolvedRouteTitle.context}
 				buyerBootstrap={data.buyerBootstrap}
 				buyerContent={data.buyerContent}

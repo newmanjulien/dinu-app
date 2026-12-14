@@ -1,10 +1,9 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { ConvexError, v, type Infer } from 'convex/values';
-import type { Doc } from '../_generated/dataModel';
+import { v, type Infer } from 'convex/values';
+import type { Doc, Id } from '../_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
-import { readUiPreferences, readViewer } from '../accounts/accounts';
-import { uiPreferencesView, viewerResult } from '../accounts/lib/views';
-import { accessibleContract, requireMembership, type CompanyAccess } from '../accounts/lib/auth';
+import { requireMembership, type CompanyAccess } from '../accounts/lib/auth';
 import { liveLinkFor } from '../buyer/links';
 import { buyerName } from './lib/buyer';
 import { ensureContractCleanup } from './lib/cleanup';
@@ -32,14 +31,13 @@ import {
 	saveResult
 } from './lib/savedValidators';
 import { currentPointer } from '../templates/lib/pointer';
-import { versionReader, readSavedContentWire } from '../templates/lib/versionReads';
-import { contentRequestHints, savedContentWire } from '../platform/lib/contentOmission';
 import { frozenVersionIdentity } from '../templates/lib/validators';
 
 function contractTitle(value: string) {
 	const name = value.trim();
-	if (!name) throw new ConvexError('Enter a contract name.');
-	if (name.length > 200) throw new ConvexError('Contract names must be 200 characters or fewer.');
+	if (!name) throw apiError('VALIDATION', 'Enter a contract name.');
+	if (name.length > 200)
+		throw apiError('PAYLOAD_TOO_LARGE', 'Contract names must be 200 characters or fewer.');
 	return name;
 }
 
@@ -58,8 +56,8 @@ export function stateOf(contract: Contract) {
 export function metadataOf(contract: Contract) {
 	return {
 		...stateOf(contract),
-		_id: contract.root._id,
-		_creationTime: contract.root._creationTime,
+		id: contract.root._id,
+		createdAt: contract.root._creationTime,
 		companyId: contract.root.companyId,
 		creatorId: contract.root.creatorId,
 		templateVersionId: contract.root.templateVersionId,
@@ -131,9 +129,9 @@ export const browse = query({
 	}
 });
 
-function startupIdentity(
+export function startupIdentity(
 	access: CompanyAccess,
-	contract: Pick<Doc<'contracts'>, '_id' | 'stateRevision' | 'metadataRevision'>,
+	contract: { id: Id<'contracts'>; stateRevision: number; metadataRevision: number },
 	version: Infer<typeof frozenVersionIdentity>
 ): Infer<typeof savedReadIdentity> {
 	return {
@@ -143,69 +141,11 @@ function startupIdentity(
 		companyId: access.companyId,
 		role: access.membership.role,
 		isOwner: access.isOwner,
-		contractId: contract._id,
+		contractId: contract.id,
 		stateRevision: contract.stateRevision,
 		metadataRevision: contract.metadataRevision
 	};
 }
-
-/** One authorized snapshot of viewer, preferences, state and small captured-source facts. */
-export const routeBootstrap = query({
-	args: { id: v.string() },
-	returns: v.union(
-		v.object({
-			kind: v.literal('current'),
-			buyerName: v.union(v.string(), v.null()),
-			templateVersionId: v.id('templateVersions'),
-			state: liveContractMetadata,
-			viewer: viewerResult,
-			uiPreferences: uiPreferencesView,
-			identity: savedReadIdentity
-		}),
-		v.object({ kind: v.literal('unavailable') })
-	),
-	handler: async (ctx, { id }) => {
-		const access = await requireMembership(ctx);
-		const [state, viewer, uiPreferences] = await Promise.all([
-			installation(ctx, access.companyId).then((connection) =>
-				readLiveContract(ctx, access, id, connection)
-			),
-			readViewer(ctx, access),
-			readUiPreferences(ctx, access)
-		]);
-		if (!state) return { kind: 'unavailable' as const };
-		const reader = await versionReader(ctx, state.templateVersionId, access.companyId, true);
-		return {
-			kind: 'current' as const,
-			buyerName: state.buyerName,
-			templateVersionId: state.templateVersionId,
-			state,
-			viewer,
-			uiPreferences,
-			identity: startupIdentity(access, state, await reader.readIdentity())
-		};
-	}
-});
-
-/** Independently authorize current contract access; a prior bootstrap never grants this read. */
-export const routeContent = query({
-	args: { id: v.string(), hints: contentRequestHints },
-	returns: v.union(v.object({ identity: savedReadIdentity, content: savedContentWire }), v.null()),
-	handler: async (ctx, { id, hints }) => {
-		const access = await requireMembership(ctx);
-		const contractId = ctx.db.normalizeId('contracts', id);
-		const contract = contractId
-			? accessibleContract(await ctx.db.get('contracts', contractId), access)
-			: null;
-		if (!contract) return null;
-		const reader = await versionReader(ctx, contract.templateVersionId, access.companyId, true);
-		const version = await reader.readIdentity();
-		return {
-			identity: startupIdentity(access, contract, version),
-			content: await readSavedContentWire(reader, access, hints)
-		};
-	}
-});
 
 /** Shared live read lets batch and SSR callers reuse authorization and installation. */
 export async function readLiveContract(
@@ -255,29 +195,29 @@ export async function readLiveContract(
 	};
 }
 export const state = query({
-	args: { id: v.string() },
+	args: { contractId: v.string() },
 	returns: v.union(liveContractMetadata, v.null()),
-	handler: async (ctx, { id }) => {
+	handler: async (ctx, { contractId }) => {
 		const access = await requireMembership(ctx);
-		return readLiveContract(ctx, access, id, await installation(ctx, access.companyId));
+		return readLiveContract(ctx, access, contractId, await installation(ctx, access.companyId));
 	}
 });
 export const batchState = query({
-	args: { ids: v.array(v.string()) },
+	args: { contractIds: v.array(v.string()) },
 	returns: v.array(
 		v.object({
-			id: v.string(),
+			contractId: v.string(),
 			contract: v.union(liveContractMetadata, v.null())
 		})
 	),
-	handler: async (ctx, { ids }) => {
-		if (ids.length > 8) throw new ConvexError('Request at most 8 contracts.');
+	handler: async (ctx, { contractIds }) => {
+		if (contractIds.length > 8) throw apiError('VALIDATION', 'Request at most 8 contracts.');
 		const access = await requireMembership(ctx);
 		const connection = await installation(ctx, access.companyId);
 		return Promise.all(
-			[...new Set(ids)].map(async (id) => ({
-				id,
-				contract: await readLiveContract(ctx, access, id, connection)
+			[...new Set(contractIds)].map(async (contractId) => ({
+				contractId,
+				contract: await readLiveContract(ctx, access, contractId, connection)
 			}))
 		);
 	}
@@ -340,16 +280,19 @@ export const create = mutation({
 export const save = mutation({
 	args: {
 		membershipId: v.id('memberships'),
-		id: v.id('contracts'),
+		contractId: v.id('contracts'),
 		operationId: v.string(),
 		expectedStateRevision: v.number(),
 		selections
 	},
 	returns: saveResult,
-	handler: async (ctx, { id, membershipId, operationId, expectedStateRevision, selections }) => {
+	handler: async (
+		ctx,
+		{ contractId, membershipId, operationId, expectedStateRevision, selections }
+	) => {
 		const access = await requireMembership(ctx, membershipId);
 		validateOperationId(operationId);
-		const contract = await accessibleContractState(ctx, id, access);
+		const contract = await accessibleContractState(ctx, contractId, access);
 		if (!contract) return { status: 'deleted' as const };
 		return saveSelections(ctx, access, contract, {
 			operationId,
@@ -362,16 +305,16 @@ export const save = mutation({
 export const rename = mutation({
 	args: {
 		membershipId: v.id('memberships'),
-		id: v.id('contracts'),
+		contractId: v.id('contracts'),
 		title: v.string()
 	},
 	returns: v.null(),
-	handler: async (ctx, { id, membershipId, title: value }) => {
+	handler: async (ctx, { contractId, membershipId, title: value }) => {
 		const access = await requireMembership(ctx, membershipId);
-		const contract = await accessibleContractState(ctx, id, access);
-		if (!contract) throw new ConvexError('This contract was deleted.');
+		const contract = await accessibleContractState(ctx, contractId, access);
+		if (!contract) throw apiError('NOT_FOUND', 'This contract was deleted.');
 		if (await installation(ctx, access.companyId))
-			throw new ConvexError('Contract names are controlled by the linked HubSpot deal.');
+			throw apiError('CONFLICT', 'Contract names are controlled by the linked HubSpot deal.');
 		const name = contractTitle(value);
 		if (name === contract.root.title) return null;
 		const savedAt = Math.max(Date.now(), contract.root.savedAt + 1);
@@ -385,15 +328,15 @@ export const rename = mutation({
 });
 
 export const remove = mutation({
-	args: { membershipId: v.id('memberships'), id: v.id('contracts') },
+	args: { membershipId: v.id('memberships'), contractId: v.id('contracts') },
 	returns: v.null(),
-	handler: async (ctx, { id, membershipId }) => {
+	handler: async (ctx, { contractId, membershipId }) => {
 		const access = await requireMembership(ctx, membershipId);
-		const contract = await accessibleContractState(ctx, id, access);
-		await ensureContractCleanup(ctx, access.companyId, id, Boolean(contract));
+		const contract = await accessibleContractState(ctx, contractId, access);
+		await ensureContractCleanup(ctx, access.companyId, contractId, Boolean(contract));
 		if (!contract) return null;
-		await clearBuyerRefresh(ctx, id);
-		await ctx.db.delete('contracts', id);
+		await clearBuyerRefresh(ctx, contractId);
+		await ctx.db.delete('contracts', contractId);
 		return null;
 	}
 });
@@ -410,7 +353,7 @@ export async function createContract(
 		? await ctx.db.get('templateVersions', pointer.versionId)
 		: null;
 	if (!version || version.companyId !== access.companyId)
-		throw new ConvexError('The contract template is not available.');
+		throw apiError('VALIDATION', 'The contract template is not available.');
 	const id = await ctx.db.insert('contracts', {
 		companyId: access.companyId,
 		title: name,

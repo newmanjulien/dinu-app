@@ -1,20 +1,25 @@
 # Account entry and workspace routes
 
-Updated November 30, 2026. This describes the current route and session architecture. Route groups do not change public URLs. The [local data architecture](local-first-architecture.md) explains the storage split and remaining acceptance limits.
+This describes the current route and session architecture. Route groups do not change public URLs. The [local data architecture](local-first-architecture.md) explains the storage split and [invariants](invariants.md) summarizes load-bearing cross-route contracts.
 
 ## Route ownership
 
-Library paths below are relative to `src/lib/`. Auth components live in `auth/components/` and reactive account/session owners in `auth/state/`; pure auth helpers remain at the domain root. Workspace uses `workspace/components/` and `workspace/state/`, preserving `chrome/` and `company-setup/` within those layers. Pure chrome and setup policy stays in its concern folder. Data puts `StartupDataProvider` in `data/components/`, rune-based read/connection/loader owners in `data/state/`, and acquisition/preparation helpers in `data/startup/`. Onboarding remains a small flat domain.
+Library paths below are relative to `src/lib/`. Auth components live in `auth/components/` and reactive session/lifecycle owners in `auth/state/`; pure auth helpers remain at the domain root. Workspace uses `workspace/components/` and `workspace/state/`, preserving `chrome/` and `company-setup/` within those layers. Data puts rune-based unified query/connection/loader owners (`LiveQuery`, `PaginatedQuery`, `ConvexConnection`) in `data/state/`, and acquisition/preparation helpers in `data/startup/`. Onboarding remains a small flat domain.
 
 `workspace/destination-code.ts` owns shared dynamic document imports; `auth/account-preload.ts` orchestrates account and route-code preloads. Shared form presentation is `ui/FormButton.svelte` and `ui/FormTextInput.svelte`, wrapping the existing UI primitives. Contract-settings field copy, guide article layout and team invitation UI live beside their respective routes.
 
-| Layer                 | Owns                                                                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Root layout           | Route metadata, Clerk readiness, persistent session controller, startup preparation, lazy authenticated account host     |
-| Authenticated account | Convex transport, live account viewer, missing-profile initialization, recovery, account and membership cache identity   |
-| `(entry)`             | Shared entry presentation for `/login`, `/create-account`, and `/invitation`; signed-in identity and account switching   |
-| `(onboarding)`        | Grey full-page presentation for `/onboarding`; account authentication without workspace chrome                           |
-| `(workspace)`         | Persistent presentation/header, membership admission, scoped live bridge, document/editor resources and workspace routes |
+| Layer                         | Owns                                                                                                                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Root layout (`+layout.svelte`) | Pure shell/fonts/CSS, Convex preconnect, pathname-fenced `<title>` writer (zero Clerk/auth imports)                                                                    |
+| `(app)` layout                | `AppSessionProvider` / `AppSession`: Clerk readiness, lazy `ConvexConnection`, live `accounts.viewer`, `AccountPreparation`, `AccountLifecycle`, layout hint cookie, conditional pre-auth startup reads |
+| `(app)/(entry)`               | Shared entry presentation for `/login`, `/create-account`, and `/invitation`; signed-in identity and account switching                                                 |
+| `(app)/(onboarding)`          | Grey full-page presentation for `/onboarding`; account authentication without workspace chrome; `hooks.server.ts` fast-redirect for signed-out visitors                |
+| `(app)/(workspace)`           | `WorkspaceProvider` / `WorkspaceStore` (lightweight Frame-0 header/search/Home shell) + dynamically imported `TenantWorkspaceHost` / `createTenantWorkspace`           |
+| `(buyer)`                     | Auth-free `BuyerSession` (`AnonymousConvexProvider`, `BuyerDocumentStore`, `BuyerContentStorage`, optional cookie-hinted `BuyerSeller`) for `/[token=buyerCode]`       |
+
+Warm SPA navigation between `/contracts`, `/contracts/[id]`, and `/template` issues **zero** SvelteKit `__data.json` fetches: there are no `+page.server.ts` files on those document routes. Instead, `sequence(clerkHandler, initialRouteStreamHandle)` in `src/hooks.server.ts` attaches `{ pathname, ... }` SSR startup streams (`platform.startup.{homeBootstrap,savedBootstrap,savedContent,templateBootstrap,templateContent}`) onto `event.locals.initialRouteData` strictly on full document requests (`!event.isDataRequest`), and `(app)/(workspace)/+layout.server.ts` forwards it without reading `event.url` or `event.params` on authenticated requests. Root `<title>` and startup seeds are fenced strictly by `pathname === page.url.pathname`. Frame-0 `/contracts` layout hints live exclusively in the bounded `dinu_layout_v1` cookie (`role`, `templateReady`, `setupIncomplete`) with no `localStorage` presentation mirror.
+
+_Note: detailed historical paragraphs below retain original behavioral invariants; superseded intermediate component names map directly to the final owners above (`AuthBridge`/`AccountSession`/`StartupDataProvider`/`AccountGate`/`SessionScope` → `AppSessionProvider`/`AppSession`; `WorkspaceBoundary`/`WorkspaceScope`/`WorkspaceShell`/`ContractsFrame` → `WorkspaceProvider`/`WorkspaceStore`/`TenantWorkspaceHost`; `ContractEditors` → `ContractStore`; `TemplateAuthoringSession` → `PlaybookStore`; `BuyerContract` → `BuyerDocumentStore`)._
 
 Account authentication and company membership are separate requirements. The root does not render an app header. Login and invitation screens use the same responsive shell whether the visitor is signed out or already authenticated. Onboarding has its own presentation and uses the same root account/session providers. These screens do not import the workspace to hide its chrome.
 
@@ -101,6 +106,8 @@ Today, creating or joining a company completes onboarding. Future setup steps, s
 ## Navigation
 
 - Signed-out workspace requests redirect to `/login` with a safe local `returnTo`.
+- Signed-in requests to `/login` or `/create-account` (without a `__clerk_ticket`) redirect `303` on the server directly to the validated `returnTo` destination (defaulting to `/contracts`), bypassing `/onboarding`; any client-side fallback for an already-existing session on `/create-account` follows the same rule.
+- Authenticated sessions maintain a non-sensitive `dinu_signed_in=1` cookie (scoped to `.dinu.co` in production, host-only locally) as a UI hint for `dinu.co`; it carries no PII or auth authority and is cleared on logout, deletion, or unauthenticated server redirects.
 - Signed-in accounts without a company go to `/onboarding`, preserving the requested workspace destination.
 - Company creation or explicit invitation acceptance establishes membership, then opens the workspace.
 - Members visiting onboarding return to the requested workspace destination.
@@ -184,11 +191,7 @@ invitations own cancellation/rescheduling and native Google Meet links. Support
 videos use an app-controlled poster; an external player loads only after Play.
 There is no embedded calendar SDK or external booking fallback.
 
-Current availability uses the singleton UTC backend cache and a temporary bridge
-to the existing display owners. Final picker-owned UTC SWR remains in `I33`.
-See [CSM booking](delegation.md) for the implemented loading, recovery, ownership
-and provider contracts. No booking, upload, onboarding or ordinary route visit
-auto-opens a modal.
+Availability uses the singleton UTC backend cache (`calAvailabilityCache`) paired with the session-scoped reactive store (`src/lib/csm/availability.ts` / `state/availability.svelte.ts`): consumers (`OnboardingFlow`, `CsmWidget`, `CsmBooking`) acquire leases strictly on demand (zero idle Convex subscriptions), retain the last ready UTC snapshot in memory for two minutes after detaching, refresh via SWR when older than 45 seconds without blanking or clearing `selectedSlot`, and regroup UTC slots locally on timezone changes with zero network requests. `/template/setup` is registered in pre-auth startup reads (`templates.setup.status` + `csm.bookings.cachedAvailability`), and `CsmWidget.show()` starts modal code loading and availability freshness checks synchronously. See [CSM booking](delegation.md) for the full contract. No booking, upload, onboarding or ordinary route visit auto-opens a modal.
 
 ## Public buyer routes
 
@@ -199,7 +202,7 @@ old buyer route aliases are removed. The route lives in the shared `(buyer)` lay
 These routes bypass full account/workspace initialization and own an anonymous
 Convex client for the approved document. Existing dashboard sessions are recognised
 separately: a session-cookie hint may load the existing Clerk session, then a private
-Convex transport subscribes to the token-scoped `buyerLinks.sellerContext`. Only a
+Convex transport subscribes to the token-scoped `buyer.links.pageContext`. Only a
 verified member of the contract's company gets seller controls. Missing profiles,
 unrelated-company accounts and signed-out visitors get the buyer presentation.
 There is no sign-in flow on the link; sellers sign in through the dashboard.
@@ -252,9 +255,9 @@ The route catalog explicitly classifies loading presentations, including integra
 
 The anchored panel beside Copy link shows recorded openings and distinct-clause
 activity from the newest ten eligible visits, with five measured rows before
-scrolling. It uses an authorized trusted-clock mutation while open, refreshes every
-30 seconds and removes expired rows locally. No city or account tags are collected.
-Visitor numbers are contract-local approximate browsers, not people.
+scrolling. It uses the authorized live `buyer.activity.recent` query while open
+(filtering 30-day `expiresAt` with a local display clock without reading server wall-clock
+time). Visitor numbers are contract-local approximate browsers, not people.
 Page openings from the same browser share a visit until 30 minutes without
 meaningful activity. Refreshes and extra tabs within that window add no opening
 row. Scrolling, direct interaction and clause clicks update the inactivity clock;

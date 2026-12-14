@@ -5,7 +5,7 @@
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import { waitForRead } from '$lib/data/attempt';
 	import { useViewer, useViewerSession } from '$lib/workspace/state/viewer-session.svelte';
-	import type { ContractEditor } from '$lib/contracts/state/editors.svelte';
+	import type { ContractSession } from '$lib/contracts/state/contract-session.svelte';
 	import type { ContractBuyerLink } from '$lib/contracts/saved';
 	import { createDocumentWorkspace } from '$lib/document/runtime/workspace-factory';
 	import {
@@ -21,7 +21,7 @@
 	import { isBuyerItem, isRepItem } from '$lib/playbook/model';
 	import { setInteractionOwner } from '$lib/ui/interactions';
 	import { setAnnotationLabel } from '$lib/document/annotations/annotation-label';
-	import { DiscussionSession } from '$lib/discussions/state/session.svelte';
+	import { DiscussionStore } from '$lib/discussions/state/discussion-store.svelte';
 	import DocumentViewer from '$lib/document/components/viewer/DocumentViewer.svelte';
 	import DocumentPanelCard from '$lib/document/components/layout/DocumentPanelCard.svelte';
 	import DocumentPanelBody from '$lib/document/components/layout/DocumentPanelBody.svelte';
@@ -38,7 +38,7 @@
 		hasPendingChanges = false,
 		onFrame
 	}: {
-		editor: ContractEditor;
+		editor: ContractSession;
 		buyerLink: ContractBuyerLink;
 		active?: boolean;
 		paused?: boolean;
@@ -59,13 +59,13 @@
 		const concessions = buyerLink.concessions;
 		return snapshot.items.flatMap((item) => {
 			if (!isRepItem(item)) return [];
-			const optionId = concessions[item._id];
+			const optionId = concessions[item.id];
 			if (!optionId) return [];
 			const concession = item.concessions.find((c) => c.id === optionId);
 			if (!concession) return [];
 			return [
 				{
-					itemId: item._id,
+					itemId: item.id,
 					trigger: item.trigger,
 					concessions: [{ id: concession.id, changes: concession.changes }]
 				}
@@ -79,7 +79,7 @@
 		if (!snapshot) return [];
 		return snapshot.items.flatMap((item) =>
 			isBuyerItem(item)
-				? [{ itemId: item._id, trigger: item.trigger, explanation: item.explanation }]
+				? [{ itemId: item.id, trigger: item.trigger, explanation: item.explanation }]
 				: []
 		);
 	});
@@ -144,7 +144,7 @@
 			.map((item) => ({
 				itemId: item.itemId,
 				annotations: documentAnnotations({
-					_id: item.itemId,
+					id: item.itemId,
 					audience: 'buyer',
 					trigger: item.trigger,
 					concessions: []
@@ -160,7 +160,7 @@
 		});
 	});
 
-	const discussions = new DiscussionSession(
+	const discussions = new DiscussionStore(
 		client,
 		{ kind: 'seller', membershipId, id: contractId },
 		() => buyerLink.contentRevision,

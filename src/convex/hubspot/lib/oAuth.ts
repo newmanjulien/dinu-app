@@ -1,6 +1,8 @@
-import { ConvexError, type Infer } from 'convex/values';
+import type { Infer } from 'convex/values';
+import type { Id } from '../../_generated/dataModel';
 import type { MutationCtx } from '../../_generated/server';
 import { requirePermission } from '../../accounts/lib/auth';
+import { apiError } from '../../platform/lib/apiErrors';
 import { requireRateLimit } from '../../platform/lib/rateLimits';
 import { hubspotConfigured } from './config';
 import { credentialsFor } from './credentials';
@@ -10,9 +12,10 @@ import { oauthPurpose } from './quoteValidators';
 export async function reserveOAuthState(
 	ctx: MutationCtx,
 	hash: string,
-	purpose: Infer<typeof oauthPurpose> = 'base'
+	purpose: Infer<typeof oauthPurpose> = 'base',
+	membershipId?: Id<'memberships'>
 ) {
-	const access = await requirePermission(ctx, 'manageIntegrations');
+	const access = await requirePermission(ctx, 'manageIntegrations', membershipId);
 	await requireRateLimit(
 		ctx,
 		'hubspotOAuthStart',
@@ -29,7 +32,8 @@ export async function reserveOAuthState(
 		purpose === 'quotes' &&
 		(!connection || connection.status !== 'connected' || !hubspotConfigured())
 	)
-		throw new ConvexError(
+		throw apiError(
+			'PRECONDITION',
 			'Connect the normal HubSpot integration before installing HubSpot Quotes.'
 		);
 	await ctx.db.insert('hubspotOAuthStates', {

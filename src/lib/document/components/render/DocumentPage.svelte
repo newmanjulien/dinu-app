@@ -41,11 +41,22 @@
 		) => void;
 		structuralBoundaryAnnotations?: ReadonlyMap<string, readonly AnnotationMembership[]>;
 	} = $props();
-	const groups = $derived(
-		selectionDocument?.pages
-			.get(page.number)
-			?.filter((entry): entry is BreakOccurrence => entry.kind === 'break') ?? []
-	);
+	const breakGroupsByPlacement = $derived.by(() => {
+		const map = new Map<
+			PaginatedPage['placements'][number],
+			{ before: BreakOccurrence[]; after: BreakOccurrence[] }
+		>();
+		const entries = selectionDocument?.pages.get(page.number);
+		if (!entries) return map;
+		for (const entry of entries) {
+			if (entry.kind !== 'break') continue;
+			let bucket = map.get(entry.placement);
+			if (!bucket) map.set(entry.placement, (bucket = { before: [], after: [] }));
+			if (entry.edge === 'before') bucket.before.push(entry);
+			else bucket.after.push(entry);
+		}
+		return map;
+	});
 	function options(entry: BreakOccurrence): BoundaryOption[] {
 		// Display-only groups still need an owner for exact saved collapsed-text targets.
 		const boundaries = entry.group.boundaries.length
@@ -89,15 +100,16 @@
 	>
 		{#each page.placements as placement (fragmentKey(placement.fragment))}
 			{@const fragment = placement.fragment}
-			{#each groups.filter((group) => group.placement === placement && group.edge === 'before') as group (group.edge)}
-				{@render breakControls(group)}
-			{/each}<BlockFragment
+			{@const placementGroups = breakGroupsByPlacement.get(placement)}
+			{#if placementGroups}{#each placementGroups.before as group (group.edge)}
+					{@render breakControls(group)}
+				{/each}{/if}<BlockFragment
 				{fragment}
 				collapsed={placement.prepared.flowRole === 'empty'}
 				{interactive}
-			/>{#each groups.filter((group) => group.placement === placement && group.edge === 'after') as group (group.edge)}
-				{@render breakControls(group)}
-			{/each}
+			/>{#if placementGroups}{#each placementGroups.after as group (group.edge)}
+					{@render breakControls(group)}
+				{/each}{/if}
 		{/each}
 	</div><svg
 		class="pointer-events-none absolute inset-0 size-full mix-blend-multiply forced-colors:mix-blend-normal"

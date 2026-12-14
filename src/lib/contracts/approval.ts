@@ -41,7 +41,7 @@ export function deriveReviewTags(
 		errors?: ReadonlyMap<string, string>;
 	}
 ): ReviewTag[] {
-	const byId = new Map(items.map((item) => [item._id, item]));
+	const byId = new Map(items.map((item) => [item.id, item]));
 	const tags: ReviewTag[] = [];
 	for (const entry of concessions) {
 		const item = byId.get(entry.itemId);

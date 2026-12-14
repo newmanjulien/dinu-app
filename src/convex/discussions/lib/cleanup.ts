@@ -1,4 +1,5 @@
-import { ConvexError, getConvexSize, type Value } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { getConvexSize, type Value } from 'convex/values';
 import { MAX_STORAGE_DOCUMENT_BYTES } from '../../../lib/document/source/storage-limits';
 import type { ConcessionChangeSet } from '../../../lib/discussions/anchors';
 import type { SerializedChangeSet } from './cleanupValidators';
@@ -27,7 +28,10 @@ export function chunkChangeSet(changes: ConcessionChangeSet): SerializedChangeSe
 		for (const value of values) {
 			const size = getConvexSize(value);
 			if (size > MAX_STORAGE_DOCUMENT_BYTES - CHANGE_SET_PROGRESS_RESERVE)
-				throw new ConvexError('This comment invalidation exceeds supported cleanup storage.');
+				throw apiError(
+					'PAYLOAD_TOO_LARGE',
+					'This comment invalidation exceeds supported cleanup storage.'
+				);
 			if (
 				bytes > overhead &&
 				(bytes + size > CHANGE_SET_MAX_BYTES || field(chunk).length >= CHANGE_SET_MAX_ENTRIES)

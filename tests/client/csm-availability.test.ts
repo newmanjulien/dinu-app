@@ -189,3 +189,48 @@ it('times out cold subscriptions after the initial deadline and enforces minimum
 	const longNoticeSlot = new Date(base + 95 * 60_000).toISOString();
 	expect(untilLabelDelay(longNoticeSlot, base, 90)).toBe(5 * 60_000);
 });
+
+it('bridges onboarding to setup warm reuse within 2 minutes and keeps 0 active subscriptions when idle', async () => {
+	vi.useFakeTimers();
+	const base = Date.parse('2026-11-06T12:00:00Z');
+	vi.setSystemTime(base);
+	const fake = createFakeClient();
+	const store = new CsmAvailability();
+	store.retainScope('user-1:session-1:1');
+
+	// Idle before any picker or onboarding flow attaches: zero active subscriptions.
+	expect(fake.live()).toHaveLength(0);
+
+	// 1. Onboarding attaches and receives fresh UTC availability.
+	const releaseOnboarding = store.attach(fake.client);
+	expect(fake.live()).toHaveLength(1);
+	const warmSnapshot = ready(base, {
+		slots: [{ start: '2026-11-07T12:00:00.000Z', end: '2026-11-07T12:30:00.000Z' }]
+	});
+	fake.push(warmSnapshot);
+	expect(store.snapshot).toEqual(warmSnapshot);
+
+	// 2. Navigating off onboarding detaches immediately (0 active subscriptions) while retaining RAM snapshot.
+	releaseOnboarding();
+	expect(fake.live()).toHaveLength(0);
+	vi.advanceTimersByTime(30_000);
+	expect(store.snapshot).toEqual(warmSnapshot);
+
+	// 3. /template/setup attaches within 2 minutes: instant warm snapshot (loading === false) with no blanking.
+	const releaseSetup = store.attach(fake.client);
+	expect(store.loading).toBe(false);
+	expect(store.snapshot).toEqual(warmSnapshot);
+	expect(fake.live()).toHaveLength(1);
+
+	// 4. Stale SWR refresh pushes updated slots without ever blanking snapshot or entering loading state.
+	vi.advanceTimersByTime(AVAILABILITY_STALE_MS + 1_000);
+	store.refresh(fake.client);
+	await vi.waitFor(() => expect(fake.refresh).toHaveBeenCalledTimes(1));
+	expect(store.loading).toBe(false);
+	expect(store.snapshot).toEqual(warmSnapshot);
+
+	// 5. Detaching setup returns to 0 active subscriptions.
+	releaseSetup();
+	expect(fake.live()).toHaveLength(0);
+	store.dispose();
+});

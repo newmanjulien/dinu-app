@@ -46,11 +46,11 @@
 			page.data.initialRouteData?.pathname === page.url.pathname
 				? page.data.initialRouteData.routeBootstrap
 				: null;
-		return bootstrap?.kind === 'current' &&
+		return bootstrap?.status === 'current' &&
 			bootstrap.sessionId === sessionId &&
 			bootstrap.userId === owner.userId &&
 			owner.transportGeneration === initialGeneration &&
-			startupPath.replace(/\/+$/, '') === `/contracts/${bootstrap.state._id}`
+			startupPath.replace(/\/+$/, '') === `/contracts/${bootstrap.state.id}`
 			? bootstrap.templateVersionId
 			: undefined;
 	});
@@ -61,10 +61,10 @@
 		if (account === undefined) return true;
 		return Boolean(
 			account &&
-				!account.needsInitialization &&
-				account.membership &&
-				account.company &&
-				!account.company.deletion
+			!account.needsInitialization &&
+			account.membership &&
+			account.company &&
+			!account.company.deletion
 		);
 	});
 	const startupReadsActive = $derived(
@@ -120,14 +120,14 @@
 						? page.data.initialRouteData.routeBootstrap
 						: null;
 				const matchingSaved =
-					saved?.kind === 'current' &&
+					saved?.status === 'current' &&
 					saved.sessionId === sessionId &&
 					saved.userId === userId &&
 					owner.transportGeneration === initialGeneration &&
 					!publication.startupWithdrawal &&
 					publication.startupScopeMatches(saved.viewer) &&
 					savedStartupScopeMatches(saved, publication.account ?? saved.viewer) &&
-					path === `/contracts/${saved.state._id}`
+					path === `/contracts/${saved.state.id}`
 						? saved
 						: null;
 				const template = templateStartup?.opportunity();

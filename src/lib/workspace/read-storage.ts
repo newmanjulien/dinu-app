@@ -45,6 +45,7 @@ export function purgeWorkspaceReadStorage(scope: WorkspaceReadScope) {
 export const workspaceReadResources = {
 	cancelReads: () => owners.forEach(({ storage }) => storage.cancelReads()),
 	clear: () => owners.forEach(({ storage }) => storage.clear()),
+	clearCaches: () => owners.forEach(({ storage }) => storage.clear()),
 	endSession: () => {
 		for (const { storage } of [...owners]) storage.close();
 	},

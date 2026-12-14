@@ -38,7 +38,7 @@ export type AuthoringSource = {
 	selectionContext?: BreakPolicyContext;
 	document: CompiledDocument | null;
 	geometry: PlaybookGeometryIndex | null;
-	items: readonly { _id: string }[] | null;
+	items: readonly { id: string }[] | null;
 	available: boolean;
 	editingAvailable?: boolean;
 	editingUnavailableReason?: string;
@@ -137,7 +137,7 @@ export class AuthoringController {
 	}
 	get canEdit() {
 		const source = this.source();
-		const id = this.context?.confirmed?._id;
+		const id = this.context?.confirmed?.id;
 		return (
 			(source.editingAvailable ?? source.available) &&
 			source.itemsCurrent &&
@@ -150,7 +150,7 @@ export class AuthoringController {
 		const source = this.source();
 		if (source.editingUnavailableReason) return source.editingUnavailableReason;
 		if (!source.itemsCurrent) return this.copy.refreshing;
-		const id = this.context?.confirmed?._id;
+		const id = this.context?.confirmed?.id;
 		if (id && source.detailStatus) {
 			const status = source.detailStatus(id);
 			if (status === 'loading') return this.copy.loadingSelected;
@@ -239,7 +239,7 @@ export class AuthoringController {
 		const permission = evaluateConcessionAddition(
 			ready.document.index,
 			context.trigger,
-			context.confirmed?._id,
+			context.confirmed?.id,
 			ready.geometry,
 			ready.selectionContext
 		);
@@ -369,7 +369,7 @@ export class AuthoringController {
 		context.geometryVersion = geometry.version;
 		context.itemCount = items.length;
 		if (itemsCurrent) {
-			const id = context.remote?._id ?? context.confirmed?._id;
+			const id = context.remote?.id ?? context.confirmed?.id;
 			const record = id ? lookup(id)?.record : null;
 			context.queryPresent = record ? true : id && detailStatus?.(id) === 'loading' ? null : false;
 			if (record) {
@@ -383,7 +383,7 @@ export class AuthoringController {
 	private reconcileSelection() {
 		const context = this.context;
 		if (!context?.confirmed || !context.selectedAnnotationId) return;
-		const retained = this.source().lookup(context.confirmed._id);
+		const retained = this.source().lookup(context.confirmed.id);
 		if (
 			retained &&
 			retained.record.contentRevision >= context.confirmed.contentRevision &&
@@ -515,7 +515,7 @@ export class AuthoringController {
 			ready.document.index,
 			range,
 			context.trigger,
-			context.confirmed?._id,
+			context.confirmed?.id,
 			ready.geometry,
 			ready.selectionContext,
 			context.concessionDraft.concession
@@ -608,7 +608,7 @@ export class AuthoringController {
 		const item = retained?.record;
 		const annotation = retained?.annotations.find((annotation) => annotation.id === annotationId);
 		if (!item || !annotation || !this.permit({ kind: 'switch-item', itemId })) return false;
-		if (this.draft?.persistedId !== itemId) this.begin(templateDraft(item, item._id), item);
+		if (this.draft?.persistedId !== itemId) this.begin(templateDraft(item, item.id), item);
 		else this.clearFeedback();
 		const context = this.context!;
 		context.selectedAnnotationId = annotationId;
@@ -686,7 +686,7 @@ export class AuthoringController {
 			immutable({
 				kind: 'save',
 				request: {
-					...(context.confirmed ? { id: context.confirmed._id } : {}),
+					...(context.confirmed ? { id: context.confirmed.id } : {}),
 					item: context.payload,
 					expectedContentRevision: context.confirmed?.contentRevision ?? 0,
 					operationId: crypto.randomUUID()
@@ -700,7 +700,7 @@ export class AuthoringController {
 			? this.execute(
 					immutable({
 						kind: 'delete',
-						id: record._id,
+						id: record.id,
 						expectedContentRevision: record.contentRevision
 					})
 				)
@@ -717,7 +717,7 @@ export class AuthoringController {
 	}
 	/** Recovery is a new editing attempt; submitting it captures a fresh operation/revision. */
 	restore(recovery: AuthoringRecovery, current: DeepReadonly<TemplateItemRecord> | null) {
-		const context = this.begin(templateDraft(recovery.item, current?._id), current);
+		const context = this.begin(templateDraft(recovery.item, current?.id), current);
 		context.adoptContent(recovery.item);
 		context.trigger = immutable(recovery.item.trigger);
 		context.concessions = immutable(isRepItem(recovery.item) ? recovery.item.concessions : []);

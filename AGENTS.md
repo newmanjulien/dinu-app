@@ -43,13 +43,14 @@ These requirements are an exception to the existing-test restriction above:
 - Group document logic by annotations, composition, numbering, source, selection, and other document concerns.
 - Document UI lives in `document/components/{render,viewer,layout,tools,skeletons}/`.
 - Put single-route layouts and skeletons beside their owning route.
-- Keep server-only code in `src/lib/server/`, organized by domain; DOCX import/export lives in `server/docx/`.
+- Keep server-only code in `src/lib/server/`, organized by domain; DOCX import and HubSpot quote HTML live in `server/docx/`, and shared Word export lives in `document/export/`.
 - Convex domain roots contain callable endpoints; pure helpers and validators go in each domain’s `lib/`.
 - Cross-domain Convex infrastructure belongs in `src/convex/platform/`.
 - Use plural collection domains and strip redundant filename prefixes; retain descriptive component names.
 - Avoid feature barrels; keep only the existing `ui/index.ts` and `guides/index.ts` barrels.
 - Preserve test runtime groups; suite-specific harnesses live in `harnesses/`, and shared utilities in `tests/support/`.
 - Group scripts under `seed/`, `verify/`, or `ops/`; keep living docs in `docs/` and historical work in `docs/archive/`.
+- Before simplifying performance, caching, SSR, or document-engine boundaries, check [docs/invariants.md](docs/invariants.md) and nearby `// INVARIANT:` comments.
 
 ## UI styling
 

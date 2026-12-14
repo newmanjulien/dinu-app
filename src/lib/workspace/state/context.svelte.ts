@@ -2,7 +2,7 @@ import { getContext, setContext, untrack } from 'svelte';
 import type { Id } from '../../../convex/_generated/dataModel';
 import type { TemplateAudience } from '$lib/playbook/model';
 import type { SavedContractCard } from '$lib/contracts/card';
-import type { getContractSnapshotCache } from '$lib/contracts/snapshot-cache';
+import type { getContractSnapshotCache } from '$lib/contracts/state/contract-store.svelte';
 import type { DocumentResources } from '$lib/document/runtime/resources.svelte';
 import type { DocumentSourceInput } from '$lib/document/runtime/source.svelte';
 import type { RenderPriority } from '$lib/document/runtime/scheduler';
@@ -113,7 +113,14 @@ export class WorkspaceDestinations {
 	home(options: Pick<HomeDemand, 'current' | 'canStart'>) {
 		const owner = Symbol('home-preparation');
 		untrack(() => {
-			this.homeDemand = { owner, ...options, pending: true, searching: false, cards: [], urgent: [] };
+			this.homeDemand = {
+				owner,
+				...options,
+				pending: true,
+				searching: false,
+				cards: [],
+				urgent: []
+			};
 		});
 		return {
 			publish: (
@@ -131,7 +138,7 @@ export class WorkspaceDestinations {
 					)
 						return;
 					for (const card of cards)
-						this.options.cache.hint(card._id, card.templateVersionId, this.options.companyId);
+						this.options.cache.hint(card.id, card.templateVersionId, this.options.companyId);
 					this.homeDemand = { owner, ...options, cards, urgent, searching, pending };
 				});
 			},
@@ -216,13 +223,13 @@ export class WorkspaceDestinations {
 				? !this.homeDemand?.cards.length && this.options.canPrepareTemplate()
 					? path
 					: undefined
-				: this.homeDemand?.cards.some((card) => '/contracts/' + card._id === path)
+				: this.homeDemand?.cards.some((card) => '/contracts/' + card.id === path)
 					? path
 					: undefined;
 		}
 		const home = this.homeDemand!;
 		return home.cards[0]
-			? '/contracts/' + home.cards[0]._id
+			? '/contracts/' + home.cards[0].id
 			: this.options.canPrepareTemplate()
 				? '/template'
 				: undefined;
@@ -362,7 +369,7 @@ export class WorkspaceDestinations {
 			homeReady && enabled && !busy && !conservative && !explicit
 				? (home?.cards
 						.filter((card) => home.searching || card.hasUnreadComment)
-						.map((card) => card._id) ?? [])
+						.map((card) => card.id) ?? [])
 				: [];
 		const limit = conservative || explicit ? 1 : 4;
 		const fetchIds = [
@@ -501,6 +508,9 @@ export class WorkspaceDestinations {
 		untrack(() => {
 			if (this.available()) this.options.cache.reserveIntent(id);
 		});
+	}
+	isDeleted(id: string) {
+		return this.options.cache.isDeleted(id);
 	}
 	clear() {
 		untrack(() => {

@@ -33,17 +33,17 @@ export const storedSetupIntake = v.object({
 const customerPendingTemplate = v.object({ filename: v.string() });
 const bookingDetails = { progress: bookingProgress, receipt: v.union(bookingView, v.null()) };
 export const templateSetupStatus = v.union(
-	v.object({ ...bookingDetails, kind: v.literal('released') }),
+	v.object({ ...bookingDetails, status: v.literal('released') }),
 	v.object({
 		...bookingDetails,
-		kind: v.literal('intake'),
+		status: v.literal('intake'),
 		step: v.union(v.literal('team'), v.literal('negotiation'))
 	}),
-	v.object({ ...bookingDetails, kind: v.literal('upload') }),
-	v.object({ ...bookingDetails, kind: v.literal('waiting'), pending: customerPendingTemplate }),
+	v.object({ ...bookingDetails, status: v.literal('upload') }),
+	v.object({ ...bookingDetails, status: v.literal('waiting'), pending: customerPendingTemplate }),
 	v.object({
 		...bookingDetails,
-		kind: v.literal('booking'),
+		status: v.literal('booking'),
 		pending: v.union(customerPendingTemplate, v.null())
 	})
 );

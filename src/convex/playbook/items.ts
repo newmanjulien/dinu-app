@@ -1,3 +1,4 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { ConvexError, v } from 'convex/values';
 import { PlaybookGeometryIndex } from '../../lib/playbook/geometry-index';
 import { MAX_PLAYBOOK_ITEMS } from '../../lib/playbook/limits';
@@ -123,9 +124,9 @@ async function validateStructure(
 	const geometry = new PlaybookGeometryIndex(contract);
 	geometry.loadCertified(ordered.map((head) => [head._id, headStructure(head)] as const));
 	if (item.audience === 'rep') validateChangeReferences(contract, item);
-	geometry.validateTriggersReplacing(previous?._id, [item.trigger]);
+	geometry.validateTriggersReplacing(previous?.id, [item.trigger]);
 	for (const concession of playbookStructure(item).concessions)
-		geometry.validateChanges(concession.changes, previous?._id, [item.trigger]);
+		geometry.validateChanges(concession.changes, previous?.id, [item.trigger]);
 }
 /** All ordinary authoring uses one metadata/delta writer; no template source prose or snapshot serialization. */
 export const saveTemplateItem = mutation({
@@ -154,7 +155,7 @@ export const saveTemplateItem = mutation({
 			const prior = await receipt(ctx, key, inputs);
 			if (prior) {
 				if (prior.companyId !== access.companyId || !('templateItem' in prior))
-					throw new ConvexError('This operation is unavailable.');
+					throw apiError('OPERATION_INVALID', 'This operation is unavailable.');
 				const itemId = ctx.db.normalizeId('playbookItems', prior.result);
 				if (!itemId) throw new Error('Invalid template creation receipt.');
 				head = await ctx.db.get('playbookItems', itemId);
@@ -246,7 +247,7 @@ export const saveTemplateItem = mutation({
 				companyId: access.companyId,
 				key,
 				inputs,
-				result: next._id,
+				result: next.id,
 				templateItem: { renderKey: operationId }
 			});
 		} else {
@@ -254,8 +255,8 @@ export const saveTemplateItem = mutation({
 			if (!previousRevision) throw templateRejected('The saved rule revision is missing.');
 			const proposed: UnrevisedDetailRecord = {
 				...item,
-				_id: current._id,
-				_creationTime: current._creationTime,
+				id: current.id,
+				createdAt: current.createdAt,
 				companyId: access.companyId,
 				contentRevision: current.contentRevision + 1,
 				renderKey: current.renderKey,
@@ -277,7 +278,7 @@ export const saveTemplateItem = mutation({
 		if (current) {
 			const packedHead = compactHead(next);
 			await assertStorageCapacity(ctx, { documents: 1, bytes: documentBytes(packedHead) });
-			await ctx.db.replace('playbookItems', current._id, packedHead);
+			await ctx.db.replace('playbookItems', current.id, packedHead);
 		}
 		const versionId = await saveChangedVersion(ctx, captured, current, next, structuralChanged);
 		// The frozen branch inserts the final changed version once. Attach its new revision
@@ -371,8 +372,8 @@ export async function readCurrentStructure(
 		...state.watermark,
 		ready: true,
 		items: ordered.map((head) => ({
-			_id: head._id,
-			_creationTime: head.createdAt,
+			id: head._id,
+			createdAt: head.createdAt,
 			companyId: head.companyId,
 			contentRevision: head.contentRevision,
 			renderKey: head.renderKey,
@@ -405,7 +406,7 @@ export const batchContent = query({
 	args: { ids: v.array(v.id('playbookItems')), audience: templateAudience },
 	returns: v.array(v.object({ id: v.id('playbookItems'), content: itemContent })),
 	handler: async (ctx, { ids, audience }) => {
-		if (ids.length > 64) throw new ConvexError('Request at most 64 template items.');
+		if (ids.length > 64) throw apiError('VALIDATION', 'Request at most 64 template items.');
 		const access =
 			audience === 'buyer'
 				? await requirePermission(ctx, 'manageTemplate')

@@ -1,4 +1,5 @@
-import { ConvexError, type Infer } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { type Infer } from 'convex/values';
 import type { Doc, Id } from '../../_generated/dataModel';
 import type { QueryCtx } from '../../_generated/server';
 import type { CompanyAccess } from '../../accounts/lib/auth';
@@ -86,9 +87,9 @@ export function setupCallFor(row: Booking | null): Infer<typeof setupCallView> {
 }
 export function assertBookingAccess(owner: CompanyAccess, mode: Booking['mode']) {
 	if (mode === 'setup' && owner.company.templateSourceId)
-		throw new ConvexError('Your contract template is already set up.');
+		throw apiError('CONFLICT', 'Your contract template is already set up.');
 	if (mode === 'support' && !owner.company.templateSourceId)
-		throw new ConvexError('Support booking is available once your template is ready.');
+		throw apiError('VALIDATION', 'Support booking is available once your template is ready.');
 }
 export async function ownedBooking(
 	ctx: QueryCtx,
@@ -97,6 +98,6 @@ export async function ownedBooking(
 ) {
 	const row = await ctx.db.get('csmBookings', bookingId);
 	if (!row || row.companyId !== owner.companyId || row.profileId !== owner.profile._id)
-		throw new ConvexError('Booking is unavailable.');
+		throw apiError('UNAVAILABLE', 'Booking is unavailable.');
 	return row;
 }

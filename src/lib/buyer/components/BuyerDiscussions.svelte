@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { DiscussionSession } from '$lib/discussions/state/session.svelte';
+	import type { DiscussionStore } from '$lib/discussions/state/discussion-store.svelte';
 	import { loadComponent } from '$lib/data/state/component-loader.svelte';
 	import { getDocumentWorkspace } from '$lib/document/runtime/workspace-context';
-	import type { BuyerDocumentContent } from '../state/contract.svelte';
+	import type { BuyerDocumentContent } from '../state/document-store.svelte';
 	let {
 		content,
 		token,
@@ -14,7 +14,7 @@
 		token: string;
 		active: boolean;
 		prepare: boolean;
-		onSession: (session: DiscussionSession | undefined) => void;
+		onSession: (session: DiscussionStore | undefined) => void;
 	} = $props();
 	const { viewer } = getDocumentWorkspace();
 	// First-page availability demands the comment feed; it never waits for it.

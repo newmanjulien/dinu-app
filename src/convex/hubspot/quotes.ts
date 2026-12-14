@@ -1,6 +1,7 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { vOnCompleteArgs, type WorkId } from '@convex-dev/workpool';
 import { paginationResultValidator, type PaginationResult } from 'convex/server';
-import { ConvexError, v, type Infer } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import { approvedConcessionMap, contractReadiness } from '../../lib/contracts/changes';
 import { sourceBlock } from '../../lib/document/source/source-validators';
 import { internal } from '../_generated/api';
@@ -63,18 +64,18 @@ const summary = (row: Push) => ({
 });
 
 const requestInputs = (args: Request) =>
-	JSON.stringify([args.id, 'hubspot-quote', args.expectedStateRevision, args.destination]);
+	JSON.stringify([args.contractId, 'hubspot-quote', args.expectedStateRevision, args.destination]);
 
 async function requireQuotes(ctx: QueryCtx, contract: Contract) {
 	const connection = await requireContractWork(ctx, contract);
 	const quotes = connection?.quotes;
 	if (!connection || connection.status !== 'connected')
-		throw new ConvexError('Reconnect HubSpot before pushing this contract.');
-	if (!quotes?.enabled) throw new ConvexError('Ask an admin to install HubSpot Quotes.');
+		throw apiError('PRECONDITION', 'Reconnect HubSpot before pushing this contract.');
+	if (!quotes?.enabled) throw apiError('FORBIDDEN', 'Ask an admin to install HubSpot Quotes.');
 	if (!hasQuoteScopes(connection.scopes))
-		throw new ConvexError('Ask an admin to reconnect HubSpot Quotes.');
+		throw apiError('FORBIDDEN', 'Ask an admin to reconnect HubSpot Quotes.');
 	if (!hubspotConfigured())
-		throw new ConvexError('Pushing to HubSpot Quotes is temporarily unavailable.');
+		throw apiError('UNAVAILABLE', 'Pushing to HubSpot Quotes is temporarily unavailable.');
 	const { availability: _availability, ...destination } = contract.hubspot!;
 	return { connection, quotes, destination };
 }
@@ -130,7 +131,7 @@ async function resolveCommittedReceipt(
 	const id = ctx.db.normalizeId('hubspotQuotePushes', result);
 	const push = id ? await ctx.db.get('hubspotQuotePushes', id) : null;
 	if (!push || push.companyId !== companyId || push.contractId !== contractId)
-		throw new ConvexError('This push result is unavailable.');
+		throw apiError('UNAVAILABLE', 'This push result is unavailable.');
 	return summary(push);
 }
 
@@ -160,25 +161,29 @@ export const prepare = internalQuery({
 		const inputs = requestInputs(args);
 		const prior = await receipt(ctx, key, inputs);
 		if (prior) {
-			if (prior.companyId !== access.companyId || prior.contractId !== args.id)
-				throw new ConvexError('This push operation was already used.');
+			if (prior.companyId !== access.companyId || prior.contractId !== args.contractId)
+				throw apiError('OPERATION_INVALID', 'This push operation was already used.');
 			return {
 				kind: 'committed' as const,
-				summary: await resolveCommittedReceipt(ctx, access.companyId, args.id, prior.result)
+				summary: await resolveCommittedReceipt(ctx, access.companyId, args.contractId, prior.result)
 			};
 		}
 
-		const contract = await accessibleContractState(ctx, args.id, access);
-		if (!contract) throw new ConvexError('This contract is unavailable.');
+		const contract = await accessibleContractState(ctx, args.contractId, access);
+		if (!contract) throw apiError('UNAVAILABLE', 'This contract is unavailable.');
 		if (contract.root.stateRevision !== args.expectedStateRevision)
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'The saved contract changed. Review the current contract and try again.'
 			);
 		if (!contractReadiness(contract.root.concessions).ready)
-			throw new ConvexError('Approve or remove pending concessions before pushing a quote.');
+			throw apiError(
+				'PRECONDITION',
+				'Approve or remove pending concessions before pushing a quote.'
+			);
 		const { destination } = await requireQuotes(ctx, contract);
 		if (!sameDestination(args.destination, destination))
-			throw new ConvexError('The linked HubSpot deal changed. Prepare a new push.');
+			throw apiError('CONFLICT', 'The linked HubSpot deal changed. Prepare a new push.');
 
 		const concessions = approvedConcessionMap(contract.root.concessions);
 		const reader = await snapshotReader(ctx, contract.root);
@@ -224,14 +229,17 @@ export const commit = internalMutation({
 				/^[a-f0-9]{64}$/u.test(value)
 			)
 		)
-			throw new ConvexError('Invalid immutable push payload.');
+			throw apiError('VALIDATION', 'Invalid immutable push payload.');
 
 		const key = actionKey(access, 'quote', args.operationId);
 		const inputs = requestInputs(args);
 		const priorReceipt = await receipt(ctx, key, inputs);
 		if (priorReceipt) {
-			if (priorReceipt.companyId !== access.companyId || priorReceipt.contractId !== args.id)
-				throw new ConvexError('This push operation was already used.');
+			if (
+				priorReceipt.companyId !== access.companyId ||
+				priorReceipt.contractId !== args.contractId
+			)
+				throw apiError('OPERATION_INVALID', 'This push operation was already used.');
 			if (args.fileId)
 				await discardPendingFile(ctx, args.fileId, {
 					kind: 'company',
@@ -239,25 +247,34 @@ export const commit = internalMutation({
 				});
 			return {
 				kind: 'reused' as const,
-				summary: await resolveCommittedReceipt(ctx, access.companyId, args.id, priorReceipt.result)
+				summary: await resolveCommittedReceipt(
+					ctx,
+					access.companyId,
+					args.contractId,
+					priorReceipt.result
+				)
 			};
 		}
 
-		const contract = await accessibleContractState(ctx, args.id, access);
-		if (!contract) throw new ConvexError('This contract is unavailable.');
+		const contract = await accessibleContractState(ctx, args.contractId, access);
+		if (!contract) throw apiError('UNAVAILABLE', 'This contract is unavailable.');
 		if (
 			contract.root.templateVersionId !== args.preparedTemplateVersionId ||
 			contract.root.stateRevision !== args.expectedStateRevision ||
 			contract.root.title !== args.expectedTitle
 		)
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'The saved contract changed. Review the current contract and try again.'
 			);
 		if (!contractReadiness(contract.root.concessions).ready)
-			throw new ConvexError('Approve or remove pending concessions before pushing a quote.');
+			throw apiError(
+				'PRECONDITION',
+				'Approve or remove pending concessions before pushing a quote.'
+			);
 		const { quotes, destination } = await requireQuotes(ctx, contract);
 		if (!sameDestination(args.destination, destination))
-			throw new ConvexError('The linked HubSpot deal changed. Prepare a new push.');
+			throw apiError('CONFLICT', 'The linked HubSpot deal changed. Prepare a new push.');
 
 		let prior: Push | null = null;
 		for (const state of [
@@ -278,7 +295,7 @@ export const commit = internalMutation({
 			if (!candidate) continue;
 			if (
 				candidate.companyId !== access.companyId ||
-				candidate.contractId !== args.id ||
+				candidate.contractId !== args.contractId ||
 				candidate.fingerprint !== args.fingerprint ||
 				candidate.destination.accountId !== destination.accountId ||
 				candidate.destination.dealId !== destination.dealId
@@ -293,7 +310,10 @@ export const commit = internalMutation({
 				break;
 			}
 			if (quoteRunningUntil(candidate) > Date.now())
-				throw new ConvexError('This push is still stopping. Wait a moment, then push again.');
+				throw apiError(
+					'RATE_LIMITED',
+					'This push is still stopping. Wait a moment, then push again.'
+				);
 			await stop(
 				ctx,
 				candidate,
@@ -337,7 +357,7 @@ export const commit = internalMutation({
 				dueAt: now
 			}));
 
-		await remember(ctx, access.companyId, key, inputs, id, args.id);
+		await remember(ctx, access.companyId, key, inputs, id, args.contractId);
 		const requestedAt = Math.max(now, (contract.root.quoteRequests?.watermark ?? 0) + 1);
 		await ctx.db.patch('contracts', contract.root._id, {
 			quoteRequests: {
@@ -357,17 +377,19 @@ export const commit = internalMutation({
 
 export const latest = query({
 	args: {
-		id: v.id('contracts'),
+		contractId: v.id('contracts'),
 		pushId: v.optional(v.id('hubspotQuotePushes'))
 	},
 	returns: v.union(quoteSummary, v.null()),
 	handler: async (ctx, args) => {
 		const access = await requireMembership(ctx);
-		const root = await ctx.db.get('contracts', args.id);
+		const root = await ctx.db.get('contracts', args.contractId);
 		if (!root || !accessibleContract(root, access)) return null;
 		const pushId = args.pushId ?? root.quoteRequests?.latest?.pushId;
 		const row = pushId ? await ctx.db.get('hubspotQuotePushes', pushId) : null;
-		return row?.companyId === access.companyId && row.contractId === args.id ? summary(row) : null;
+		return row?.companyId === access.companyId && row.contractId === args.contractId
+			? summary(row)
+			: null;
 	}
 });
 
@@ -757,11 +779,12 @@ export const check = mutation({
 			row.companyId !== access.companyId ||
 			!accessibleContract(await ctx.db.get('contracts', row.contractId), access)
 		)
-			throw new ConvexError('This quote is unavailable.');
+			throw apiError('UNAVAILABLE', 'This quote is unavailable.');
 		if (row.state !== 'attention' || !row.quoteId) return null;
-		if (row.workId) throw new ConvexError('Wait for the current verification to finish.');
+		if (row.workId) throw apiError('CONFLICT', 'Wait for the current verification to finish.');
 		if (!row.fileId || (row.payloadExpiresAt ?? 0) <= Date.now())
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'The verification bytes expired. Review the existing quote in HubSpot; Dinu cannot recheck this transfer.'
 			);
 		await ctx.db.patch('hubspotQuotePushes', row._id, {

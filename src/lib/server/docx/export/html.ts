@@ -1,4 +1,4 @@
-import type { ExportBlock } from './content';
+import type { ExportBlock } from '../../../document/export/content';
 import { SaxesParser } from 'saxes';
 
 const escape = (text: string) =>

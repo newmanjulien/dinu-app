@@ -13,7 +13,7 @@ import { getFunctionName } from 'convex/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import { AccountLifecycle } from '../../../src/lib/auth/state/account-lifecycle.svelte';
-import { DraftJournal } from '../../../src/lib/contracts/state/draft-recovery.svelte';
+import { DraftJournal } from '../../../src/lib/contracts/state/draft-store.svelte';
 import type { TemplateContent } from '../../../src/lib/templates/model';
 import { deferred } from '../../support/transport';
 

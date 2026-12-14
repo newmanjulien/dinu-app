@@ -8,12 +8,12 @@
 	import { api } from '../../../convex/_generated/api';
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import { beginCreation, creationPhase } from '$lib/contracts/creation-perf';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import {
 		isHubSpotDealConflict,
 		isHubSpotInstallationRetired
 	} from '$lib/integrations/hubspot-refusals';
-	import { getContractSnapshotCache } from '$lib/contracts/snapshot-cache';
+	import { getContractSnapshotCache } from '$lib/contracts/state/contract-store.svelte';
 	import type { ContractCreationInput } from '$lib/contracts/saved';
 	let {
 		onOpen,
@@ -129,7 +129,7 @@
 				? 'This contract was deleted. Return to Contracts to start another contract.'
 				: createdId
 					? 'Your contract was created, but we couldn’t open it. Try again.'
-					: convexErrorMessage(cause, 'We couldn’t create this contract. Try again.');
+					: apiErrorMessage(cause, 'We couldn’t create this contract. Try again.');
 		} finally {
 			if (active) busy = false;
 		}

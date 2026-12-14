@@ -39,7 +39,7 @@ export async function quoteArgs(f: Fixture, operationId = 'quote') {
 	const { availability, ...destination } = contract.hubspot!;
 	return {
 		membershipId: f.owner.membershipId,
-		id: f.id,
+		contractId: f.id,
 		operationId: fixtureOperationId(operationId),
 		expectedStateRevision: contract.root.stateRevision,
 		destination

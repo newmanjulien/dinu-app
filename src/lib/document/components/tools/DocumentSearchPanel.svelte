@@ -14,7 +14,7 @@
 	} = $props();
 
 	function handleInput(event: Event) {
-		session.setQuery((event.currentTarget as HTMLInputElement).value);
+		session.scheduleQuery((event.currentTarget as HTMLInputElement).value);
 	}
 
 	function handleInputKeydown(event: KeyboardEvent) {

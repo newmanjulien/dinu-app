@@ -3,7 +3,7 @@
 	import { loadComponent } from '$lib/data/state/component-loader.svelte';
 	import PendingInteraction from '$lib/ui/PendingInteraction.svelte';
 	import type { DocumentHighlightController } from '$lib/document/highlights/controller';
-	import type { DiscussionSession } from '../state/session.svelte';
+	import type { DiscussionStore } from '../state/discussion-store.svelte';
 	import type DiscussionPanels from './DiscussionPanels.svelte';
 	let {
 		session,
@@ -16,7 +16,7 @@
 		obscured = false,
 		onActivate
 	}: {
-		session: DiscussionSession;
+		session: DiscussionStore;
 		highlights?: DocumentHighlightController;
 		documentRoot?: HTMLElement | null;
 		layout?: HTMLElement | null;
@@ -29,7 +29,7 @@
 	type Activation = {
 		id: string;
 		restoreToDocument: boolean;
-		session: DiscussionSession;
+		session: DiscussionStore;
 		policy: number;
 		render: unknown;
 	};
@@ -37,7 +37,7 @@
 	let panels = $state<DiscussionPanels>();
 	let selection = $state.raw<{
 		render: unknown;
-		session: DiscussionSession;
+		session: DiscussionStore;
 		policy: number;
 	}>();
 	let pointer = $state<number | null>(null);

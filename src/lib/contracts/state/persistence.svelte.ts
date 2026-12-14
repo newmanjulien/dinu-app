@@ -4,7 +4,7 @@ import { MAX_SELECTED_CONCESSIONS } from '../../document/selection/limits';
 import { sameSelection } from '../../playbook/model';
 import { concessionSelectionMap } from '../changes';
 import type { ContractDraft, ContractSaveRequest } from '../draft-values';
-import { convexErrorMessage } from '$lib/data/convex-error';
+import { apiErrorMessage } from '$lib/data/convex-error';
 import {
 	olderContractState,
 	type ContractSaveResult,
@@ -379,11 +379,11 @@ export class ContractPersistence {
 			} else if (cause instanceof ConvexError) {
 				this.request = null;
 				this.fail(
-					convexErrorMessage(cause, 'We couldn’t save this contract. Your changes are still here.')
+					apiErrorMessage(cause, 'We couldn’t save this contract. Your changes are still here.')
 				);
 			} else {
 				this.fail(
-					convexErrorMessage(cause, 'We couldn’t save this contract. Your changes are still here.')
+					apiErrorMessage(cause, 'We couldn’t save this contract. Your changes are still here.')
 				);
 			}
 		} finally {

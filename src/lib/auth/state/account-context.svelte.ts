@@ -429,7 +429,7 @@ export class AccountContext {
 		});
 	}
 }
-const key = Symbol('account-context');
+export const ACCOUNT_CONTEXT_KEY = Symbol('account-context');
 export const setAccountContext = (session?: SessionAuthority, identity?: StartupIdentity | null) =>
-	setContext(key, new AccountContext(session, identity));
-export const useAccountContext = () => getContext<AccountContext | undefined>(key);
+	setContext(ACCOUNT_CONTEXT_KEY, new AccountContext(session, identity));
+export const useAccountContext = () => getContext<AccountContext | undefined>(ACCOUNT_CONTEXT_KEY);

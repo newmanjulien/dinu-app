@@ -38,6 +38,7 @@ export type MembershipRetirement = Readonly<{
 export type SessionResources = {
 	cancelReads: () => void;
 	clear: () => void;
+	clearCaches?: () => void;
 	endSession?: () => void;
 	captureMembershipRetirement?: (owner: MembershipRetirement) => () => void;
 	forgetAccount?: (userId: string) => void;
@@ -55,6 +56,7 @@ type Session = {
 	readonly transportGeneration: number;
 	registerEditor: (editor: SessionEditor) => () => void;
 	registerResources: (resources: SessionResources) => void;
+	clearCaches?: () => void;
 	reportAuth: (loading: boolean, authenticated: boolean) => void;
 	reportAccount: (ready: boolean, error?: string) => void;
 	retryAuth: () => void;
@@ -71,6 +73,7 @@ type Session = {
 		discard?: boolean
 	) => Promise<void>;
 };
+export type ViewerSession = Session;
 export const setViewerSession = (session: Session) => setContext(sessionKey, session);
 export const useViewerSession = () => getContext<Session>(sessionKey);
 export const setViewer = (viewer: () => Viewer) => setContext(viewerKey, viewer);

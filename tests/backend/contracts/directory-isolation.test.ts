@@ -68,12 +68,12 @@ describe('contractDirectory isolation guarantees', () => {
 				home as unknown as EndpointHandler<
 					QueryCtx,
 					Record<string, never>,
-					{ page: { _id: Id<'contracts'> }[] }
+					{ page: { id: Id<'contracts'> }[] }
 				>
 			)._handler({ ...ctx, db }, {});
 			return { result, counts };
 		});
-		expect(result.page.map((row) => row._id)).toEqual([f.id]);
+		expect(result.page.map((row) => row.id)).toEqual([f.id]);
 		expect(counts.reads.contracts ?? 0).toBe(0);
 		expect(counts.reads.contractDirectory ?? 0).toBeGreaterThan(0);
 	});
@@ -92,7 +92,7 @@ describe('contractDirectory isolation guarantees', () => {
 				{ ...ctx, db },
 				{
 					membershipId: f.rep.membershipId,
-					id: f.id,
+					contractId: f.id,
 					expectedGeneration: afterSave.review.generation,
 					operationId: fixtureOperationId('dir-iso-request')
 				}
@@ -119,7 +119,7 @@ describe('contractDirectory isolation guarantees', () => {
 				{ ...ctx, db },
 				{
 					membershipId: f.owner.membershipId,
-					id: f.id,
+					contractId: f.id,
 					expectedGeneration: afterDecide.review.generation,
 					expectedDecidedAt: completion.decidedAt,
 					operationId: fixtureOperationId('dir-iso-complete')
@@ -168,7 +168,7 @@ describe('contractDirectory isolation guarantees', () => {
 		const contract = await currentContract(f);
 		const link = await f.t.mutation(internal.buyer.links.capture, {
 			membershipId: f.owner.membershipId,
-			id: f.id,
+			contractId: f.id,
 			token: 'Ab3Cd4Ef5Gh6I',
 			operationId: fixtureOperationId('dir-iso-link'),
 			expectedStateRevision: contract.root.stateRevision
@@ -240,11 +240,11 @@ describe('frozen contract buyer-item preservation guarantee', () => {
 		});
 		if (created.status !== 'created') throw new Error('Expected created contract');
 
-		const routeContent = await f.t.query(api.contracts.contracts.routeContent, {
-			id: created.id
+		const routeContent = await f.t.query(api.platform.startup.savedContent, {
+			contractId: created.id
 		});
 		const frozenContent = await f.t.query(api.templates.templates.frozenContent, {
-			versionId: created.contract.templateVersionId
+			templateVersionId: created.contract.templateVersionId
 		});
 		const routeBuyerItems = routeContent?.content.metadata.items.filter(isBuyerItem) ?? [];
 		const frozenBuyerItems = frozenContent?.metadata.items.filter(isBuyerItem) ?? [];

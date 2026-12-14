@@ -4,12 +4,13 @@
 	import CsmBookingLayout from './CsmBookingLayout.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { ConvexError } from 'convex/values';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import { useConvexClient } from 'convex-svelte';
 	import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import { api as backend } from '../../../convex/_generated/api';
 	import { ReadAttempt, waitForRead } from '$lib/data/attempt';
+	import { LiveQuery } from '$lib/data/state/live-query.svelte';
 	import Button from '$lib/ui/Button.svelte';
 	import SkeletonBlock from '$lib/ui/SkeletonBlock.svelte';
 	import CaretDownIcon from 'phosphor-svelte/lib/CaretDownIcon';
@@ -30,6 +31,8 @@
 	} from '../time';
 
 	type Receipt = NonNullable<FunctionReturnType<typeof backend.csm.bookings.current>>;
+	type SetupStatusData = FunctionReturnType<typeof backend.templates.setup.status>;
+	type Shared = SetupStatusData['progress'];
 	let {
 		owner: initialOwner,
 		mode: initialMode,
@@ -37,6 +40,7 @@
 		onBooked,
 		inProgress = $bindable(false),
 		admission = 'ready',
+		setupStatus,
 		flushTop = false,
 		description = 'Choose a time that works for you.'
 	}: {
@@ -46,6 +50,12 @@
 		onBooked?: () => void;
 		inProgress?: boolean;
 		admission?: Shared['state'];
+		setupStatus?: {
+			data: SetupStatusData | undefined;
+			loaded: boolean;
+			error: boolean;
+			retry: () => void;
+		};
 		flushTop?: boolean;
 		description?: string;
 	} = $props();
@@ -53,8 +63,7 @@
 	const client = useConvexClient();
 	const id = $props.id();
 	const mode = untrack(() => initialMode);
-	type Shared = FunctionReturnType<typeof backend.templates.setup.status>['progress'];
-	let shared = $state<Shared>();
+	let shared = $state.raw<Shared>();
 	let sharedLoaded = $state(mode !== 'setup');
 	let sharedError = $state(false);
 	const initialZone = untrack(() => initialTimeZone);
@@ -69,7 +78,7 @@
 		owner.availability.error ? 'Available times couldn’t load. Please try again.' : ''
 	);
 	let message = $state('');
-	let receipt = $state<Receipt | null>(null);
+	let receipt = $state.raw<Receipt | null>(null);
 	let bookingId = $state<Id<'csmBookings'>>();
 	let bootLoaded = $state(false);
 	let bootError = $state(false);
@@ -128,7 +137,8 @@
 			])
 		)
 	);
-	const nearestUntil = $derived(slots.length ? untilLabel(slots[0].start, now) : undefined);
+	const nearestStart = $derived(slots[0]?.start);
+	const nearestUntil = $derived(nearestStart ? untilLabel(nearestStart, now) : undefined);
 	const current = () =>
 		mounted && !root.signal.aborted && membershipId === owner.membershipId && owner.current();
 	const interactive = () =>
@@ -141,11 +151,7 @@
 		!sharedError &&
 		(mode !== 'setup' || shared?.state === 'ready');
 	const availabilityActive = $derived(
-		mounted &&
-			!blocked &&
-			!owner.unresolved &&
-			owner.canRead(mode) &&
-			(mode !== 'setup' || (sharedLoaded && !sharedError && shared?.state === 'ready'))
+		mounted && !blocked && !owner.unresolved && owner.canRead(mode)
 	);
 
 	onMount(() => {
@@ -172,7 +178,8 @@
 		key: Id<'csmBookings'> | undefined
 	) {
 		if (!current() || expectedGeneration !== bindingGeneration) return;
-		if (bookingId && key !== bookingId) return;
+		if (bookingId && row && row.id !== bookingId) return;
+		if (bookingId && !key && !row) return;
 		if (key && row?.id !== key) return;
 		// An unbound stream may acknowledge only this immutable operation. Another tab's
 		// unresolved operation can be adopted only by the mutation's explicit acknowledgement.
@@ -215,125 +222,113 @@
 			});
 		}
 	}
-	/** Own the initial deadline and the continuing stream as one local lifetime. */
-	function startInitialSubscription<T>(
-		subscribe: (onValue: (value: T) => void, onError: () => void) => () => void,
-		onValue: (value: T) => void,
-		onFailure: () => void,
-		isCurrent: () => boolean
+	function applySetupStatus(
+		progress: Shared,
+		bookingReceipt: Receipt | null,
+		expectedGeneration: number,
+		key: Id<'csmBookings'> | undefined
 	) {
-		let active = true,
-			release: (() => void) | undefined;
-		const first = new ReadAttempt(15_000, root.signal);
-		// Convex subscriptions aren't idempotent: clear ownership before invoking release.
-		const stop = () => {
-			const dispose = release;
-			release = undefined;
-			dispose?.();
-		};
-		const fail = () => {
-			if (active && isCurrent()) onFailure();
-			active = false;
-			first.complete();
-			stop();
-		};
-		first.signal.addEventListener('abort', fail, { once: true });
-		try {
-			if (first.signal.aborted) fail();
-			else
-				release = subscribe((value) => {
-					if (!active || !isCurrent()) return;
-					first.complete();
-					onValue(value);
-				}, fail);
-			// A synchronous failure or abort can arrive before the handle is assigned.
-			if (!active) stop();
-		} catch {
-			fail();
+		const progressed = shared?.state !== progress.state;
+		if (shared && progressed) {
+			owner.availability.invalidate();
+			selectedSlot = undefined;
 		}
-		return () => {
-			active = false;
-			first.abort();
-			stop();
-		};
+		shared = progress;
+		sharedLoaded = true;
+		sharedError = false;
+		bootError = false;
+		bootLoaded = true;
+		receive(bookingReceipt, expectedGeneration, key);
+		if (progressed && progress.state === 'completed') {
+			owner.setUnresolved(false);
+			onBooked?.();
+		}
 	}
+	// Setup mode always receives merged `templates.setup.status` from its parent (TemplateSetup).
 	$effect(() => {
 		if (!mounted || mode !== 'setup') return;
-		const key = bookingId,
-			expectedGeneration = bindingGeneration;
-		void bootRetry;
-		return untrack(() => {
-			bootLoaded = false;
-			bootError = false;
-			return startInitialSubscription<FunctionReturnType<typeof backend.templates.setup.status>>(
-				(value, error) =>
-					client.onUpdate(
-						backend.templates.setup.status,
-						{
-							...(key ? { bookingId: key } : {})
-						},
-						value,
-						error
-					),
-				({ progress, receipt: bookingReceipt }) => {
-					if (!current() || expectedGeneration !== bindingGeneration) return;
-					const progressed = shared?.state !== progress.state;
-					if (shared && progressed) {
-						owner.availability.invalidate();
-						selectedSlot = undefined;
-					}
-					shared = progress;
-					sharedLoaded = true;
-					sharedError = false;
-					bootError = false;
-					bootLoaded = true;
-					receive(bookingReceipt, expectedGeneration, key);
-					if (progressed && progress.state === 'completed') {
-						owner.setUnresolved(false);
-						onBooked?.();
-					}
-				},
-				() => {
-					sharedError = true;
-					sharedLoaded = false;
-					bootError = true;
-					bootLoaded = false;
-					owner.availability.invalidate();
-				},
-				() => current() && expectedGeneration === bindingGeneration
-			);
+		if (!setupStatus) {
+			throw new Error('CsmBooking in setup mode requires setupStatus.');
+		}
+		const { data, loaded, error } = setupStatus;
+		const expectedGeneration = bindingGeneration;
+		untrack(() => {
+			if (error) {
+				sharedError = true;
+				sharedLoaded = false;
+				bootError = true;
+				bootLoaded = false;
+				owner.availability.invalidate();
+				return;
+			}
+			if (loaded && data) {
+				applySetupStatus(data.progress, data.receipt, expectedGeneration, undefined);
+			} else {
+				sharedLoaded = false;
+				bootLoaded = false;
+			}
 		});
 	});
+	// Keep the primary support attempt subscription stable across `book()` instead of tearing down
+	// and resubscribing when `bindingGeneration` increments or `bookingId` binds.
 	$effect(() => {
 		if (!mounted || mode !== 'support') return;
-		const key = bookingId,
-			expectedGeneration = bindingGeneration;
 		void bootRetry;
 		return untrack(() => {
 			bootLoaded = false;
 			bootError = false;
-			return startInitialSubscription<Receipt | null>(
-				(value, error) =>
-					client.onUpdate(
-						backend.csm.bookings.current,
-						{
-							mode,
-							...(key ? { bookingId: key } : {})
-						},
-						value,
-						error
-					),
-				(row) => {
+			const query = new LiveQuery(client, backend.csm.bookings.current, {
+				isCurrent: () => current(),
+				onValue: (row) => {
 					bootError = false;
 					bootLoaded = true;
-					receive(row, expectedGeneration, key);
+					receive(row, bindingGeneration, undefined);
 				},
-				() => {
+				onFailure: () => {
 					bootError = true;
 					bootLoaded = false;
+					query.dispose();
+				}
+			});
+			query.start({ mode });
+			return () => query.dispose();
+		});
+	});
+	const watchBoundAttempt = $derived(
+		mounted && Boolean(bookingId) && (!receipt || receipt.status === 'submitting')
+	);
+	// Companion watch strictly for a bound in-flight attempt so terminal failed/cancelled rows remain
+	// observable after activeBooking clears, without tearing down the primary subscription.
+	$effect(() => {
+		if (!watchBoundAttempt || !bookingId) return;
+		const key = bookingId;
+		const expectedGeneration = bindingGeneration;
+		return untrack(() => {
+			if (mode === 'setup') {
+				const query = new LiveQuery(client, backend.templates.setup.status, {
+					isCurrent: () =>
+						current() && expectedGeneration === bindingGeneration && bookingId === key,
+					onValue: ({ progress, receipt: bookingReceipt }) => {
+						applySetupStatus(progress, bookingReceipt, expectedGeneration, key);
+					},
+					onFailure: () => {
+						query.dispose();
+					}
+				});
+				query.start({ bookingId: key });
+				return () => query.dispose();
+			}
+			const query = new LiveQuery(client, backend.csm.bookings.current, {
+				isCurrent: () => current() && expectedGeneration === bindingGeneration && bookingId === key,
+				onValue: (row) => {
+					receive(row, expectedGeneration, key);
 				},
-				() => current() && expectedGeneration === bindingGeneration
-			);
+				onFailure: () => {
+					query.dispose();
+				}
+			});
+			query.start({ mode, bookingId: key });
+			return () => query.dispose();
 		});
 	});
 	$effect(() => {
@@ -345,12 +340,13 @@
 	});
 	// Repaint at each change of the nearest start's countdown and drop starts at their notice cutoff.
 	$effect(() => {
-		if (!mounted || blocked || !slots.length) return;
+		if (!mounted || blocked || !nearestStart) return;
+		const delay = untilLabelDelay(nearestStart, now, minimumBookingNotice);
 		const timer = setTimeout(
 			() => {
 				now = Date.now();
 			},
-			Math.max(1, untilLabelDelay(slots[0].start, Date.now(), minimumBookingNotice) + 1)
+			Math.max(1, delay + 1)
 		);
 		return () => clearTimeout(timer);
 	});
@@ -395,6 +391,10 @@
 		owner.availability.retry(client);
 	}
 	function retryBoot() {
+		if (mode === 'setup' && setupStatus) {
+			setupStatus.retry();
+			return;
+		}
 		bootError = false;
 		bootLoaded = false;
 		bootRetry++;
@@ -454,9 +454,9 @@
 				intent = undefined;
 				now = Date.now();
 				selectedSlot = undefined;
-				// Resume only after a fresh usable receipt, even for a definitive mutation error.
+				owner.setUnresolved(false);
 				bindingGeneration++;
-				message = convexErrorMessage(error, 'Your call wasn’t booked. Please try again.');
+				message = apiErrorMessage(error, 'Your call wasn’t booked. Please try again.');
 				return;
 			}
 			// The mutation may still commit. Check replays this same UUID until it can bind.
@@ -573,8 +573,8 @@
 						onclick={check}>{checking ? 'Checking…' : 'Check booking status'}</Button
 					>{/if}
 			</div>
-		{:else if mode !== 'setup' || !sharedLoaded || shared?.state === 'ready'}
-			<CsmTimeListLayout loading={loading || !bootLoaded} timeZoneId={id + '-zone'}>
+		{:else}
+			<CsmTimeListLayout {loading} timeZoneId={id + '-zone'}>
 				<div bind:this={timeList} tabindex="-1" aria-label="Available times" class="outline-none">
 					{#if readError || availability?.status === 'unavailable'}
 						<p class="text-[12.5px] leading-relaxed text-ink-muted">
@@ -647,7 +647,6 @@
 						onchange={(e) => {
 							if (!interactive()) return;
 							timeZone = e.currentTarget.value;
-							selectedSlot = undefined;
 						}}
 						>{#each zones as zone}<option value={zone}>{zone.replaceAll('_', ' ')}</option
 							>{/each}</select

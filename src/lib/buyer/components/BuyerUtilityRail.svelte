@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { getBuyerContract } from '../state/contract.svelte';
+	import { getBuyerSession } from '../state/buyer-session.svelte';
 	import UtilityRail from '$lib/workspace/components/chrome/UtilityRail.svelte';
-	const contract = getBuyerContract();
+	const contract = getBuyerSession().document;
 	const download = contract.download;
 	let desktop = $state<HTMLElement>();
 	let mobile = $state<HTMLElement>();

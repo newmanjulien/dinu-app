@@ -8,8 +8,8 @@ export { selections };
 
 export const contractCard = v.object({
 	templateVersionId: v.id('templateVersions'),
-	_id: v.id('contracts'),
-	_creationTime: v.number(),
+	id: v.id('contracts'),
+	createdAt: v.number(),
 	title: v.string(),
 	savedAt: v.number(),
 	hasUnreadComment: v.boolean(),
@@ -38,8 +38,8 @@ export const contractState = v.object({
 });
 
 export const contractMetadata = contractState.extend({
-	_id: v.id('contracts'),
-	_creationTime: v.number(),
+	id: v.id('contracts'),
+	createdAt: v.number(),
 	companyId: v.id('companies'),
 	creatorId: v.id('profiles'),
 	templateVersionId: v.id('templateVersions'),

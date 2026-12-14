@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type { Id } from '../../../convex/_generated/dataModel';
-	import type { ContractEditor } from '$lib/contracts/state/editors.svelte';
+	import type { ContractSession } from '$lib/contracts/state/contract-session.svelte';
 	import type { OperationStatus } from '$lib/workspace/chrome/operation-status';
 	import {
 		getDocumentResources,
@@ -39,7 +39,7 @@
 		onRetry,
 		onFrame
 	}: {
-		editor: ContractEditor;
+		editor: ContractSession;
 		mode?: 'negotiate' | 'comments';
 		onModeChange?: (mode: 'negotiate' | 'comments') => void;
 		interactionAdmitted?: boolean;
@@ -186,6 +186,90 @@
 	const hasPendingChangesForBuyer = $derived(
 		Boolean(editor.buyerLink && !sameSelection(editor.renderChoices, editor.buyerLink.concessions))
 	);
+	const EMPTY_REVIEW_TAGS: readonly never[] = Object.freeze([]);
+	const rejectSelect = () => false;
+	const viewerBindings: ViewerBindings = {
+		reserveReviewGutter: true,
+		get panelContent() {
+			return bindings?.panelContent ?? emptyPanel;
+		},
+		get footerContent() {
+			return bindings?.footerContent;
+		},
+		get failure() {
+			return bindings?.failure;
+		},
+		get onRetry() {
+			return bindings?.onRetry;
+		},
+		get hasPanel() {
+			return bindings?.hasPanel;
+		},
+		get selectedAnnotationId() {
+			return bindings?.selectedAnnotationId;
+		},
+		get reviewTags() {
+			return interactionAdmitted ? bindings?.reviewTags : EMPTY_REVIEW_TAGS;
+		},
+		get reviewNavigation() {
+			return bindings?.reviewNavigation;
+		},
+		get onReviewDecision() {
+			return bindings?.onReviewDecision;
+		},
+		get selectedConcessions() {
+			return bindings?.selectedConcessions ?? editor.renderChoices;
+		},
+		get allowPlaybookNavigation() {
+			return bindings?.allowPlaybookNavigation;
+		},
+		get playbookNavigationReady() {
+			return bindings?.playbookNavigationReady;
+		},
+		get onRemoveConcession() {
+			return bindings?.onRemoveConcession;
+		},
+		get panelTarget() {
+			return bindings?.panelTarget;
+		},
+		get onSelect() {
+			return bindings?.onSelect ?? rejectSelect;
+		},
+		get onDocumentBackground() {
+			return bindings?.onDocumentBackground;
+		},
+		get active() {
+			return !runtime.paused;
+		},
+		get foreground() {
+			return interactionAdmitted;
+		},
+		get prepare() {
+			return !runtime.paused && editor.definitionsReady;
+		},
+		get interactive() {
+			return interactionAdmitted && !session.blocked && editor.definitionsReady;
+		},
+		get annotationsVisible() {
+			return interactionAdmitted;
+		},
+		onPresentation: (outcome) => {
+			presentation = outcome;
+			bindings?.onPresentation?.(outcome);
+		}
+	};
+	function registerBindings(value: ViewerBindings) {
+		bindings = value;
+		return () => {
+			if (bindings === value) bindings = undefined;
+		};
+	}
+	function registerChrome(value: NonNullable<typeof chrome>) {
+		chrome = value;
+		return () => {
+			if (chrome === value) chrome = undefined;
+		};
+	}
 </script>
 
 {#snippet emptyPanel()}{/snippet}
@@ -198,12 +282,8 @@
 		{onVisible}
 		{onFailure}
 		{onRetry}
-		onBindings={(value) => {
-			bindings = value;
-		}}
-		onChrome={(value) => {
-			chrome = value;
-		}}
+		onBindings={registerBindings}
+		onChrome={registerChrome}
 	/>
 {:else}
 	<WorkspacePresentationReporter
@@ -225,6 +305,8 @@
 		onclickcapture={recordDocumentInput}
 		aria-label="Contract document"
 	>
+		<!-- INVARIANT: ContractCommentsView is lazy-mounted on first `commentsOpened` and intentionally
+		     retained offscreen while inactive for 0 ms tab toggling. Do not unmount on tab switch. -->
 		{#if commentsOpened && editor.buyerLink && CommentsView}
 			<div
 				class={!commentsActive
@@ -261,25 +343,7 @@
 				{/if}
 			{/if}
 		{:else}
-			<DocumentViewerSlot
-				{attachment}
-				entry={resource}
-				reserveReviewGutter
-				panelContent={emptyPanel}
-				selectedConcessions={editor.renderChoices}
-				onSelect={() => false}
-				{...bindings}
-				reviewTags={interactionAdmitted ? bindings?.reviewTags : []}
-				active={!runtime.paused}
-				foreground={interactionAdmitted}
-				prepare={!runtime.paused && editor.definitionsReady}
-				interactive={interactionAdmitted && !session.blocked && editor.definitionsReady}
-				annotationsVisible={interactionAdmitted}
-				onPresentation={(outcome) => {
-					presentation = outcome;
-					bindings?.onPresentation?.(outcome);
-				}}
-			/>
+			<DocumentViewerSlot {attachment} entry={resource} bindings={viewerBindings} />
 		{/if}
 	</main>
 </InteractionInputScope>

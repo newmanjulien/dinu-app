@@ -114,11 +114,11 @@ export class AuthoringContext {
 					audience: 'buyer',
 					explanation: this.content.explanation,
 					trigger: this.buyerTrigger!,
-					...(this.confirmed ? { persistedId: this.confirmed._id } : {})
+					...(this.confirmed ? { persistedId: this.confirmed.id } : {})
 				}
 			: {
 					audience: 'rep',
-					...(this.confirmed ? { persistedId: this.confirmed._id } : {}),
+					...(this.confirmed ? { persistedId: this.confirmed.id } : {}),
 					instructions: this.content.instructions,
 					approvalPolicy: this.content.approvalPolicy,
 					trigger: this.trigger,
@@ -182,8 +182,10 @@ export class AuthoringContext {
 			})
 		)
 	);
+	// Share the frozen structure across text keystrokes; avoid recursive `immutable()` over
+	// unchanged triggers/concessions on every character typed in prose fields.
 	payload: DeepReadonly<TemplateItem> = $derived(
-		immutable(
+		Object.freeze(
 			this.content.audience === 'buyer'
 				? {
 						audience: 'buyer' as const,
@@ -192,20 +194,20 @@ export class AuthoringContext {
 					}
 				: {
 						...this.structure,
-						instructions: semanticInstructions(this.content.instructions),
-						approvalPolicy: semanticApprovalPolicy(this.content.approvalPolicy)
+						instructions: Object.freeze(semanticInstructions(this.content.instructions)),
+						approvalPolicy: Object.freeze(semanticApprovalPolicy(this.content.approvalPolicy))
 					}
-		)
+		) as DeepReadonly<TemplateItem>
 	);
 	private proposedConcessionPayload = $derived(
 		this.concessionDraft && this.payload.audience === 'rep'
-			? immutable({
+			? ({
 					...this.payload,
 					concessions: [
 						...this.payload.concessions,
 						semanticConcession(this.concessionDraft.concession)
 					]
-				})
+				} as DeepReadonly<TemplateItem>)
 			: null
 	);
 	private contentReason = $derived(
@@ -221,11 +223,22 @@ export class AuthoringContext {
 		this.references(this.concessionDraft ? [this.concessionDraft.concession] : [])
 	);
 	private geometryReason = $derived(this.checkGeometry(this.validateGeometry, this.concessions));
-	private composerGeometryReason = $derived(
-		this.concessionDraft
-			? this.checkGeometry(this.validateComposerGeometry, [this.concessionDraft.concession])
-			: ''
-	);
+	// Track only structural concession targets so replacement-prose keystrokes never rerun
+	// full PlaybookGeometryIndex validation on every character.
+	private composerGeometryReason = $derived.by(() => {
+		if (!this.concessionDraft) return '';
+		const concession = this.concessionDraft.concession;
+		const targetsOnly: Concession = {
+			id: concession.id,
+			tier: concession.tier,
+			description: '',
+			changes: concession.changes.map((change) => ({
+				target: change.target,
+				replacement: []
+			}))
+		};
+		return this.checkGeometry(this.validateComposerGeometry, [targetsOnly]);
+	});
 	private capacityReason = $derived(this.capacity());
 	validation = $derived(
 		this.capacityReason || this.contentReason || this.geometryReason || this.referencesReason
@@ -242,7 +255,7 @@ export class AuthoringContext {
 			return 'Template exceeds the supported source or content size';
 		void this.geometryVersion;
 		return this.itemCount -
-			(this.confirmed && this.geometry.items.has(this.confirmed._id) ? 1 : 0) >=
+			(this.confirmed && this.geometry.items.has(this.confirmed.id) ? 1 : 0) >=
 			MAX_PLAYBOOK_ITEMS
 			? 'Template exceeds supported size'
 			: '';
@@ -263,7 +276,7 @@ export class AuthoringContext {
 		if (!validate || !this.geometry) return 'Wait for the template source';
 		void this.geometryVersion;
 		return this.validationReason(() =>
-			validate(this.confirmed?._id, {
+			validate(this.confirmed?.id, {
 				audience: this.audience,
 				trigger: this.trigger,
 				concessions

@@ -111,7 +111,7 @@ async function snapshotCapacity(ctx: MutationCtx, captured: LiveSnapshot) {
 				!revision ||
 				revision.companyId !== item.companyId ||
 				revision.contentRevision !== item.contentRevision ||
-				revision.itemCreatedAt !== item._creationTime ||
+				revision.itemCreatedAt !== item.createdAt ||
 				canonicalFingerprint(businessItem(revision.body)) !==
 					canonicalFingerprint(businessItem(item))
 			)
@@ -150,7 +150,7 @@ export async function saveTemplateVersion(
 	}
 	if (
 		captured.items.some((item) => item.companyId !== companyId) ||
-		new Set(captured.items.map((item) => item._id)).size !== captured.items.length ||
+		new Set(captured.items.map((item) => item.id)).size !== captured.items.length ||
 		new Set(captured.items.map((item) => item.currentRevisionId)).size !== captured.items.length
 	)
 		throw templateRejected('The saved rule revision is missing.');
@@ -168,7 +168,7 @@ export async function saveTemplateVersion(
 		},
 		templateSourceId,
 		items: captured.items.map((item) => ({
-			itemId: item._id,
+			itemId: item.id,
 			revisionId: item.currentRevisionId,
 			audience: item.audience
 		}))
@@ -285,7 +285,7 @@ export async function readAuthoringVersion(
 	if (!validationCertified(templateSource, certificate, version))
 		throw templateRejected('The template needs authoring certification.');
 	const references = versionReferences(version);
-	if (current && references.get(current._id)?.revisionId !== current.currentRevisionId)
+	if (current && references.get(current.id)?.revisionId !== current.currentRevisionId)
 		throw templateRejected('The saved rule revision is missing.');
 	return { pointer, version, templateSource, certificate: certificate! };
 }
@@ -299,11 +299,11 @@ export async function saveChangedVersion(
 	structuralChanged: boolean
 ) {
 	const { pointer, version, templateSource } = captured;
-	const id = previous?._id ?? next?._id;
+	const id = previous?.id ?? next?.id;
 	const references = versionReferences(version);
 	if (
 		!id ||
-		(previous && next && previous._id !== next._id) ||
+		(previous && next && previous.id !== next.id) ||
 		(previous
 			? references.get(id)?.revisionId !== previous.currentRevisionId
 			: references.has(id)) ||

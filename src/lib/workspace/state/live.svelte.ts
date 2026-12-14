@@ -4,7 +4,7 @@ import type { StartupIdentity } from '../../data/startup/data';
 import type { Viewer } from './viewer-session.svelte';
 import type { WorkspaceLists } from './lists.svelte';
 import type { setCompanySetup } from '$lib/workspace/state/company-setup/company-setup.svelte';
-import type { ContractEditors } from '$lib/contracts/state/editors.svelte';
+import type { ContractStore } from '$lib/contracts/state/contract-store.svelte';
 import type { ContractsLive } from '$lib/contracts/live';
 
 export type WorkspaceLiveIdentity = StartupIdentity & {
@@ -14,7 +14,7 @@ export type WorkspaceLiveIdentity = StartupIdentity & {
 	companyId: string;
 };
 export type WorkspaceChrome = { notice?: Snippet; status?: Snippet };
-export type WorkspaceActions = { client: ConvexClient; editors: ContractEditors };
+export type WorkspaceActions = { client: ConvexClient; editors: ContractStore };
 
 /** Disposable scoped services; the persistent layout never owns document resources. */
 export class WorkspaceLiveServices {

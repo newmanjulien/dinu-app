@@ -1,5 +1,5 @@
+import { apiError } from '../../platform/lib/apiErrors';
 import { RateLimiter } from '@convex-dev/rate-limiter';
-import { ConvexError } from 'convex/values';
 import { components } from '../../_generated/api';
 import type { MutationCtx } from '../../_generated/server';
 import type { Doc } from '../../_generated/dataModel';
@@ -61,7 +61,7 @@ export async function prepareDiscussionQuota(ctx: MutationCtx, link: Link, actor
 		budgets.map(({ name, key }) => limiter.check(ctx, name, { key }))
 	);
 	if (checks.some((result) => !result.ok))
-		throw new ConvexError('Too many messages. Try again shortly.');
+		throw apiError('RATE_LIMITED', 'Too many messages. Try again shortly.');
 	return {
 		commit: async () => {
 			await Promise.all(

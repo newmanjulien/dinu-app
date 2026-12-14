@@ -38,7 +38,7 @@ describe('HubSpot activity from contract operations', () => {
 		await f.t.mutation(api.contracts.contracts.save, args);
 		expect((await events(f)).map((e) => e.kind)).toEqual(['created', 'applied']);
 		const state = await f.t.query(api.contracts.contracts.state, {
-			id: f.id
+			contractId: f.id
 		});
 		expect(state?.concessions).toMatchObject([
 			{
@@ -57,7 +57,7 @@ describe('HubSpot activity from contract operations', () => {
 		const state = await playbookState(f);
 		const request = {
 			membershipId: f.rep.membershipId,
-			id: f.id,
+			contractId: f.id,
 			expectedGeneration: state.review.generation,
 			operationId: fixtureOperationId('request')
 		};
@@ -101,7 +101,7 @@ describe('HubSpot activity from contract operations', () => {
 		await expect(
 			f.t.mutation(api.contracts.approvals.request, {
 				membershipId: f.owner.membershipId,
-				id: f.id,
+				contractId: f.id,
 				expectedGeneration: state.review.generation,
 				operationId: fixtureOperationId('empty-request')
 			})
@@ -117,7 +117,7 @@ describe('HubSpot activity from contract operations', () => {
 		const afterSave = await playbookState(f);
 		await f.repClient.mutation(api.contracts.approvals.request, {
 			membershipId: f.rep.membershipId,
-			id: f.id,
+			contractId: f.id,
 			expectedGeneration: afterSave.review.generation,
 			operationId: fixtureOperationId('request-for-completion')
 		});
@@ -128,7 +128,7 @@ describe('HubSpot activity from contract operations', () => {
 		expect(
 			await f.t.mutation(api.contracts.approvals.complete, {
 				membershipId: f.owner.membershipId,
-				id: f.id,
+				contractId: f.id,
 				expectedGeneration: current.review.generation,
 				expectedDecidedAt: current.review.completion.decidedAt,
 				operationId: fixtureOperationId('complete-review')
@@ -142,7 +142,7 @@ describe('HubSpot activity from contract operations', () => {
 		]);
 		const removed = await f.t.mutation(api.contracts.contracts.save, {
 			membershipId: f.owner.membershipId,
-			id: f.id,
+			contractId: f.id,
 			selections: {},
 			expectedStateRevision: current.stateRevision,
 			operationId: fixtureOperationId('remove')
@@ -152,13 +152,13 @@ describe('HubSpot activity from contract operations', () => {
 		await expect(
 			f.t.mutation(api.contracts.contracts.rename, {
 				membershipId: f.owner.membershipId,
-				id: f.id,
+				contractId: f.id,
 				title: 'Renamed'
 			})
 		).rejects.toThrow('Contract names are controlled by the linked HubSpot deal.');
 		await f.t.mutation(api.contracts.contracts.remove, {
 			membershipId: f.owner.membershipId,
-			id: f.id
+			contractId: f.id
 		});
 		expect((await events(f)).map((e) => e.kind)).toEqual([
 			'created',

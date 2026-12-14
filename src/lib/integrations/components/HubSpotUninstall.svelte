@@ -6,7 +6,7 @@
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import { useHubSpotDeals } from '$lib/integrations/state/hubspot-deals.svelte';
 	import { useViewer, useViewerSession } from '$lib/workspace/state/viewer-session.svelte';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import { getIntegrationFeedback } from '$lib/integrations/state/feedback.svelte';
 	import Button from '$lib/ui/Button.svelte';
 	import ModalShell from '$lib/ui/ModalShell.svelte';
@@ -48,9 +48,15 @@
 	onDestroy(() => (mounted = false));
 
 	async function uninstall() {
-		if (!target || busy || !canUninstall) return;
+		if (!mounted || !target || busy || !canUninstall) return;
 		const installation = target;
 		const membershipId = viewer().membership.id;
+		const generation = session.transportGeneration;
+		const isCurrent = () =>
+			mounted &&
+			session.workspaceAdmitted &&
+			session.transportGeneration === generation &&
+			viewer().membership.id === membershipId;
 		busy = true;
 		error = null;
 		try {
@@ -60,24 +66,25 @@
 					connectionId: installation.id,
 					epoch: installation.epoch
 				});
-				if (!session.workspaceAdmitted || viewer().membership.id !== membershipId) return;
+				if (!isCurrent()) return;
 				feedback.trackQuotesRemoval(installation.epoch, installation.id);
 			} else {
 				const removalId = await client.mutation(api.hubspot.uninstall.uninstall, {
 					membershipId,
 					connectionId: installation.id
 				});
-				if (!session.workspaceAdmitted || viewer().membership.id !== membershipId) return;
+				if (!isCurrent()) return;
 				feedback.trackRemoval(removalId, installation.id);
 			}
 			target = null;
 			await tick();
-			if (mounted && session.workspaceAdmitted && viewer().membership.id === membershipId)
-				onUninstalled();
+			if (isCurrent()) onUninstalled();
 		} catch (cause) {
-			error = convexErrorMessage(cause, `We couldn’t uninstall ${name}. Try again.`);
+			if (mounted && session.transportGeneration === generation) {
+				error = apiErrorMessage(cause, `We couldn’t uninstall ${name}. Try again.`);
+			}
 		} finally {
-			busy = false;
+			if (mounted) busy = false;
 		}
 	}
 </script>

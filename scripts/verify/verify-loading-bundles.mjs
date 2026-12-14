@@ -37,12 +37,23 @@ function closure(roots) {
 	roots.forEach((chunk) => visit(chunk.file));
 	return [...visited].flatMap((file) => byFile.get(file)?.modules ?? []).map(modulePath);
 }
+const tenantRuntimeBannedOnFrame0 = [
+	'/src/lib/workspace/state/tenant-workspace.svelte.ts',
+	'/src/lib/workspace/components/TenantWorkspaceHost.svelte',
+	'/src/lib/contracts/state/contract-store.svelte.ts',
+	'/src/lib/playbook/state/playbook-store.svelte.ts',
+	'/src/lib/playbook/state/template-source.svelte.ts',
+	'/src/lib/data/immutable-storage.ts',
+	'/src/lib/contracts/snapshot-storage.ts',
+	'/src/lib/data/template-storage.ts'
+];
 const heavy = [
 	'/src/lib/document/runtime/workspace-factory.ts',
 	'/src/lib/document/pagination/profiler.ts',
 	'/src/lib/document/components/viewer/DocumentViewer.svelte',
 	'/src/lib/playbook/state/authoring-controller.svelte.ts',
-	'/node_modules/docx/',
+	'/src/lib/document/export/word.ts',
+	'/node_modules/fflate/',
 	'/src/lib/document/search/search-session.svelte.ts',
 	'/src/lib/document/components/tools/DocumentSearchTools.svelte',
 	'/src/lib/document/components/layout/UtilityPanel.svelte',
@@ -111,8 +122,7 @@ for (const [name, roots] of loadingGroups) {
 	const entries = new Set();
 	for (const root of roots) {
 		const coverage = byModule.get(modulePath(root));
-		if (!coverage?.size)
-			throw new Error(`No emitted chunk covers loading root ${root} (${name})`);
+		if (!coverage?.size) throw new Error(`No emitted chunk covers loading root ${root} (${name})`);
 		// Co-emitted roots are independently required but share closure traversal.
 		coverage.forEach((chunk) => entries.add(chunk));
 	}
@@ -120,8 +130,16 @@ for (const [name, roots] of loadingGroups) {
 	const violations = modules.filter((module) => heavy.some((path) => module.includes(path)));
 	if (name === 'public account frame')
 		violations.push(
+			...modules.filter(
+				(module) =>
+					module.includes('/src/lib/buyer/components/AnonymousProvider.svelte') ||
+					tenantRuntimeBannedOnFrame0.some((banned) => module.includes(banned))
+			)
+		);
+	if (name === 'persistent Contracts frame')
+		violations.push(
 			...modules.filter((module) =>
-				module.includes('/src/lib/buyer/components/AnonymousProvider.svelte')
+				tenantRuntimeBannedOnFrame0.some((banned) => module.includes(banned))
 			)
 		);
 	if (name === 'buyer contract entry')
@@ -131,8 +149,7 @@ for (const [name, roots] of loadingGroups) {
 					'/node_modules/@clerk/',
 					'/node_modules/svelte-clerk/',
 					'/src/lib/auth/components/ClerkSessionProvider.svelte',
-					'/src/lib/auth/components/AuthBridge.svelte',
-					'/src/lib/auth/components/AccountSession.svelte'
+					'/src/lib/auth/components/AppSessionProvider.svelte'
 				].some((banned) => module.includes(banned))
 			)
 		);
@@ -141,10 +158,14 @@ for (const [name, roots] of loadingGroups) {
 			`${name} statically imports heavy dependencies:\n${[...new Set(violations)].join('\n')}`
 		);
 }
-for (const module of heavy.filter((module) => !module.includes('node_modules'))) {
+for (const module of [
+	...heavy.filter((module) => !module.includes('node_modules')),
+	'/src/lib/workspace/state/tenant-workspace.svelte.ts',
+	'/src/lib/workspace/components/TenantWorkspaceHost.svelte'
+]) {
 	if (!byModule.has(modulePath(module)))
 		throw new Error(`Missing demanded document module ${module}`);
 }
 console.log(
-	`Loading dependency boundaries passed: ${loadingGroups.reduce((total, [, roots]) => total + roots.length, 0)} roots across ${loadingGroups.length} groups; heavy-import bans, public anonymous-provider exclusion, buyer auth exclusion and demanded document modules checked.`
+	`Loading dependency boundaries passed: ${loadingGroups.reduce((total, [, roots]) => total + roots.length, 0)} roots across ${loadingGroups.length} groups; heavy-import bans, public anonymous-provider exclusion, buyer auth exclusion, Frame-0 tenant-runtime exclusion and demanded modules checked.`
 );

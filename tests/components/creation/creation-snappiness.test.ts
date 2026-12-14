@@ -5,12 +5,12 @@ import { getFunctionName, type FunctionArgs } from 'convex/server';
 import type { api } from '../../../src/convex/_generated/api';
 import { DocumentResources } from '../../../src/lib/document/runtime/resources.svelte';
 import { createDocumentWorkspace } from '../../../src/lib/document/runtime/workspace-factory';
-import { ContractEditors } from '../../../src/lib/contracts/state/editors.svelte';
 import {
+	ContractStore,
 	getContractSnapshotCache,
 	replaceContractCacheScope,
 	contractCacheResources
-} from '../../../src/lib/contracts/snapshot-cache';
+} from '../../../src/lib/contracts/state/contract-store.svelte';
 import { createCacheScope } from '../../../src/lib/contracts/browser-storage';
 import { HubSpotDeals } from '../../../src/lib/integrations/state/hubspot-deals.svelte';
 import { HelpSession } from '../../../src/lib/help/session.svelte';
@@ -170,11 +170,11 @@ function fixture({ shared = true, frozen = true } = {}) {
 	const resources = shared
 		? new DocumentResources(layout.profiles, () => (controls.factory.ready ? factory : undefined))
 		: undefined;
-	const editors = new ContractEditors({
+	const editors = new ContractStore({
 		userId: state.session.userId!,
 		companyId: state.viewer.company.id,
 		membershipId: state.viewer.membership.id,
-		client: client as unknown as ConstructorParameters<typeof ContractEditors>[0]['client'],
+		client: client as unknown as ConstructorParameters<typeof ContractStore>[0]['client'],
 		cache,
 		registerEditor: (editor) => {
 			editor.resume();

@@ -93,15 +93,15 @@ async function fixture(selected = false) {
 			companyId
 		});
 		const foreignItem = await createAuthoringItem(ctx, { ...item, companyId });
-		const first = firstItem._id,
-			second = secondItem._id,
-			foreign = foreignItem._id;
+		const first = firstItem.id,
+			second = secondItem.id,
+			foreign = foreignItem.id;
 		const choices = { [first]: 'preferred', [second]: 'preferred' } as Record<
 			Id<'playbookItems'>,
 			string
 		>;
 		const references = [firstItem, secondItem].map((saved) => ({
-			itemId: saved._id,
+			itemId: saved.id,
 			revisionId: saved.currentRevisionId,
 			audience: 'rep' as const
 		}));
@@ -141,7 +141,7 @@ async function fixture(selected = false) {
 	if (selected)
 		await t.mutation(api.contracts.contracts.save, {
 			membershipId,
-			id: ids.id,
+			contractId: ids.id,
 			selections: ids.choices,
 			expectedStateRevision: 7,
 			operationId: fixtureOperationId('fixture-selection')
@@ -149,7 +149,7 @@ async function fixture(selected = false) {
 	return { t, membershipId, ...ids };
 }
 
-async function persisted(t: Awaited<ReturnType<typeof fixture>>['t'], id: SaveArgs['id']) {
+async function persisted(t: Awaited<ReturnType<typeof fixture>>['t'], id: SaveArgs['contractId']) {
 	return t.run(async (ctx) => {
 		const root = await ctx.db.get('contracts', id);
 		return root ? contractFromRoot(root) : null;
@@ -211,19 +211,19 @@ describe('saving work', () => {
 	it('acknowledges no-ops and replays without work, but rejects stale competing saves', async () => {
 		const { t, id, choices, membershipId } = await fixture(true);
 		const before = await persisted(t, id);
-		const beforeState = await t.query(api.contracts.contracts.state, { id });
+		const beforeState = await t.query(api.contracts.contracts.state, { contractId: id });
 		if (!beforeState) throw new Error('Fixture state missing');
 		const args = {
 			membershipId,
-			id,
+			contractId: id,
 			selections: choices,
 			expectedStateRevision: beforeState.stateRevision,
 			operationId: fixtureOperationId('unchanged-operation')
 		};
 		const { result, counts } = observeSave(t, args);
 		const {
-			_id,
-			_creationTime,
+			id: _contractId,
+			createdAt: _createdAt,
 			companyId,
 			creatorId,
 			templateVersionId,
@@ -251,7 +251,7 @@ describe('saving work', () => {
 
 		const changed = {
 			membershipId,
-			id,
+			contractId: id,
 			selections: {},
 			expectedStateRevision: beforeState.stateRevision,
 			operationId: fixtureOperationId('intervening-operation')
@@ -285,7 +285,7 @@ describe('saving work', () => {
 			const expectedReads = Object.keys(selected).length;
 			const { result, counts } = observeSave(t, {
 				membershipId,
-				id,
+				contractId: id,
 				selections: selected,
 				expectedStateRevision: 7 + index,
 				operationId
@@ -326,7 +326,7 @@ describe('saving work', () => {
 			await expect(
 				t.mutation(api.contracts.contracts.save, {
 					membershipId,
-					id,
+					contractId: id,
 					selections,
 					expectedStateRevision: 7,
 					operationId: fixtureOperationId('invalid-choice')
@@ -341,7 +341,7 @@ describe('saving work', () => {
 		const { t, id, membershipId } = await fixture();
 		const args = {
 			membershipId,
-			id,
+			contractId: id,
 			selections: {},
 			expectedStateRevision: 7,
 			operationId: fixtureOperationId('noop')

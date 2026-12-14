@@ -1,11 +1,11 @@
 import { httpRouter } from 'convex/server';
 import { ConvexError } from 'convex/values';
+import { apiErrorMessage } from './platform/lib/apiErrors';
 import { Webhook } from 'svix';
 import { internal } from './_generated/api';
 import { env, httpAction } from './_generated/server';
 import { preflight, upload } from './templates/setup';
 import { upload as uploadAvatar, preflight as avatarPreflight } from './accounts/avatars';
-import { download as buyerDownload, preflight as buyerDownloadPreflight } from './buyer/download';
 import { webhook as calWebhook } from './csm/bookings';
 import { readTextBody } from '../lib/utils/http-body';
 import { readDiscussionRequest } from '../lib/discussions/transport';
@@ -18,8 +18,6 @@ http.route({ path: '/template-setup/upload', method: 'POST', handler: upload });
 http.route({ path: '/template-setup/upload', method: 'OPTIONS', handler: preflight });
 http.route({ path: '/avatars/upload', method: 'POST', handler: uploadAvatar });
 http.route({ path: '/avatars/upload', method: 'OPTIONS', handler: avatarPreflight });
-http.route({ path: '/buyer/download', method: 'POST', handler: buyerDownload });
-http.route({ path: '/buyer/download', method: 'OPTIONS', handler: buyerDownloadPreflight });
 http.route({ path: '/cal/webhook', method: 'POST', handler: calWebhook });
 http.route({
 	path: '/clerk/webhook',
@@ -156,10 +154,7 @@ http.route({
 			)
 				return new Response(JSON.stringify(error.data), { status: 409, headers });
 			if (error instanceof ConvexError)
-				return failure(
-					typeof error.data === 'string' ? error.data : 'This message could not be saved.',
-					409
-				);
+				return failure(apiErrorMessage(error, 'This message could not be saved.'), 409);
 			console.error('Discussion request failed');
 			return failure('Comments are temporarily unavailable. Try again.', 503);
 		}

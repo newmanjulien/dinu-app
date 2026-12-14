@@ -17,3 +17,15 @@ export type ApiErrorData = { code: ApiErrorCode; message: string };
 export function apiError(code: ApiErrorCode, message: string) {
 	return new ConvexError<ApiErrorData>({ code, message });
 }
+
+export function apiErrorMessage(error: unknown, fallback: string) {
+	if (!(error instanceof ConvexError)) return fallback;
+	if (
+		error.data &&
+		typeof error.data === 'object' &&
+		'message' in error.data &&
+		typeof error.data.message === 'string'
+	)
+		return error.data.message;
+	return fallback;
+}

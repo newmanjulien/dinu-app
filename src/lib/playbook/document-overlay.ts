@@ -33,7 +33,7 @@ export type AnnotationMembership = DocumentAnnotation & { applied?: boolean };
 export const triggerAnnotationId = (renderKey: string) => JSON.stringify(['trigger', renderKey]);
 
 type AnnotationRecord = {
-	_id: string;
+	id: string;
 	renderKey?: string;
 	audience: TemplateAudience;
 	trigger: Trigger;
@@ -44,12 +44,12 @@ export function documentAnnotations(record: AnnotationRecord): DocumentAnnotatio
 	const concessions = record.concessions ?? [];
 	const highlightKind: AttachmentHighlightKind =
 		record.audience === 'buyer' ? 'explanation' : 'instruction';
-	const key = record.renderKey ?? record._id;
+	const key = record.renderKey ?? record.id;
 	return [
 		{
 			id: triggerAnnotationId(key),
 			kind: 'trigger',
-			itemId: record._id,
+			itemId: record.id,
 			highlightKind,
 			triggerId: record.trigger.id,
 			target: record.trigger.target
@@ -62,7 +62,7 @@ export function documentAnnotations(record: AnnotationRecord): DocumentAnnotatio
 							{
 								id: JSON.stringify(['concession-effect', key, concession.id, i]),
 								kind: 'concession-effect',
-								itemId: record._id,
+								itemId: record.id,
 								highlightKind,
 								concessionId: concession.id,
 								changeIndex: i,
@@ -100,7 +100,7 @@ export function toAppliedOverlayItems(overlays: readonly AppliedOverlay[]): Docu
 /** Only this projection may contribute Playbook data to render-source identity. */
 export function toDocumentOverlay(record: DeepReadonly<RepInstructionRecord>): DocumentOverlayItem {
 	return {
-		itemId: record._id,
+		itemId: record.id,
 		audience: 'rep',
 		annotations: documentAnnotations(record),
 		trigger: record.trigger,

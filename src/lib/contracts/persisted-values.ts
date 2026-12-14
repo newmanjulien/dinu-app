@@ -90,11 +90,11 @@ type Metadata = ReadyContract['contract'];
 export function validContractMetadata(value: unknown, id: string): value is Metadata {
 	return (
 		object(value) &&
-		value._id === id &&
+		value.id === id &&
 		text(value.creatorId) &&
 		text(value.companyId) &&
 		text(value.templateVersionId) &&
-		finite(value._creationTime) &&
+		finite(value.createdAt) &&
 		finite(value.savedAt) &&
 		validContractState(value)
 	);
