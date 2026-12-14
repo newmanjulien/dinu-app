@@ -1,7 +1,7 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import type { ContractEditor } from '../../../src/lib/contracts/state/editors.svelte';
+import type { ContractSession } from '../../../src/lib/contracts/state/contract-session.svelte';
 import Workspace from '../../../src/lib/contracts/components/SavedDocumentFrame.svelte';
 import { downloadWord } from '../../../src/lib/document/export/download';
 import { downloadState } from './harnesses/download-state.svelte';
@@ -98,7 +98,7 @@ async function fixture() {
 	mounted = mount(Workspace, {
 		target: document.body,
 		props: {
-			editor: f.editor as unknown as ContractEditor,
+			editor: f.editor as unknown as ContractSession,
 			onRetry() {}
 		}
 	});

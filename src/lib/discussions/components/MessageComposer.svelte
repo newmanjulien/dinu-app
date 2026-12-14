@@ -5,6 +5,7 @@
 	import { composerTextarea } from '../state/composer-textarea.svelte';
 	import { DISCUSSION_TEXT_LIMIT, validDiscussionText } from '../limits';
 	import MessageByline from './MessageByline.svelte';
+	import type { DiscussionAuthor } from '../state/discussion-store.svelte';
 
 	let {
 		id,
@@ -23,7 +24,7 @@
 		viewerKey,
 		perspective = 'buyer'
 	}: {
-		author?: import('../state/session.svelte').DiscussionAuthor;
+		author?: DiscussionAuthor;
 		viewerKey?: string;
 		perspective?: 'buyer' | 'seller';
 		id?: string;

@@ -1,4 +1,4 @@
-import { ConvexError } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
 import type { Id } from '../../_generated/dataModel';
 import type { QueryCtx } from '../../_generated/server';
 
@@ -56,7 +56,8 @@ export async function requireInstallAllowed(
 	const state = await lifecycle(ctx, companyId);
 	const removal = state?.removalId ? await ctx.db.get('hubspotRemovals', state.removalId) : null;
 	if (removal && (!removal.done || removal.blocking))
-		throw new ConvexError(
+		throw apiError(
+			'PRECONDITION',
 			'HubSpot removal is still being resolved. Check its status before installing.'
 		);
 	if (accountId) {
@@ -66,7 +67,8 @@ export async function requireInstallAllowed(
 				q.eq('accountId', accountId).eq('blocking', true)
 			)
 			.first();
-		if (locked) throw new ConvexError('HubSpot removal is still being resolved for this account.');
+		if (locked)
+			throw apiError('VALIDATION', 'HubSpot removal is still being resolved for this account.');
 	}
 	return state;
 }

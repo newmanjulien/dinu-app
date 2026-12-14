@@ -5,7 +5,6 @@ import { apiError } from './apiErrors';
 
 const rateLimitDefinitions = {
 	wordExportSeller: { kind: 'token bucket', rate: 20, period: MINUTE, capacity: 20 },
-	wordExportBuyer: { kind: 'token bucket', rate: 20, period: MINUTE, capacity: 10 },
 	invitationsSend: { kind: 'token bucket', rate: 20, period: MINUTE, capacity: 20 },
 	templateUpload: { kind: 'token bucket', rate: 10, period: MINUTE, capacity: 10 },
 	hubspotDealRead: { kind: 'token bucket', rate: 60, period: MINUTE, capacity: 60 },

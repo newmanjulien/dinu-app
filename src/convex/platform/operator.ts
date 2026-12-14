@@ -1,4 +1,5 @@
-import { ConvexError, getConvexSize, v } from 'convex/values';
+import { apiError } from './lib/apiErrors';
+import { getConvexSize, v } from 'convex/values';
 import type { SourceBlock } from '../../lib/document/source/source-model';
 import { sourceBlock } from '../../lib/document/source/source-validators';
 import { validatePlaybook } from '../../lib/playbook/audit';
@@ -102,10 +103,11 @@ export const releasePendingTemplate = internalMutation({
 
 const seedProjection = v.object({ blocks: v.array(sourceBlock), items: v.array(templateItem) });
 const refuseOverwrite = () =>
-	new ConvexError(
+	apiError(
+		'CONFLICT',
 		'This company already has template data or another import. Refusing to overwrite it.'
 	);
-const incomplete = () => new ConvexError('The active seed is incomplete.');
+const incomplete = () => apiError('VALIDATION', 'The active seed is incomplete.');
 const measurementId = 'x'.repeat(32);
 
 function digest(blocks: readonly SourceBlock[], items: readonly TemplateItem[]) {
@@ -161,12 +163,12 @@ async function activeSeed(
 			item.companyId !== company._id ||
 			!Number.isSafeInteger(item.contentRevision) ||
 			item.contentRevision < 1 ||
-			manifest.itemId !== item._id ||
+			manifest.itemId !== item.id ||
 			manifest.revisionId !== item.currentRevisionId ||
 			manifest.audience !== item.audience ||
 			historical.companyId !== company._id ||
-			historical._id !== item._id ||
-			historical._creationTime !== item._creationTime ||
+			historical.id !== item.id ||
+			historical.createdAt !== item.createdAt ||
 			historical.contentRevision !== item.contentRevision ||
 			canonicalFingerprint(historical) !== canonicalFingerprint(snapshotItem(item))
 		)
@@ -295,8 +297,8 @@ export const bootstrap = internalMutation({
 		const historical = items.map((item) => ({
 			...item,
 			companyId,
-			_id: measurementId as Id<'playbookItems'>,
-			_creationTime: templateSource.activatedAt,
+			id: measurementId as Id<'playbookItems'>,
+			createdAt: templateSource.activatedAt,
 			contentRevision: 1
 		}));
 		const revisionBytes = historical.reduce((sum, item) => sum + revisionJsonBytes(item), 0);
@@ -307,13 +309,13 @@ export const bootstrap = internalMutation({
 		for (const item of historical) {
 			const contentRevision = {
 				companyId,
-				itemCreatedAt: item._creationTime,
+				itemCreatedAt: item.createdAt,
 				contentRevision: 1,
 				body: businessItem(item)
 			};
 			const packedHead = {
 				companyId,
-				createdAt: item._creationTime,
+				createdAt: item.createdAt,
 				audience: item.audience,
 				contentRevision: 1,
 				renderKey: 'x'.repeat(36),

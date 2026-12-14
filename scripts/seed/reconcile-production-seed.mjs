@@ -407,14 +407,14 @@ export async function reconcile(server, blocks, items) {
 		validateConcessionUpdate(item, semanticRepInstruction(item));
 		const result = await harness.mutation(api.playbook.items.saveTemplateItem, {
 			membershipId,
-			id: saved._id,
+			id: saved.id,
 			item: editing.payload,
 			expectedContentRevision: 1,
 			operationId: '00000000-0000-4000-8000-000000000000'
 		});
 		assert.equal(result.status, 'saved', `Mutation rejected item ${i}`);
 		const persisted = await harness.run(async (ctx) =>
-			businessItem(await hydrateHead(ctx, present(await ctx.db.get('playbookItems', saved._id))))
+			businessItem(await hydrateHead(ctx, present(await ctx.db.get('playbookItems', saved.id))))
 		);
 		assert.deepEqual(persisted, item, `Mutation drops business fields: ${i}`);
 		const html = render(RepPlaybookPanel, {
@@ -467,8 +467,8 @@ export async function reconcile(server, blocks, items) {
 			await server.ssrLoadModule('/src/lib/playbook/document-overlay.ts')
 		);
 	const { composeExport } =
-		/** @type {typeof import('../../src/lib/server/docx/export/content.ts')} */ (
-			await server.ssrLoadModule('/src/lib/server/docx/export/content.ts')
+		/** @type {typeof import('../../src/lib/document/export/content.ts')} */ (
+			await server.ssrLoadModule('/src/lib/document/export/content.ts')
 		);
 	const harness = convexTest(schema, modules).withIdentity(identity);
 	const { companyId } = await harness.run(async (ctx) => {
@@ -508,8 +508,8 @@ export async function reconcile(server, blocks, items) {
 	const overlays = items.map((item, i) =>
 		toDocumentOverlay({
 			...item,
-			_id: present(itemIds[i]),
-			_creationTime: 0,
+			id: present(itemIds[i]),
+			createdAt: 0,
 			contentRevision: 1
 		})
 	);

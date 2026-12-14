@@ -28,10 +28,10 @@ try {
 	const overlays = items.map((item, i) =>
 		toDocumentOverlay({
 			...item,
-			_id: /** @type {import('../../src/convex/_generated/dataModel').Id<'playbookItems'>} */ (
+			id: /** @type {import('../../src/convex/_generated/dataModel').Id<'playbookItems'>} */ (
 				`seed-item-${i}`
 			),
-			_creationTime: 0,
+			createdAt: 0,
 			contentRevision: 1
 		})
 	);

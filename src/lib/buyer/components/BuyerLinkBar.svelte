@@ -3,7 +3,7 @@
 	import { useConvexClient } from 'convex-svelte';
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import { useViewer } from '$lib/workspace/state/viewer-session.svelte';
-	import { getContractEditors } from '$lib/contracts/state/editors.svelte';
+	import { getContractStore } from '$lib/contracts/state/contract-store.svelte';
 	import type { ContractBuyerLink } from '$lib/contracts/saved';
 	import DocumentBottomBar from '$lib/document/components/layout/DocumentBottomBar.svelte';
 	import SegmentedToggle, {
@@ -37,7 +37,7 @@
 	const contractId = untrack(() => id);
 	const links = new BuyerLinkController(
 		useConvexClient(),
-		getContractEditors(),
+		getContractStore(),
 		membershipId,
 		contractId,
 		getBuyerLinkCopyFeedback().show,

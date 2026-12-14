@@ -1,44 +1,68 @@
-import { validTemplate } from '$lib/templates/content-validation';
-import { validSnapshot } from './persisted-values';
-import type { TemplateContent } from '../templates/model';
-import { ImmutableContentStore } from '$lib/document/source/immutable-content';
+import { browser } from '$app/environment';
+import { preloadCode } from '$app/navigation';
+import type { ConvexClient } from 'convex/browser';
+import type { FunctionReturnType } from 'convex/server';
+import { getContext, setContext, untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import { api } from '../../../convex/_generated/api';
+import type { Id } from '../../../convex/_generated/dataModel';
+import { ReadAttempt, waitForRead } from '$lib/data/attempt';
+import { retirePersistentCaches } from '$lib/data/persistent-cache-registry';
+import { queryOnce, type SnapshotClient } from '$lib/data/query-once';
+import {
+	registerSavedContentOpportunity,
+	savedStartupAcquisition
+} from '$lib/data/startup/acquisition';
+import type { SavedReadIdentity, SavedStartupRead } from '$lib/data/startup/saved';
+import { lookupStorage } from '$lib/data/storage-lookup';
 import {
 	materializeContent,
 	sameFrozenContentIdentity,
 	type ImmutableContentWire
 } from '$lib/document/source/content-wire';
+import { ImmutableContentStore } from '$lib/document/source/immutable-content';
 import type { SourceBlock } from '$lib/document/source/source-model';
-import { immutable } from '$lib/utils/immutable';
-import { browser } from '$app/environment';
-import { preloadCode } from '$app/navigation';
-import { ReadAttempt, waitForRead } from '$lib/data/attempt';
-import { lookupStorage } from '$lib/data/storage-lookup';
 import { recordColdStart } from '$lib/document/runtime/render-perf';
-import { api } from '../../convex/_generated/api';
-import type { FunctionReturnType } from 'convex/server';
-import type { Id } from '../../convex/_generated/dataModel';
-import { clearConfirmedCache, createCacheScope, type CacheScope } from './browser-storage';
-import { retirePersistentCaches } from '$lib/data/persistent-cache-registry';
+import { validTemplate } from '$lib/templates/content-validation';
+import type { TemplateContent } from '$lib/templates/model';
+import { immutable } from '$lib/utils/immutable';
+import type { SessionEditor } from '$lib/workspace/state/viewer-session.svelte';
+import { clearConfirmedCache, createCacheScope, type CacheScope } from '../browser-storage';
+import { optimisticRemove, optimisticRename } from '../optimistic';
+import { validSnapshot } from '../persisted-values';
 import {
 	olderContractState,
 	persistedContractMetadata,
 	type ContractSnapshotResult,
 	type ContractState,
 	type ReadyContract
-} from './saved';
-import type { SnapshotEntry } from './snapshot-storage';
-import { SNAPSHOT_BYTES, SNAPSHOT_ENTRIES, SnapshotStorage } from './snapshot-storage';
+} from '../saved';
 import {
-	savedStartupAcquisition,
-	registerSavedContentOpportunity
-} from '$lib/data/startup/acquisition';
-import { queryOnce, type SnapshotClient } from '$lib/data/query-once';
+	SNAPSHOT_BYTES,
+	SNAPSHOT_ENTRIES,
+	SnapshotStorage,
+	type SnapshotEntry
+} from '../snapshot-storage';
+import {
+	ContractMetadataRead,
+	ContractSession,
+	type ContractCacheAccess,
+	type ContractMetadata,
+	type ContractSessionOwner,
+	type LiveMetadata,
+	type RequestDelivery,
+	type SaveNotice,
+	type SaveStatus
+} from './contract-session.svelte';
+import { DraftStore, type DraftRecovery } from './draft-store.svelte';
+import { ContractPersistence } from './persistence.svelte';
+
+export { ContractSession, ContractMetadataRead };
+export type { RequestDelivery, SaveNotice, SaveStatus };
 
 type VersionFlight = { result: Promise<TemplateContent>; attempt: ReadAttempt; consumers: number };
-
 type LiveState = FunctionReturnType<typeof api.contracts.contracts.state>;
 type TemplateHint = { versionId: Id<'templateVersions'>; companyId: Id<'companies'> };
-
 type Entry = SnapshotEntry & { contractJson: string; releaseImmutable: () => void };
 type Flight = {
 	result: Promise<ContractSnapshotResult>;
@@ -46,13 +70,14 @@ type Flight = {
 	background: boolean;
 	demand: number;
 };
+
 const MAX_ENTRIES = SNAPSHOT_ENTRIES;
 const MAX_BYTES = SNAPSHOT_BYTES;
 const BACKGROUND_CONCURRENCY = 2;
 const CANDIDATE_GRACE_MS = 500;
 
 /** Browser-only, membership-scoped snapshots. Mutable state is refreshed on every open. */
-class ContractSnapshotCache {
+export class ContractSnapshotCache {
 	private disk: SnapshotStorage;
 	private get membershipId() {
 		return this.scope.membershipId;
@@ -74,7 +99,6 @@ class ContractSnapshotCache {
 	private readonly streamedContents = new WeakSet<TemplateContent>();
 	private readonly authorizedContents = new WeakSet<TemplateContent>();
 	private companyId?: Id<'companies'>;
-	// Preview budget counters contain no second immutable content owner.
 	private versionUses = new Map<string, { bytes: number; references: number }>();
 	private flights = new Map<string, Flight>();
 	private reservation?: {
@@ -99,10 +123,12 @@ class ContractSnapshotCache {
 		if (document.hidden) this.releaseReservation();
 		this.pump();
 	};
+
 	constructor(private readonly scope: CacheScope) {
 		this.disk = new SnapshotStorage(scope);
 		document.addEventListener('visibilitychange', this.visibility);
 	}
+
 	subscribe(
 		listener: (data: ReadyContract) => void,
 		evict: (id: string) => void,
@@ -117,21 +143,26 @@ class ContractSnapshotCache {
 			this.failures.delete(failed);
 		};
 	}
+
 	hint(id: string, versionId: Id<'templateVersions'>, companyId: Id<'companies'>) {
 		if (this.lifetime.signal.aborted || this.deleted.has(id)) return;
 		this.hints.delete(id);
 		this.hints.set(id, { versionId, companyId });
 		if (this.hints.size > 256) this.hints.delete(this.hints.keys().next().value!);
 	}
+
 	templateHint(id: string) {
 		return this.hints.get(id);
 	}
+
 	private canWarm(id: string) {
 		return (this.backoff.get(id)?.until ?? 0) <= Date.now();
 	}
+
 	peek(id: string) {
 		return this.entries.get(id)?.data;
 	}
+
 	/** Mutable state is retained only in this workspace's memory. */
 	async restore(id: string, signal?: AbortSignal): Promise<ReadyContract | undefined> {
 		if (!signal?.aborted && !this.lifetime.signal.aborted) {
@@ -139,12 +170,14 @@ class ContractSnapshotCache {
 			return this.peek(id);
 		}
 	}
+
 	/** Delivered access rejection purges previews without treating a retry as a deletion. */
 	invalidate(id: string) {
 		this.epochs.set(id, (this.epochs.get(id) ?? 0) + 1);
 		this.evict(id);
 		for (const listener of this.evictions) listener(id);
 	}
+
 	/** Callers supply frozen-loader content; metadata confirmation alone cannot certify a preview. */
 	seedConfirmed(data: ReadyContract): ReadyContract | undefined {
 		const id = data.id;
@@ -171,10 +204,12 @@ class ContractSnapshotCache {
 		for (const listener of this.listeners) listener(confirmed);
 		return confirmed;
 	}
+
 	allowBackground() {
 		this.backgroundAllowed = true;
 		this.pump();
 	}
+
 	/** One captured workspace policy also applies when a settling flight pumps the queue. */
 	admitBackground(admitted: () => boolean) {
 		this.backgroundAdmission = admitted;
@@ -182,15 +217,18 @@ class ContractSnapshotCache {
 			if (this.backgroundAdmission === admitted) this.backgroundAdmission = undefined;
 		};
 	}
+
 	/** Transient interaction stops new work without discarding downloads already in progress. */
 	suspendBackground() {
 		this.backgroundAllowed = false;
 	}
+
 	pauseBackground() {
 		this.suspendBackground();
 		for (const [id, flight] of this.flights)
 			if (this.abandoned(id, flight)) this.cancelFlight(id, false);
 	}
+
 	private abandoned(id: string, flight: Flight) {
 		return (
 			!flight.demand &&
@@ -198,6 +236,7 @@ class ContractSnapshotCache {
 			(!flight.background || !this.backgroundAllowed || !this.backgroundIds.has(id))
 		);
 	}
+
 	/** Capture protects only an existing download; it never starts speculative data. */
 	reserveIntent(id: string) {
 		const flight = this.flights.get(id);
@@ -209,6 +248,7 @@ class ContractSnapshotCache {
 		this.reservation = reservation;
 		this.reservation.timer = setTimeout(() => this.releaseReservation(reservation), 1500);
 	}
+
 	/** Kit calls beforeNavigate before publishing navigating (and Home's pause). */
 	reserveNavigation(id?: string) {
 		if (this.reservation?.id !== id) this.releaseReservation();
@@ -220,6 +260,7 @@ class ContractSnapshotCache {
 			if (reservation) this.releaseReservation(reservation);
 		};
 	}
+
 	private releaseReservation(expected = this.reservation) {
 		if (!expected || this.reservation !== expected) return;
 		clearTimeout(expected.timer);
@@ -230,12 +271,14 @@ class ContractSnapshotCache {
 		)
 			this.cancelFlight(expected.id, false);
 	}
+
 	private clearDisplacement(id: string) {
 		const displaced = this.displaced.get(id);
 		if (!displaced) return;
 		clearTimeout(displaced.timer);
 		this.displaced.delete(id);
 	}
+
 	/** Keep displaced downloads briefly; a promoted card may claim their slot immediately. */
 	backgroundCandidates(ids: readonly string[], urgentIds: readonly string[] = []) {
 		if (this.lifetime.signal.aborted) return;
@@ -275,6 +318,7 @@ class ContractSnapshotCache {
 		]);
 		this.pump();
 	}
+
 	/** Confirmed deletion, distinct from memory eviction. */
 	remove(id: string) {
 		if (this.deleted.has(id) || this.lifetime.signal.aborted) return;
@@ -284,9 +328,11 @@ class ContractSnapshotCache {
 		this.evict(id);
 		for (const listener of this.evictions) listener(id);
 	}
+
 	isDeleted(id: string) {
 		return this.deleted.has(id);
 	}
+
 	private forgetEntry(id: string) {
 		const entry = this.entries.get(id);
 		if (!entry) return;
@@ -300,12 +346,14 @@ class ContractSnapshotCache {
 		this.entries.delete(id);
 		entry.releaseImmutable();
 	}
+
 	private evict(id: string) {
 		if (this.reservation?.id === id) this.releaseReservation();
 		this.forgetEntry(id);
 		this.queued.delete(id);
 		this.cancelFlight(id);
 	}
+
 	private touch(id: string) {
 		const entry = this.entries.get(id);
 		if (!entry) return;
@@ -313,6 +361,7 @@ class ContractSnapshotCache {
 		this.entries.set(id, entry);
 		return entry.data;
 	}
+
 	private enforceLimits() {
 		while (this.entries.size > MAX_ENTRIES || this.bytes > MAX_BYTES) {
 			const oldest = this.entries.keys().next().value;
@@ -320,6 +369,7 @@ class ContractSnapshotCache {
 			this.evict(oldest);
 		}
 	}
+
 	/** Membership owns one company; callers still supply current authorized read identity. */
 	immutableContent(companyId: Id<'companies'>) {
 		this.lifetime.signal.throwIfAborted();
@@ -332,6 +382,7 @@ class ContractSnapshotCache {
 		this.companyId = companyId;
 		return this.contentOwner;
 	}
+
 	retainFrozenVersion(
 		versionId: Id<'templateVersions'>,
 		companyId: Id<'companies'>,
@@ -339,6 +390,7 @@ class ContractSnapshotCache {
 	) {
 		return this.immutableContent(companyId).retainVersion(versionId, content);
 	}
+
 	connect(client: SnapshotClient) {
 		this.releaseStartupOpportunity?.();
 		this.client = client;
@@ -354,6 +406,7 @@ class ContractSnapshotCache {
 			return Boolean(content && this.wireReceipts.has(content));
 		});
 	}
+
 	private persistVersion(data: ReadyContract) {
 		const definition = this.immutableContent(data.contract.companyId).rememberVersion(
 			data.contract.templateVersionId,
@@ -368,6 +421,7 @@ class ContractSnapshotCache {
 			() => !this.lifetime.signal.aborted
 		);
 	}
+
 	/** A stream can reuse already-owned or disk-persisted prose without starting a second query owner. */
 	async acceptFrozenContent(
 		wire: ImmutableContentWire<TemplateContent>,
@@ -403,6 +457,7 @@ class ContractSnapshotCache {
 			return;
 		return this.admitFrozenContent(content, wire, companyId, provenance);
 	}
+
 	/** Immutable verification is separate from current company ownership and provenance. */
 	private admitFrozenContent(
 		content: TemplateContent,
@@ -442,12 +497,7 @@ class ContractSnapshotCache {
 			this.sourceReceipts.delete(this.sourceReceipts.keys().next().value!);
 		return accepted;
 	}
-	/**
-	 * This scoped cache shares one pending read per frozen version, including optional disk lookup
-	 * and body recovery. Each caller owns a waiter; canceling it releases only that consumer.
-	 * Settlement removes the flight; losing its last consumer aborts it. Cache cancellation or
-	 * scope destruction retires all pending flights. Accepted content retains its immutable owner.
-	 */
+
 	async loadFrozenVersion(
 		versionId: Id<'templateVersions'>,
 		companyId: Id<'companies'>,
@@ -473,7 +523,6 @@ class ContractSnapshotCache {
 			const readSignal = attempt.signal;
 			const work = Promise.resolve().then(async () => {
 				const early = startupRead();
-				// Adopt the exact early body flight before considering another acquisition.
 				let handed = early?.hasBody ? early.body(readSignal) : undefined;
 				const memory = owner.version(versionId)?.content;
 				const observeMemory = Boolean(
@@ -513,7 +562,7 @@ class ContractSnapshotCache {
 							const actual = await queryOnce(
 								this.client,
 								api.templates.templates.frozenObservation,
-								{ versionId },
+								{ templateVersionId: versionId },
 								readSignal
 							);
 							readSignal.throwIfAborted();
@@ -537,7 +586,10 @@ class ContractSnapshotCache {
 						return queryOnce(
 							this.client!,
 							api.templates.templates.frozenContent,
-							{ versionId, ...(hinted ? { hints: this.disk.requestHints() } : {}) },
+							{
+								templateVersionId: versionId,
+								...(hinted ? { hints: this.disk.requestHints() } : {})
+							},
 							readSignal
 						);
 					};
@@ -578,8 +630,6 @@ class ContractSnapshotCache {
 				const wire = this.wireReceipts.get(snapshot);
 				if (!persisted && wire)
 					this.disk.put(versionId, snapshot, wire, () => !this.lifetime.signal.aborted);
-				// Settled disk content is independent assistance. Streamed content needs
-				// the matching compact witness or the retained full query.
 				this.authorizedContents.add(snapshot);
 				return snapshot;
 			});
@@ -604,6 +654,7 @@ class ContractSnapshotCache {
 			}
 		}
 	}
+
 	private remember(id: string, data: ReadyContract) {
 		const versionId = data.contract.templateVersionId;
 		const lease = this.retainFrozenVersion(versionId, data.contract.companyId, data.snapshot);
@@ -630,11 +681,11 @@ class ContractSnapshotCache {
 		this.enforceLimits();
 		return this.entries.get(id);
 	}
-	/** Live metadata can update an existing in-memory preview. */
+
 	confirmMetadata(contract: ReadyContract['contract']) {
-		return this.updateState(contract._id, contract);
+		return this.updateState(contract.id, contract);
 	}
-	/** Only confirmed server state belongs here. Never inserts a missing entry. */
+
 	updateState(id: string, state: ContractState) {
 		const entry = this.entries.get(id);
 		if (!entry || this.deleted.has(id) || this.lifetime.signal.aborted) return;
@@ -653,6 +704,7 @@ class ContractSnapshotCache {
 		if (this.entries.get(id) === entry) for (const listener of this.listeners) listener(entry.data);
 		return entry.data;
 	}
+
 	private cancelFlight(id: string, failed = true) {
 		this.clearDisplacement(id);
 		const flight = this.flights.get(id);
@@ -661,7 +713,7 @@ class ContractSnapshotCache {
 		flight.attempt.abort();
 		if (failed) for (const listener of this.failures) listener(id);
 	}
-	/** Cancel reads and queued work without discarding confirmed snapshots or writes. */
+
 	cancelPending() {
 		this.releaseReservation();
 		this.pauseBackground();
@@ -672,6 +724,7 @@ class ContractSnapshotCache {
 		for (const flight of this.versionFlights.values()) flight.attempt.abort();
 		this.versionFlights.clear();
 	}
+
 	private fetchFull(id: string, background = false, state?: Promise<LiveState>) {
 		if (this.deleted.has(id)) return Promise.resolve({ id, status: 'missing' } as const);
 		if (this.lifetime.signal.aborted) return Promise.resolve({ id, status: 'error' } as const);
@@ -696,7 +749,7 @@ class ContractSnapshotCache {
 			const live = state
 				? await waitForRead(state, signal)
 				: this.client
-					? await queryOnce(this.client, api.contracts.contracts.state, { id }, signal)
+					? await queryOnce(this.client, api.contracts.contracts.state, { contractId: id }, signal)
 					: undefined;
 			if (live === undefined) throw new Error('Contract client is unavailable.');
 			const contract = live
@@ -747,8 +800,6 @@ class ContractSnapshotCache {
 					return { id, status: 'error' } as const;
 				})
 				.finally(() => {
-					// A missing/changed contract may leave an unused hinted-version waiter.
-					// Release that consumer after settlement without canceling another owner's shared read.
 					attempt.abort();
 					if (this.flights.get(id) === flight) {
 						this.clearDisplacement(id);
@@ -760,6 +811,7 @@ class ContractSnapshotCache {
 		this.flights.set(id, flight);
 		return flight.result;
 	}
+
 	private pump() {
 		if (
 			this.lifetime.signal.aborted ||
@@ -799,14 +851,14 @@ class ContractSnapshotCache {
 		const states = queryOnce(
 			this.client,
 			api.contracts.contracts.batchState,
-			{ ids: selected },
+			{ contractIds: selected },
 			batch.signal
 		).finally(() => batch.complete());
 		for (const id of selected)
 			void this.fetchFull(
 				id,
 				true,
-				states.then((rows) => rows.find((row) => row.id === id)?.contract ?? null)
+				states.then((rows) => rows.find((row) => row.contractId === id)?.contract ?? null)
 			);
 		const signals = selected.map((id) => this.flights.get(id)!.attempt.signal);
 		const canceled = () => {
@@ -822,6 +874,7 @@ class ContractSnapshotCache {
 				for (const signal of signals) signal.removeEventListener('abort', canceled);
 			});
 	}
+
 	load(
 		id: string,
 		client?: SnapshotClient,
@@ -863,6 +916,7 @@ class ContractSnapshotCache {
 					this.cancelFlight(id, false);
 			});
 	}
+
 	destroy() {
 		this.releaseStartupOpportunity?.();
 		this.releaseStartupOpportunity = undefined;
@@ -890,7 +944,477 @@ class ContractSnapshotCache {
 	}
 }
 
-/** Account-owned resources survive route changes and always share one immutable scope. */
+export type ContractStoreOptions = {
+	userId: string;
+	membershipId: Id<'memberships'>;
+	companyId: Id<'companies'>;
+	startupContractId?: string;
+	startupContractRead?: (id: string) => SavedStartupRead | undefined;
+	client: Pick<ConvexClient, 'onUpdate' | 'mutation' | 'query'>;
+	cache: ContractCacheAccess;
+	registerEditor: (editor: SessionEditor) => () => void;
+};
+
+/** Membership-owned contract store managing sessions, metadata reads, and instance-owned drafts. */
+export class ContractStore implements ContractSessionOwner {
+	readonly drafts: DraftStore;
+	private metadataReads = new Map<string, { read: ContractMetadataRead; refs: number }>();
+	private startupObserved = false;
+	private startupRetired = false;
+	private byId = new SvelteMap<string, ContractSession>();
+	entries = $derived([...this.byId.values()]);
+	accessAvailable = $state(false);
+	frozen = $state(false);
+	private queue = new Set<ContractSession>();
+	private recovering = new Set<ContractSession>();
+	private unregister: (() => void) | undefined;
+	private alive = true;
+	private generation: number | undefined;
+	private started = false;
+	private available = false;
+	private accountReady = false;
+
+	constructor(readonly options: ContractStoreOptions) {
+		this.drafts = new DraftStore(options.userId, options.membershipId);
+	}
+
+	observeStartupState(id: string, live: LiveMetadata | null) {
+		if (id !== this.options.startupContractId) return;
+		this.startupObserved = true;
+		if (live === null) this.retireStartup(id);
+	}
+
+	retireStartup(id: string) {
+		if (id === this.options.startupContractId) this.startupRetired = true;
+	}
+
+	withdrawStartupContent(id: string) {
+		untrack(() => {
+			this.retireStartup(id);
+			this.byId.get(id)?.withdrawStartupContent();
+		});
+	}
+
+	startupContentCurrent(identity: SavedReadIdentity, state: ContractMetadata | null | undefined) {
+		const read = this.metadataReads.get(identity.contractId)?.read;
+		const registered = this.options.startupContractRead?.(identity.contractId);
+		return Boolean(
+			!this.startupRetired &&
+			!registered?.withdrawn &&
+			(!registered || registered.state?.templateVersionId === identity.templateVersionId) &&
+			this.accessAvailable &&
+			identity.contractId === this.options.startupContractId &&
+			identity.membershipId === this.options.membershipId &&
+			identity.companyId === this.options.companyId &&
+			read?.current &&
+			!read.error &&
+			!read.rejected &&
+			state &&
+			state.id === identity.contractId &&
+			state.companyId === identity.companyId &&
+			state.templateVersionId === identity.templateVersionId
+		);
+	}
+
+	seedAuthoritative(live: LiveMetadata) {
+		untrack(() => {
+			if (
+				!this.accessAvailable ||
+				live.companyId !== this.options.companyId ||
+				live.id !== this.options.startupContractId ||
+				this.startupObserved ||
+				this.options.startupContractRead?.(live.id) ||
+				this.startupRetired ||
+				this.byId.get(live.id)?.isDeleted
+			)
+				return;
+			let entry = this.metadataReads.get(live.id);
+			if (!entry) {
+				entry = { read: new ContractMetadataRead(live.id, this), refs: 0 };
+				this.metadataReads.set(live.id, entry);
+			}
+			if (
+				entry.read.error ||
+				entry.read.rejected ||
+				(entry.read.data && olderContractState(live, entry.read.data))
+			)
+				return;
+			entry.read.seed(live);
+		});
+	}
+
+	retainMetadata(id: string) {
+		return untrack(() => {
+			let entry = this.metadataReads.get(id);
+			if (!entry) {
+				entry = { read: new ContractMetadataRead(id, this), refs: 0 };
+				this.metadataReads.set(id, entry);
+			}
+			this.metadataReads.delete(id);
+			this.metadataReads.set(id, entry);
+			entry.refs++;
+			entry.read.start();
+			let released = false;
+			return {
+				read: entry.read,
+				release: () => {
+					untrack(() => {
+						if (released) return;
+						released = true;
+						entry.refs--;
+						this.trimMetadata();
+					});
+				}
+			};
+		});
+	}
+
+	private trimMetadata() {
+		const unpinned = [...this.metadataReads].filter(([, entry]) => entry.refs === 0);
+		for (const [id, entry] of unpinned.slice(0, Math.max(0, unpinned.length - 4))) {
+			entry.read.destroy();
+			this.metadataReads.delete(id);
+		}
+	}
+
+	rejectMetadata(id: string) {
+		untrack(() => {
+			this.retireStartup(id);
+			const entry = this.metadataReads.get(id);
+			if (entry) entry.read.reject();
+			else this.options.cache.invalidate(id);
+		});
+	}
+
+	start() {
+		if (this.started || !this.alive) return;
+		this.started = true;
+		for (const recovery of this.drafts.discover())
+			this.queue.add(this.reserve(recovery.id, recovery));
+		const owner = this;
+		this.unregister = this.options.registerEditor({
+			get pending() {
+				return owner.pending;
+			},
+			prepareToLeave: () => this.savePending(),
+			retry: () => this.retry(),
+			suspend: () => {
+				this.accountReady = false;
+				this.updateReadiness();
+			},
+			resume: () => {
+				this.accountReady = true;
+				this.updateReadiness();
+			},
+			freeze: (frozen) => {
+				this.frozen = frozen;
+				for (const entry of this.entries) entry.persistence?.freeze(frozen);
+			},
+			discard: () => {
+				for (const entry of [...this.entries]) entry.discard();
+			},
+			restartTransport: () => {
+				this.interrupt();
+				this.resume();
+			}
+		});
+		this.pump();
+	}
+
+	configure(available: boolean, frozen: boolean, generation: number) {
+		untrack(() => {
+			const replaced = this.generation !== undefined && this.generation !== generation;
+			this.generation = generation;
+			this.frozen = frozen;
+			this.available = available;
+			if (replaced) this.interrupt();
+			this.updateReadiness();
+			if (replaced && this.accessAvailable) this.resume();
+			for (const entry of this.entries) entry.persistence?.freeze(frozen);
+		});
+	}
+
+	private reserve(id: string, recovery?: DraftRecovery) {
+		let entry = this.byId.get(id);
+		if (!entry) {
+			entry = new ContractSession(id, this, recovery);
+			this.byId.set(id, entry);
+		}
+		return entry;
+	}
+
+	createPersistence(
+		session: ContractSession,
+		state: ContractMetadata,
+		recovery: DraftRecovery['draft'] | null
+	): ContractPersistence {
+		const journal = session.journal;
+		const retained = recovery ?? journal.read();
+		return new ContractPersistence(
+			session.id as Id<'contracts'>,
+			state,
+			(request) =>
+				this.options.client.mutation(api.contracts.contracts.save, {
+					membershipId: this.options.membershipId,
+					contractId: request.id as Id<'contracts'>,
+					operationId: request.operationId,
+					expectedStateRevision: request.expectedStateRevision,
+					selections: request.selections as Record<Id<'playbookItems'>, string>
+				}),
+			(draft) => journal.write(draft),
+			retained
+		);
+	}
+
+	acquire(id: string) {
+		return untrack(() => {
+			const editor = this.reserve(id);
+			const handoff = editor.attachments > 0;
+			const release = editor.attach();
+			this.queue.delete(editor);
+			if (this.accessAvailable && !(handoff && (editor.error || editor.viewError)))
+				void editor.initialize();
+			return { editor, release };
+		});
+	}
+
+	/** Inspect local intent without starting template or viewer acquisition. */
+	reserveForLink(id: string) {
+		const { editor, release } = untrack(() => {
+			const editor = this.reserve(id);
+			return { editor, release: editor.holdForLink() };
+		});
+		const owner = this;
+		return {
+			editor,
+			release,
+			get needsSave() {
+				return Boolean(
+					!owner.alive ||
+					!owner.accessAvailable ||
+					editor.isDeleted ||
+					editor.deleting ||
+					editor.pending ||
+					editor.inFlight ||
+					editor.heldForFlush ||
+					editor.error ||
+					editor.persistence?.error
+				);
+			},
+			get currentState() {
+				if (this.needsSave || !editor.currentReady || !editor.persistence) return;
+				const { concessions, stateRevision } = editor.persistence.confirmed;
+				return {
+					concessions,
+					stateRevision,
+					workBlock: editor.persistence.workBlock,
+					buyerLink: editor.buyerLink ?? null
+				};
+			}
+		};
+	}
+
+	get pending() {
+		return this.entries.some((entry) => !entry.isDeleted && (entry.pending || entry.inFlight));
+	}
+
+	notices = $derived.by((): readonly SaveNotice[] => {
+		return this.entries.flatMap((entry) => {
+			const notice = entry.notice;
+			return notice ? [notice] : [];
+		});
+	});
+
+	releaseClean(editor: ContractSession) {
+		if (
+			this.byId.get(editor.id) !== editor ||
+			editor.attachments ||
+			editor.pending ||
+			editor.inFlight ||
+			editor.heldForFlush ||
+			editor.heldForLink ||
+			editor.deleting
+		)
+			return;
+		this.byId.delete(editor.id);
+		this.queue.delete(editor);
+		editor.destroy();
+	}
+
+	private pump() {
+		if (!this.started || !this.accessAvailable || !this.alive) return;
+		for (const entry of this.queue) {
+			if (this.recovering.size >= 2) break;
+			this.queue.delete(entry);
+			this.recovering.add(entry);
+			void entry.initialize().finally(() => {
+				this.recovering.delete(entry);
+				this.pump();
+			});
+		}
+	}
+
+	private resume() {
+		if (!this.accessAvailable || !this.alive) return;
+		for (const { read } of this.metadataReads.values()) read.start();
+		for (const entry of this.entries) {
+			if (entry.attachments) void entry.initialize();
+			else if (
+				entry.pending &&
+				!entry.error &&
+				!entry.persistence?.error &&
+				!entry.persistence?.conflict
+			)
+				this.queue.add(entry);
+			entry.resume();
+		}
+		this.pump();
+	}
+
+	private updateReadiness() {
+		if (!this.alive || !this.available || !this.accountReady) {
+			if (!this.accessAvailable) return;
+			this.accessAvailable = false;
+			this.interrupt();
+		} else {
+			if (this.accessAvailable) return;
+			this.accessAvailable = true;
+			this.resume();
+		}
+	}
+
+	private interrupt() {
+		for (const { read } of this.metadataReads.values()) read.stop();
+		for (const entry of this.entries) entry.interrupt();
+	}
+
+	retry(id?: string) {
+		untrack(() => {
+			for (const entry of this.entries) {
+				if (id && entry.id !== id) continue;
+				if (entry.attachments) entry.retry();
+				else if (entry.pending || entry.error) {
+					entry.error = null;
+					this.queue.add(entry);
+				}
+			}
+			this.pump();
+		});
+	}
+
+	async savePending() {
+		if (!this.accessAvailable || !this.alive) return !this.pending;
+		this.pump();
+		while (this.pending) {
+			if (!this.accessAvailable || !this.alive) return false;
+			const saving = this.entries.filter(
+				(entry) => !entry.isDeleted && (entry.pending || entry.inFlight)
+			);
+			const active = saving.filter((entry) => !this.queue.has(entry));
+			if (!active.length) return false;
+			const results = await Promise.all(active.map((entry) => entry.savePending()));
+			if (!this.alive || results.some((saved, index) => !saved && !active[index].isDeleted))
+				return false;
+			this.pump();
+		}
+		return this.alive;
+	}
+
+	deleted(id: string) {
+		this.retireStartup(id);
+		this.options.cache.remove(id);
+		const observed = this.metadataReads.get(id);
+		queueMicrotask(() => {
+			if (observed && this.metadataReads.get(id) === observed) {
+				observed.read.destroy();
+				this.metadataReads.delete(id);
+			}
+		});
+	}
+
+	isRemoving(id: string) {
+		return this.byId.get(id)?.deleting === true;
+	}
+
+	async remove(id: Id<'contracts'>) {
+		const entry = this.reserve(id);
+		entry.deleting = true;
+		entry.interrupt();
+		const generation = this.generation;
+		try {
+			await this.options.client.mutation(
+				api.contracts.contracts.remove,
+				{
+					membershipId: this.options.membershipId,
+					contractId: id
+				},
+				{ optimisticUpdate: optimisticRemove }
+			);
+			if (!this.alive || generation !== this.generation)
+				throw new Error('Your connection changed. Check the contract before trying again.');
+			entry.deleted();
+		} catch (error) {
+			if (this.alive && this.byId.get(id) === entry) {
+				entry.deleting = false;
+				entry.retry();
+			}
+			throw error;
+		} finally {
+			if (this.alive) {
+				entry.deleting = false;
+				this.releaseClean(entry);
+			}
+		}
+	}
+
+	async rename(id: Id<'contracts'>, name: string) {
+		const generation = this.generation;
+		if (!this.alive || !this.accessAvailable)
+			throw new Error('Your connection changed. Try again.');
+		const observed = this.metadataReads.get(id)?.read;
+		const current = observed?.current ? observed.data : null;
+		if (!observed || !current) throw new Error('This contract is unavailable for editing.');
+		const { release } = this.retainMetadata(id);
+		try {
+			if (current.title === name.trim()) return;
+			await this.options.client.mutation(
+				api.contracts.contracts.rename,
+				{
+					membershipId: this.options.membershipId,
+					contractId: id,
+					title: name
+				},
+				{ optimisticUpdate: optimisticRename }
+			);
+			if (!this.alive || !this.accessAvailable || generation !== this.generation)
+				throw new Error('Your connection changed. Check the name before trying again.');
+			observed.confirmCurrent();
+		} finally {
+			release();
+		}
+	}
+
+	destroy() {
+		untrack(() => {
+			this.alive = false;
+			this.accessAvailable = false;
+			this.unregister?.();
+			for (const entry of this.entries) entry.destroy();
+			for (const { read } of this.metadataReads.values()) read.destroy();
+			this.metadataReads.clear();
+			this.byId.clear();
+			this.queue.clear();
+			this.recovering.clear();
+			this.drafts.destroy();
+		});
+	}
+}
+
+const key = Symbol('contract-store');
+export const setContractStore = (store: ContractStore) => setContext(key, store);
+export const getContractStore = () => getContext<ContractStore>(key);
+
+/** Account-owned snapshot cache resources (moved onto TenantWorkspace in I31). */
 function scopedResources(scope: CacheScope) {
 	return {
 		scope,
@@ -911,20 +1435,23 @@ export function replaceContractCacheScope(scope: CacheScope) {
 	);
 	resources = scopedResources(scope);
 }
+
 export function getContractSnapshotCache(client?: SnapshotClient) {
 	if (!browser) throw new Error('Contract snapshot cache is browser-only.');
 	const cache = (resources.cache ??= new ContractSnapshotCache(resources.scope));
 	if (client) cache.connect(client);
 	return cache;
 }
+
 export function cancelPendingContractSnapshots() {
 	resources.cache?.cancelPending();
 }
+
 export function releaseContractSnapshotCache() {
 	resources.cache?.destroy();
 	resources.cache = undefined;
 }
-/** Registered once with the account lifecycle; it survives entry/workspace navigation. */
+
 export const contractCacheResources = {
 	cancelReads: cancelPendingContractSnapshots,
 	clear: () => {

@@ -1,9 +1,9 @@
-import type { DocumentOverlayItem } from '../../../playbook/document-overlay';
-import type { ConcessionSelection } from '../../../playbook/model';
-import { DocumentCompositionEngine } from '../../../document/compose/compose';
+import type { DocumentOverlayItem } from '../../playbook/document-overlay';
+import type { ConcessionSelection } from '../../playbook/model';
+import { DocumentCompositionEngine } from '../compose/compose';
 import type { CanonicalNumbering } from './numbering';
-import type { SourceBlock, ResolvedRun } from '../../../document/model';
-import type { ParagraphRole } from '../../../document/source/source-model';
+import type { SourceBlock, ResolvedRun } from '../model';
+import type { ParagraphRole } from '../source/source-model';
 
 export type ExportBlock =
 	| {

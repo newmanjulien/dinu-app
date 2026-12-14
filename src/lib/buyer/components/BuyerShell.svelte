@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { getBuyerActivity } from '../state/activity.svelte';
-
+	import type { BuyerActivity } from '../state/activity.svelte';
 	import BuyerDocumentFrame from './BuyerDocumentFrame.svelte';
 	import DocumentHeading from '$lib/document/components/render/DocumentHeading.svelte';
 	import DocumentSection from '$lib/document/components/render/DocumentSection.svelte';
@@ -9,7 +8,8 @@
 
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '../../../convex/_generated/api';
-	import { BuyerContract, setBuyerContract } from '../state/contract.svelte';
+	import { BuyerDocumentStore } from '../state/document-store.svelte';
+	import { loadBuyerDocumentHost, setBuyerSession } from '../state/buyer-session.svelte';
 	import type { BuyerPageContext, BuyerStartupStreams } from '../startup';
 	import { afterPaint } from '$lib/document/runtime/scheduler';
 	import {
@@ -25,12 +25,13 @@
 	import SquareIconButton from '$lib/ui/SquareIconButton.svelte';
 	import DotsThreeVerticalIcon from 'phosphor-svelte/lib/DotsThreeVerticalIcon';
 	import ArrowSquareOutIcon from 'phosphor-svelte/lib/ArrowSquareOutIcon';
-	import { BuyerSeller, setBuyerSeller } from '../state/seller.svelte';
+	import { BuyerSeller } from '../state/seller.svelte';
 	import type { HelpPolicy } from '$lib/help/session.svelte';
 	import HelpModal from '$lib/help/HelpModal.svelte';
 	import { readBuyerHelpHidden, writeBuyerHelpHidden } from '$lib/help/buyer-preference';
 	let {
 		token,
+		activity,
 		initialPageContext,
 		buyerBootstrap = null,
 		buyerContent = null,
@@ -38,6 +39,7 @@
 		hasAccountSession = false
 	}: {
 		token: string;
+		activity?: BuyerActivity;
 		initialPageContext?: BuyerPageContext;
 		buyerBootstrap?: BuyerStartupStreams['bootstrap'];
 		buyerContent?: BuyerStartupStreams['content'];
@@ -51,14 +53,14 @@
 	const initialContext = untrack(() => initialPageContext);
 	const initialBootstrap = untrack(() => buyerBootstrap);
 	const initialContent = untrack(() => buyerContent);
-	const activity = getBuyerActivity();
+	const initialActivity = untrack(() => activity);
 	const client = useConvexClient();
-	const contract = setBuyerContract(
-		new BuyerContract(initialToken, client, {
-			bootstrap: initialBootstrap,
-			content: initialContent
-		})
-	);
+	const contract = new BuyerDocumentStore(initialToken, client, {
+		bootstrap: initialBootstrap,
+		content: initialContent
+	});
+	const seller = new BuyerSeller(initialToken, initialContext);
+	setBuyerSession({ activity: initialActivity, document: contract, seller });
 	$effect(() => {
 		if (
 			token !== initialToken ||
@@ -70,7 +72,6 @@
 	recordDocumentLoadingMilestone('help-opening-start', {
 		opening: contract.help.loadingOpening
 	});
-	const seller = setBuyerSeller(new BuyerSeller(initialToken, initialContext));
 	const headerReadiness = $derived(seller.headerReadiness);
 	let firstPaintPassed = $state(false);
 	let headerPresented = $state(false);
@@ -137,7 +138,7 @@
 	onMount(() => activity?.setAccount(seller));
 	onMount(() => {
 		recordColdStart('buyer-entry-status-start');
-		contract.warmCode();
+		void loadBuyerDocumentHost().catch(() => {});
 		const update = () => {
 			contract.connected = client.connectionState().isWebSocketConnected;
 		};
@@ -149,7 +150,7 @@
 	);
 	onMount(() => contract.mount());
 	const headingPresentation = $derived.by(() => {
-		if (headerReadiness !== 'ready' || contract.linkRejected || linkView?.kind !== 'current')
+		if (headerReadiness !== 'ready' || contract.linkRejected || linkView?.status !== 'current')
 			return undefined;
 		const current = linkView;
 		if (seller.phase === 'preview')
@@ -159,7 +160,7 @@
 		return undefined;
 	});
 	$effect(() => {
-		contract.buyerName = linkView?.kind === 'current' ? linkView.buyerName : null;
+		contract.buyerName = linkView?.status === 'current' ? linkView.buyerName : null;
 	});
 	let mounted = false;
 	let pendingRefresh: Promise<unknown> | undefined;
@@ -167,7 +168,7 @@
 	function refreshBuyer() {
 		if (
 			!mounted ||
-			linkView?.kind !== 'current' ||
+			linkView?.status !== 'current' ||
 			!linkView.buyerRefreshable ||
 			contract.linkRejected ||
 			document.visibilityState === 'hidden' ||
@@ -199,12 +200,12 @@
 		};
 	});
 	$effect(() => {
-		if (linkView?.kind === 'current' && linkView.buyerRefreshable) untrack(refreshBuyer);
+		if (linkView?.status === 'current' && linkView.buyerRefreshable) untrack(refreshBuyer);
 	});
 
 	$effect(() => {
-		const kind = linkView?.kind;
-		const eligible = !contract.linkRejected && kind === 'current';
+		const status = linkView?.status;
+		const eligible = !contract.linkRejected && status === 'current';
 		const account = JSON.stringify([seller.accountIdentity, seller.identity]);
 		untrack(() => {
 			activity?.observe(initialToken, eligible, account);
@@ -292,7 +293,7 @@
 		<p class="mt-2 text-[13px] text-ink-muted">Please try again to open this contract.</p>
 		<Button variant="secondary" class="mt-5" onclick={() => seller.retry()}>Try again</Button>
 	</main>
-{:else if !contract.linkRejected && linkView?.kind === 'current'}
+{:else if !contract.linkRejected && linkView?.status === 'current'}
 	<DocumentSection active={contractVisible}>
 		{#snippet heading()}
 			{#if contract.refreshError}<p role="alert" class="p-4 text-center text-[13px] text-ink-muted">
@@ -323,7 +324,7 @@
 			{@render children()}
 		</div>
 	</DocumentSection>
-{:else if linkView?.kind === 'unavailable' || contract.linkError || contract.retryingLink}
+{:else if linkView?.status === 'unavailable' || contract.linkError || contract.retryingLink}
 	<main class="mx-auto max-w-md px-6 py-16 text-center">
 		<h1 class="text-sm font-medium">Link unavailable</h1>
 		<p class="mt-2 text-[13px] text-ink-muted">

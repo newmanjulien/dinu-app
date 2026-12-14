@@ -1,6 +1,6 @@
 import { getContext, onDestroy, onMount, setContext, untrack } from 'svelte';
 import { api } from '../../../../convex/_generated/api.js';
-import { useReadQuery } from '$lib/data/state/read-query.svelte';
+import { useLiveQuery } from '$lib/data/state/live-query.svelte';
 import { useViewer, useViewerSession } from '$lib/workspace/state/viewer-session.svelte';
 import { useStartupData } from '$lib/data/startup/data';
 import { useAccountContext } from '$lib/auth/state/account-context.svelte';
@@ -29,7 +29,7 @@ export function setCompanySetup(canStart: () => boolean = () => true) {
 		!session.closing &&
 		!session.error &&
 		!viewer().company.deletion;
-	const hints = useReadQuery(
+	const hints = useLiveQuery(
 		api.accounts.accounts.setupHints,
 		() => (canRead() ? {} : 'skip'),
 		() => session.transportGeneration

@@ -8,6 +8,7 @@ import type { DocumentSearchResult } from './types';
 
 const ALL_MATCHES_HIGHLIGHT = 'dinu-search-matches';
 const ACTIVE_MATCH_HIGHLIGHT = 'dinu-search-active-match';
+const QUERY_DEBOUNCE_MS = 80;
 const REFRESH_DELAY_MS = 100;
 
 export class DocumentSearchSession {
@@ -23,6 +24,7 @@ export class DocumentSearchSession {
 	#resultsByPage = new Map<number, number[]>();
 	#eagerPages: ReadonlySet<number> = new Set();
 	#unsubscribePages: (() => void) | undefined;
+	#queryTimer: ReturnType<typeof setTimeout> | undefined;
 	#refreshTimer: ReturnType<typeof setTimeout> | undefined;
 	#scrollOnRefresh = false;
 	#destroyed = false;
@@ -51,6 +53,7 @@ export class DocumentSearchSession {
 	setTarget(target: HTMLElement | undefined) {
 		if (this.#destroyed) return;
 		if (this.#target === target && this.#controller === getDocumentHighlights(target)) return;
+		this.#cancelQuery();
 		this.#cancelRefresh();
 		this.#unsubscribePages?.();
 		this.#unsubscribePages = undefined;
@@ -90,6 +93,7 @@ export class DocumentSearchSession {
 		if (this.#target !== target || this.#controller !== getDocumentHighlights(target)) {
 			this.setTarget(target);
 		} else {
+			this.#cancelQuery();
 			this.#cancelRefresh();
 			this.#clearHighlights();
 			this.#mounted.reset();
@@ -102,6 +106,7 @@ export class DocumentSearchSession {
 
 	setQuery(query: string) {
 		if (this.#destroyed || query === this.query) return;
+		this.#cancelQuery();
 		this.#cancelRefresh();
 		this.#clearHighlights();
 		this.#mounted.reset();
@@ -110,8 +115,38 @@ export class DocumentSearchSession {
 		this.refresh(true);
 	}
 
+	/** Debounced user typing entrypoint: updates input state immediately and batches corpus scanning. */
+	scheduleQuery(query: string) {
+		if (this.#destroyed || query === this.query) return;
+		this.#cancelQuery();
+		this.#cancelRefresh();
+		this.query = query;
+		if (!query.trim()) {
+			this.#clearHighlights();
+			this.#mounted.reset();
+			this.#ranges.clear();
+			this.refresh(true);
+			return;
+		}
+		this.#queryTimer = setTimeout(() => {
+			this.#queryTimer = undefined;
+			if (this.#destroyed) return;
+			this.#clearHighlights();
+			this.#mounted.reset();
+			this.#ranges.clear();
+			this.refresh(true);
+		}, QUERY_DEBOUNCE_MS);
+	}
+
 	next() {
 		if (this.#destroyed) return;
+		if (this.#queryTimer !== undefined) {
+			this.#cancelQuery();
+			this.refresh(true);
+			this.#cancelRefresh();
+			this.#refreshHighlights(true);
+			return;
+		}
 		this.#cancelRefresh();
 		if (!this.results.length) return;
 		this.activeIndex = (this.activeIndex + 1) % this.results.length;
@@ -120,6 +155,13 @@ export class DocumentSearchSession {
 
 	previous() {
 		if (this.#destroyed) return;
+		if (this.#queryTimer !== undefined) {
+			this.#cancelQuery();
+			this.refresh(true);
+			this.#cancelRefresh();
+			this.#refreshHighlights(true);
+			return;
+		}
 		this.#cancelRefresh();
 		if (!this.results.length) return;
 		this.activeIndex = (this.activeIndex - 1 + this.results.length) % this.results.length;
@@ -161,6 +203,11 @@ export class DocumentSearchSession {
 			this.#cancelRefresh();
 			this.#refreshHighlights(scroll);
 		}, REFRESH_DELAY_MS);
+	}
+
+	#cancelQuery() {
+		if (this.#queryTimer !== undefined) clearTimeout(this.#queryTimer);
+		this.#queryTimer = undefined;
 	}
 
 	#cancelRefresh() {
@@ -208,8 +255,8 @@ export class DocumentSearchSession {
 	}
 
 	clear() {
+		this.#cancelQuery();
 		this.#cancelRefresh();
-		this.#cache.reset();
 		this.#mounted.reset();
 		this.query = '';
 		this.results = [];
@@ -228,6 +275,7 @@ export class DocumentSearchSession {
 		this.#eagerPages = new Set();
 		this.#pages = [];
 		this.#panel = undefined;
+		this.#cache.reset();
 		this.clear();
 		this.#controller = undefined;
 	}

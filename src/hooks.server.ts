@@ -4,6 +4,7 @@ import { withClerkHandler } from 'svelte-clerk/server';
 import { redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { hasClerkAuthCookie } from '$lib/auth/clerk-cookies';
+import { clearSessionHintCookie, setSessionHintCookie } from '$lib/auth/session-hint-cookie';
 import { CLERK_AUTH_URLS, isAccountEntryPath, loginHref } from '$lib/workspace/navigation';
 import { isBuyerPath } from '$lib/buyer/urls';
 import { buyerPageCredential } from '$lib/server/buyer/token';
@@ -37,12 +38,13 @@ const authAndEdgeHandle: Handle = async ({ event, resolve }) => {
 	}
 	if (!env.PUBLIC_CLERK_PUBLISHABLE_KEY || !privateEnv.CLERK_SECRET_KEY) return resolve(event);
 	const callback = callbackParameters.some((name) => event.url.searchParams.has(name));
-	if (!callback && isAccountEntryPath(event.url.pathname)) {
-		return resolve(event);
-	}
 	// Cookie presence selects a route only. Protected loads still verify identity.
 	const hasAuthArtifacts =
 		event.request.headers.has('authorization') || hasClerkAuthCookie(event.cookies.getAll());
+	if (!callback && !hasAuthArtifacts && isAccountEntryPath(event.url.pathname)) {
+		clearSessionHintCookie(event.cookies, event.url);
+		return resolve(event);
+	}
 	if (
 		!callback &&
 		!hasAuthArtifacts &&
@@ -50,8 +52,10 @@ const authAndEdgeHandle: Handle = async ({ event, resolve }) => {
 			event.route.id?.startsWith('/(app)/(onboarding)')) &&
 		event.request.method === 'GET' &&
 		event.request.headers.get('sec-fetch-dest') === 'document'
-	)
+	) {
+		clearSessionHintCookie(event.cookies, event.url);
 		redirect(303, loginHref(event.url.pathname + event.url.search));
+	}
 	const jwtKey = privateEnv.CLERK_JWT_KEY?.replace(/\\n/g, '\n');
 	return withClerkHandler({
 		publishableKey: env.PUBLIC_CLERK_PUBLISHABLE_KEY,
@@ -62,4 +66,20 @@ const authAndEdgeHandle: Handle = async ({ event, resolve }) => {
 	})({ event, resolve });
 };
 
-export const handle: Handle = sequence(authAndEdgeHandle, initialRouteStreamHandle);
+const sessionHintHandle: Handle = async ({ event, resolve }) => {
+	if (event.locals.auth) {
+		const auth = event.locals.auth();
+		if (auth && 'userId' in auth && auth.userId && 'sessionId' in auth && auth.sessionId) {
+			setSessionHintCookie(event.cookies, event.url);
+		} else {
+			clearSessionHintCookie(event.cookies, event.url);
+		}
+	}
+	return resolve(event);
+};
+
+export const handle: Handle = sequence(
+	authAndEdgeHandle,
+	sessionHintHandle,
+	initialRouteStreamHandle
+);

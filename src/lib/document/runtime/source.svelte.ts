@@ -84,7 +84,13 @@ export class DocumentSourceController {
 	renderSource = $state.raw<DocumentRenderSource | null>(null);
 	issue = $state.raw<SourceIssue | null>(null);
 	private selection: ConcessionSelection = {};
-	private contentKey = '';
+	private lastActiveContent:
+		| readonly {
+				itemId: string;
+				trigger: DocumentOverlayItem['trigger'];
+				concessions: readonly DocumentOverlayItem['concessions'][number][];
+		  }[]
+		| undefined;
 	private artifacts?: DocumentArtifacts;
 
 	constructor(readonly domain = new DocumentDomain()) {}
@@ -99,15 +105,28 @@ export class DocumentSourceController {
 		const items = this.domain.contentOverlays.filter((item) =>
 			item.concessions.some((concession) => concession.id === this.selection[item.itemId])
 		);
-		const key = JSON.stringify(
-			items.map((item) => [
-				item.itemId,
-				item.trigger,
-				item.concessions.filter((concession) => concession.id === this.selection[item.itemId])
-			])
-		);
-		if (this.renderSource?.sourceIndex === this.compiled.index && key === this.contentKey) return;
-		this.contentKey = key;
+		const nextActive = items.map((item) => ({
+			itemId: item.itemId,
+			trigger: item.trigger,
+			concessions: item.concessions.filter(
+				(concession) => concession.id === this.selection[item.itemId]
+			)
+		}));
+		const previous = this.lastActiveContent;
+		if (
+			this.renderSource?.sourceIndex === this.compiled.index &&
+			previous &&
+			previous.length === nextActive.length &&
+			previous.every(
+				(entry, i) =>
+					entry.itemId === nextActive[i].itemId &&
+					entry.trigger === nextActive[i].trigger &&
+					entry.concessions.length === nextActive[i].concessions.length &&
+					entry.concessions.every((concession, j) => concession === nextActive[i].concessions[j])
+			)
+		)
+			return;
+		this.lastActiveContent = nextActive;
 		if (this.artifacts?.source.sourceIndex !== this.compiled.index) {
 			this.artifacts?.destroy();
 			this.artifacts = undefined;

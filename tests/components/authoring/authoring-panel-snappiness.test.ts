@@ -1,7 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Harness from './harnesses/AuthoringSnappinessHarness.svelte';
-import { TemplateAuthoringSession } from '../../../src/lib/playbook/state/template-authoring-session.svelte';
+import { PlaybookStore } from '../../../src/lib/playbook/state/playbook-store.svelte';
 import { TemplateSource } from '../../../src/lib/playbook/state/template-source.svelte';
 import { csmState } from '../csm/harnesses/csm-state.svelte';
 import { companyId, documentFixture, membershipId } from '../../support/document';
@@ -16,8 +16,8 @@ vi.mock(
 	'$lib/workspace/components/chrome/WorkspaceChrome.svelte',
 	() => import('../csm/harnesses/CsmChrome.svelte')
 );
-let component: ReturnType<typeof mount> | undefined, session: TemplateAuthoringSession;
-let buyerSession: TemplateAuthoringSession | undefined;
+let component: ReturnType<typeof mount> | undefined, session: PlaybookStore;
+let buyerSession: PlaybookStore | undefined;
 let templateSource: TemplateSource | undefined;
 beforeEach(() => {
 	vi.stubGlobal('matchMedia', () => ({
@@ -47,7 +47,7 @@ async function fixture() {
 		templateSourceFingerprint: data.structure.templateSourceFingerprint
 	};
 	templateSource = new TemplateSource(network.client, membershipId);
-	session = new TemplateAuthoringSession({
+	session = new PlaybookStore({
 		templateSource,
 		client: network.client,
 		membershipId,
@@ -56,7 +56,7 @@ async function fixture() {
 		registerEditor: () => () => {}
 	});
 	session.start();
-	buyerSession = new TemplateAuthoringSession({
+	buyerSession = new PlaybookStore({
 		templateSource,
 		client: network.client,
 		membershipId,
@@ -88,7 +88,7 @@ it('shows the anchored cold panel on the next update without loading copy, and s
 	expect(session.controller.entry).toBeNull();
 	button('Close').click();
 	await settle();
-	f.network.publishDetail(f.data.records[0]._id, f.data.detail(0));
+	f.network.publishDetail(f.data.records[0].id, f.data.detail(0));
 	await settle();
 	expect(document.querySelector('[aria-label="Instructions editor"]')).toBeNull();
 	expect(session.controller.entry).toBeNull();
@@ -96,9 +96,9 @@ it('shows the anchored cold panel on the next update without loading copy, and s
 
 it('opens a warm panel without a busy intermediate state and closes Save with pending annotation before acknowledgement', async () => {
 	const f = await fixture();
-	session.itemPreload!([f.data.records[0]._id]);
+	session.itemPreload!([f.data.records[0].id]);
 	await settle();
-	f.network.publishDetail(f.data.records[0]._id, f.data.detail(0));
+	f.network.publishDetail(f.data.records[0].id, f.data.detail(0));
 	await settle();
 	button('Open item-0').click();
 	flushSync();

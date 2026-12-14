@@ -74,7 +74,7 @@ export class TemplateStorage {
 		);
 	}
 	hasTemplateDetail(audience: TemplateAudience, structure: StructureSnapshot, itemId: string) {
-		const head = structure.items.find((item) => item._id === itemId);
+		const head = structure.items.find((item) => item.id === itemId);
 		return (
 			!!head &&
 			this.isCurrent(this.generation) &&
@@ -307,7 +307,7 @@ export class TemplateStorage {
 		signal?: AbortSignal
 	): Promise<Map<string, TemplateContentSnapshot>> {
 		const targets: { itemId: string; key: string }[] = [];
-		const heads = new Map(structure.items.map((item) => [item._id as string, item]));
+		const heads = new Map(structure.items.map((item) => [item.id as string, item]));
 		for (const itemId of itemIds) {
 			const head = heads.get(itemId);
 			if (head) targets.push({ itemId, key: templateDetailKey(audience, structure, head) });
@@ -400,7 +400,7 @@ export class TemplateStorage {
 	}
 
 	forgetTemplateDetail(audience: TemplateAudience, structure: StructureSnapshot, itemId: string) {
-		const head = structure.items.find((item) => item._id === itemId);
+		const head = structure.items.find((item) => item.id === itemId);
 		if (!head) return;
 		this.hints.reject('templateDetails', templateDetailKey(audience, structure, head));
 		this.enqueue((generation) =>
@@ -764,11 +764,11 @@ export function detailMatches(
 		structure.templateSourceFingerprint !== body.templateSourceFingerprint
 	)
 		return false;
-	const head = structure.items.find((h) => h._id === body.item._id);
+	const head = structure.items.find((h) => h.id === body.item.id);
 	return (
 		!!head &&
 		head.companyId === body.item.companyId &&
-		head._creationTime === body.item._creationTime &&
+		head.createdAt === body.item.createdAt &&
 		head.contentRevision === body.item.contentRevision &&
 		head.renderKey === body.item.renderKey
 	);
@@ -778,12 +778,12 @@ export function templateDetailKey(
 	source: Pick<StructureSnapshot, 'templateSourceId' | 'templateSourceFingerprint'>,
 	head: Pick<
 		StructureSnapshot['items'][number],
-		'_id' | 'companyId' | '_creationTime' | 'contentRevision' | 'renderKey'
+		'id' | 'companyId' | 'createdAt' | 'contentRevision' | 'renderKey'
 	>
 ) {
 	return JSON.stringify([
 		audience,
-		head._id,
+		head.id,
 		head.contentRevision,
 		source.templateSourceFingerprint
 	]);

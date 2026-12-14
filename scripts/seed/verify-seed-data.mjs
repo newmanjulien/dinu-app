@@ -23,10 +23,10 @@ try {
 	);
 	const records = items.map((item, i) => ({
 		...item,
-		_id: /** @type {import('../../src/convex/_generated/dataModel').Id<'playbookItems'>} */ (
+		id: /** @type {import('../../src/convex/_generated/dataModel').Id<'playbookItems'>} */ (
 			`seed-item-${i}`
 		),
-		_creationTime: 0,
+		createdAt: 0,
 		contentRevision: 1
 	}));
 	await verifyOverlayParity(server, { blocks, items: records.map(toDocumentOverlay) });

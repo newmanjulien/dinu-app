@@ -123,7 +123,7 @@ describe('integration authorization', () => {
 		await expect(
 			other.client.query(internal.exports.contracts.prepare, {
 				membershipId: other.membershipId,
-				id: f.id,
+				contractId: f.id,
 				operationId: fixtureOperationId('download'),
 				expectedStateRevision: 0
 			})
@@ -147,7 +147,7 @@ describe('integration authorization', () => {
 		});
 		const prepared = await f.repClient.query(internal.exports.contracts.prepare, {
 			membershipId: f.rep.membershipId,
-			id: f.id,
+			contractId: f.id,
 			operationId: fixtureOperationId('download'),
 			expectedStateRevision: (await currentContract(f)).root.stateRevision
 		});
@@ -176,11 +176,13 @@ describe('integration authorization', () => {
 describe('OAuth installation authority', () => {
 	it('allows only admins to start installation and binds expiring, single-use state to its initiator', async () => {
 		const f = await fixture();
-		await expect(f.repClient.mutation(api.hubspot.oAuth.start, {})).rejects.toThrow(
-			'You do not have permission to perform this action.'
-		);
+		await expect(
+			f.repClient.mutation(api.hubspot.oAuth.start, { membershipId: f.rep.membershipId })
+		).rejects.toThrow('You do not have permission to perform this action.');
 		expect(await f.t.run(({ db }) => db.query('hubspotOAuthStates').collect())).toEqual([]);
-		const start = await f.t.mutation(api.hubspot.oAuth.start, {}),
+		const start = await f.t.mutation(api.hubspot.oAuth.start, {
+				membershipId: f.owner.membershipId
+			}),
 			url = new URL(start.url);
 		expect(url.searchParams.get('state')).toBe(start.state);
 		expect(url.searchParams.get('redirect_uri')).toBe('https://dinu.example/api/hubspot/callback');

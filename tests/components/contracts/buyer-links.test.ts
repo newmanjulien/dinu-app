@@ -2,7 +2,7 @@ import { draft, settle, fixture, buyerLinkFixture } from './harnesses/fixtures';
 import { getFunctionName } from 'convex/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
-import { DraftJournal } from '../../../src/lib/contracts/state/draft-recovery.svelte';
+import { DraftJournal } from '../../../src/lib/contracts/state/draft-store.svelte';
 import { deferred } from '../../support/transport';
 
 describe('buyer link preparation', () => {
@@ -15,7 +15,7 @@ describe('buyer link preparation', () => {
 		await settle();
 		expect(b.query).toHaveBeenCalledOnce();
 		expect(getFunctionName(b.query.mock.calls[0][0])).toBe('contracts/contracts:state');
-		expect(b.query.mock.calls[0][1]).toEqual({ id: 'contract-a' });
+		expect(b.query.mock.calls[0][1]).toEqual({ contractId: 'contract-a' });
 		expect(f.client.onUpdate).not.toHaveBeenCalled();
 		expect(f.cache.loadFrozenVersion).not.toHaveBeenCalled();
 		expect(f.client.mutation).not.toHaveBeenCalled();
@@ -82,7 +82,7 @@ describe('buyer link preparation', () => {
 				expect(b.action).toHaveBeenCalledOnce();
 				expect(b.action.mock.calls[0][1]).toMatchObject({
 					membershipId: 'membership',
-					id: 'contract-a',
+					contractId: 'contract-a',
 					operationId: expect.any(String),
 					expectedStateRevision: 2
 				});

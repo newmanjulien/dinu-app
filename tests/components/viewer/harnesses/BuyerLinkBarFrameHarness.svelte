@@ -1,6 +1,6 @@
 <script lang="ts">
 	import SavedDocumentFrame from '../../../../src/lib/contracts/components/SavedDocumentFrame.svelte';
-	import type { ContractEditor } from '../../../../src/lib/contracts/state/editors.svelte';
+	import type { ContractSession } from '../../../../src/lib/contracts/state/contract-session.svelte';
 	import type { ContractBuyerLink } from '../../../../src/lib/contracts/saved';
 	import { setDocumentSection } from '../../../../src/lib/document/runtime/section.svelte';
 
@@ -28,7 +28,7 @@
 </script>
 
 <SavedDocumentFrame
-	editor={editor as unknown as ContractEditor}
+	editor={editor as unknown as ContractSession}
 	{interactionAdmitted}
 	onRetry={() => {}}
 />

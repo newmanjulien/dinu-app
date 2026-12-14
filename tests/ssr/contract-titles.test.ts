@@ -22,8 +22,8 @@ beforeEach(() => {
 		expect(init?.signal).toBeInstanceOf(AbortSignal);
 		const value =
 			path === 'buyer/links:routeBootstrap'
-				? { kind: 'unavailable' }
-				: path === 'contracts/contracts:routeContent'
+				? { status: 'unavailable' }
+				: path === 'platform/startup:savedContent'
 					? null
 					: await routeRead(path, args[0], credential);
 		return new Response(JSON.stringify({ status: 'success', value }));
@@ -31,8 +31,8 @@ beforeEach(() => {
 });
 
 type SavedBootstrap = Extract<
-	FunctionReturnType<typeof api.contracts.contracts.routeBootstrap>,
-	{ kind: 'current' }
+	FunctionReturnType<typeof api.platform.startup.savedBootstrap>,
+	{ status: 'current' }
 >;
 function savedBootstrap(buyerName: string | null): SavedBootstrap {
 	const profileId = 'profile' as Id<'profiles'>;
@@ -40,7 +40,7 @@ function savedBootstrap(buyerName: string | null): SavedBootstrap {
 	const companyId = 'company' as Id<'companies'>;
 	const templateVersionId = 'version' as Id<'templateVersions'>;
 	return {
-		kind: 'current',
+		status: 'current',
 		buyerName,
 		templateVersionId,
 		viewer: {
@@ -71,8 +71,8 @@ function savedBootstrap(buyerName: string | null): SavedBootstrap {
 			supportWidgetCollapsed: false
 		},
 		state: {
-			_id: 'saved-a' as Id<'contracts'>,
-			_creationTime: 1,
+			id: 'saved-a' as Id<'contracts'>,
+			createdAt: 1,
 			companyId,
 			creatorId: profileId,
 			templateVersionId,
@@ -166,14 +166,14 @@ afterEach(() => {
 });
 
 it.each([
-	[{ kind: 'current', buyerName: 'Ocean Buyer' }, 'Negotiate with Ocean Buyer'],
-	[{ kind: 'current', buyerName: null }, 'Negotiate a contract'],
-	[{ kind: 'unavailable' }, 'Contract not found']
+	[{ status: 'current', buyerName: 'Ocean Buyer' }, 'Negotiate with Ocean Buyer'],
+	[{ status: 'current', buyerName: null }, 'Negotiate a contract'],
+	[{ status: 'unavailable' }, 'Contract not found']
 ] as const)(
 	'sends the authorized saved-contract title in the first HTML for %j',
 	async (current, title) => {
 		routeRead.mockResolvedValue(
-			current.kind === 'current' ? savedBootstrap(current.buyerName) : current
+			current.status === 'current' ? savedBootstrap(current.buyerName) : current
 		);
 		const data = await loadSaved();
 		expect(data.initialRouteData!.resolvedRouteTitle!.title).toBe(title);
@@ -181,10 +181,10 @@ it.each([
 			firstResponseTitle('/contracts/saved-a', '/(app)/(workspace)/contracts/(document)/[id]', data)
 		).toBe(title);
 		expect(
-			transportReads.find((read) => read.path === 'contracts/contracts:routeBootstrap')
+			transportReads.find((read) => read.path === 'platform/startup:savedBootstrap')
 		).toEqual({
-			path: 'contracts/contracts:routeBootstrap',
-			args: { id: 'saved-a' },
+			path: 'platform/startup:savedBootstrap',
+			args: { contractId: 'saved-a' },
 			credential: 'saved-credential'
 		});
 	}
@@ -220,35 +220,35 @@ it('keeps a failed saved-contract read distinct from a genuinely absent buyer na
 it.each([
 	[
 		{ kind: 'anonymous' },
-		{ kind: 'current', audience: 'buyer', buyerName: 'Ocean Buyer' },
+		{ status: 'current', audience: 'buyer', buyerName: 'Ocean Buyer' },
 		'Review your contract'
 	],
 	[
 		{ kind: 'account', token: 'seller-credential' },
-		{ kind: 'current', audience: 'buyer', buyerName: 'Ocean Buyer' },
+		{ status: 'current', audience: 'buyer', buyerName: 'Ocean Buyer' },
 		'Review your contract'
 	],
 	[
 		{ kind: 'account', token: 'seller-credential' },
-		{ kind: 'current', audience: 'seller', contractId: 'saved-a', buyerName: 'Ocean Buyer' },
+		{ status: 'current', audience: 'seller', contractId: 'saved-a', buyerName: 'Ocean Buyer' },
 		'View contract as buyer'
 	],
 	[
 		{ kind: 'account', token: 'seller-credential' },
-		{ kind: 'current', audience: 'seller', contractId: 'saved-a', buyerName: null },
+		{ status: 'current', audience: 'seller', contractId: 'saved-a', buyerName: null },
 		'View contract as buyer'
 	],
-	[{ kind: 'anonymous' }, { kind: 'unavailable' }, 'Link unavailable'],
+	[{ kind: 'anonymous' }, { status: 'unavailable' }, 'Link unavailable'],
 	[
 		{ kind: 'account', token: 'seller-credential' },
-		{ kind: 'account-error' },
+		{ status: 'account-error' },
 		'Couldn’t check your account'
 	]
 ] as const)(
 	'sends the verified buyer-link title in the first HTML for %j and %j',
 	async (credential, current, title) => {
 		routeRead.mockResolvedValue(
-			current.kind === 'current'
+			current.status === 'current'
 				? {
 						companyName: 'Ocean',
 						title: 'Contract',

@@ -1,4 +1,3 @@
-import { paginationResultValidator } from 'convex/server';
 import { v } from 'convex/values';
 import { mutation, query, type QueryCtx } from '../_generated/server';
 import { uiPreferencesView, viewerResult } from './lib/views';
@@ -9,18 +8,12 @@ import {
 	type CompanyAccess
 } from './lib/auth';
 import { hasActiveLinkForCreator } from '../buyer/links';
-import { readDirectory } from '../contracts/lib/directory';
 import { setupBooking, setupCallFor } from '../csm/lib/bookings';
 import { installation, lifecycle } from '../hubspot/lib/installation';
 import { permissionsForRole } from './lib/permissions';
-import {
-	defaultUiPreferences,
-	preferencesForProfile,
-	storedHelpPreferences
-} from './lib/preferences';
-import { contractCard } from '../contracts/lib/savedValidators';
+import { defaultUiPreferences, preferencesForProfile } from './lib/preferences';
 
-async function viewerAccount(ctx: QueryCtx) {
+export async function viewerAccount(ctx: QueryCtx) {
 	const { identity, profile } = await readAccount(ctx);
 	const membership = profile ? await membershipForProfile(ctx, profile._id) : null;
 	const company = membership ? await ctx.db.get('companies', membership.companyId) : null;
@@ -111,24 +104,12 @@ export async function readUiPreferences(
 	const preferences = await preferencesForProfile(ctx, profile._id);
 	return preferences
 		? {
-				helpPreferences: storedHelpPreferences(preferences.helpPreferences),
+				helpPreferences: preferences.helpPreferences,
 				supportWidgetCollapsed: preferences.supportWidgetCollapsed
 			}
 		: defaultUiPreferences;
 }
 
-const scope = v.object({
-	profileId: v.id('profiles'),
-	membershipId: v.id('memberships'),
-	companyId: v.id('companies')
-});
-const homeView = v.object({
-	scope,
-	search: v.literal(''),
-	cursor: v.null(),
-	numItems: v.literal(24),
-	contracts: paginationResultValidator(contractCard)
-});
 const setupStep = v.union(
 	v.literal('template'),
 	v.literal('instructions'),
@@ -138,14 +119,14 @@ const setupStep = v.union(
 	v.literal('team'),
 	v.null()
 );
-const setupProgress = v.object({
+export const setupProgress = v.object({
 	complete: v.boolean(),
 	nextStep: setupStep,
 	contractId: v.union(v.id('contracts'), v.null())
 });
 
 /** One authoritative checklist for the workspace prompt and support experience. */
-async function readSetupProgress(ctx: QueryCtx, access: CompanyAccess) {
+export async function readSetupProgress(ctx: QueryCtx, access: CompanyAccess) {
 	const { setupCompletedAt } = access.membership;
 	const result = (
 		nextStep: typeof setupStep.type,
@@ -187,50 +168,6 @@ export const setupHints = query({
 	args: {},
 	returns: setupProgress,
 	handler: async (ctx) => readSetupProgress(ctx, await requireMembership(ctx))
-});
-
-/** One auth pass; advisory workspace reads never become account admission inputs. */
-export const homeBootstrap = query({
-	args: {},
-	returns: v.object({
-		viewer: viewerResult,
-		home: v.union(homeView, v.null()),
-		setup: v.union(
-			v.object({ membershipId: v.id('memberships'), progress: setupProgress }),
-			v.null()
-		)
-	}),
-	handler: async (ctx) => {
-		const account = await viewerAccount(ctx);
-		const { profile, membership, company } = account;
-		if (!profile || !membership || !company || company.deletion)
-			return { viewer: await readViewer(ctx, account), home: null, setup: null };
-		const access: CompanyAccess = {
-			identity: account.identity,
-			profile,
-			membership,
-			company,
-			companyId: company._id,
-			membershipId: membership._id,
-			isOwner: company.ownerProfileId === profile._id
-		};
-		const [viewer, contracts, progress] = await Promise.all([
-			readViewer(ctx, account),
-			readDirectory(ctx, company, '', { cursor: null, numItems: 24 }),
-			readSetupProgress(ctx, access)
-		]);
-		return {
-			viewer,
-			home: {
-				scope: { profileId: profile._id, membershipId: membership._id, companyId: company._id },
-				search: '' as const,
-				cursor: null,
-				numItems: 24 as const,
-				contracts
-			},
-			setup: { membershipId: membership._id, progress }
-		};
-	}
 });
 
 /** The client requests detection; only current, authenticated database facts can complete setup. */

@@ -83,20 +83,20 @@ async function prepareApproval(
 ) {
 	await t.mutation(api.contracts.contracts.save, {
 		membershipId,
-		id,
+		contractId: id,
 		selections: { [itemId]: 'preferred' } as Record<Id<'playbookItems'>, string>,
 		expectedStateRevision: 0,
 		operationId: fixtureOperationId('save')
 	});
-	const state = await t.query(api.contracts.contracts.state, { id });
+	const state = await t.query(api.contracts.contracts.state, { contractId: id });
 	if (!state) throw new Error('Contract missing');
 	await t.mutation(api.contracts.approvals.request, {
 		membershipId,
-		id,
+		contractId: id,
 		expectedGeneration: state.review.generation,
 		operationId: fixtureOperationId('request-approval')
 	});
-	const updated = await t.query(api.contracts.contracts.state, { id });
+	const updated = await t.query(api.contracts.contracts.state, { contractId: id });
 	const deliveryId = updated?.review.request?.deliveryId;
 	if (!deliveryId) throw new Error('approval delivery missing');
 	const row = await t.run(({ db }) => db.get('emailDeliveries', deliveryId));
@@ -152,12 +152,12 @@ describe('immutable template creation', () => {
 			operationId: templateOperationId
 		});
 		expect(await t.run(({ db }) => db.query('templateVersions').collect())).toHaveLength(2);
-		const state = await t.query(api.contracts.contracts.state, { id: created.id });
+		const state = await t.query(api.contracts.contracts.state, { contractId: created.id });
 		const loaded = state && {
 			contract: state,
 			snapshot: await fixtureContent<TemplateContent>(
 				await t.query(api.templates.templates.frozenContent, {
-					versionId: state.templateVersionId
+					templateVersionId: state.templateVersionId
 				})
 			)
 		};
@@ -180,7 +180,7 @@ describe('immutable template creation', () => {
 		expect(next.status).toBe('created');
 		if (next.status !== 'created') throw new Error('creation failed');
 		expect(next.contract.templateVersionId).not.toBe(first);
-		await t.mutation(api.contracts.contracts.remove, { membershipId, id: created.id });
+		await t.mutation(api.contracts.contracts.remove, { membershipId, contractId: created.id });
 		expect(
 			await t.mutation(api.contracts.contracts.create, {
 				membershipId,
@@ -287,7 +287,7 @@ describe('immutable template creation', () => {
 		if (created.status !== 'created') throw new Error('creation failed');
 		const saved = await t.mutation(api.contracts.contracts.save, {
 			membershipId,
-			id: created.id,
+			contractId: created.id,
 			selections: { [itemId]: 'preferred' } as Record<Id<'playbookItems'>, string>,
 			expectedStateRevision: 0,
 			operationId: fixtureOperationId('newer-save')
@@ -296,14 +296,14 @@ describe('immutable template creation', () => {
 		await expect(
 			t.mutation(internal.buyer.links.capture, {
 				membershipId,
-				id: created.id,
+				contractId: created.id,
 				operationId: fixtureOperationId('first-link'),
 				expectedStateRevision: created.contract.stateRevision,
 				token: 'Ab3Cd4Ef5Gh6I'
 			})
 		).rejects.toThrow('The saved contract changed.');
 		expect(
-			(await t.query(api.contracts.contracts.state, { id: created.id }))?.buyerLink
+			(await t.query(api.contracts.contracts.state, { contractId: created.id }))?.buyerLink
 		).toBeNull();
 	});
 	it('captures approval statuses against shared versions; blocks company holds', async () => {
@@ -385,10 +385,11 @@ describe('immutable template creation', () => {
 			(
 				await fixtureContent<TemplateContent>(
 					await t.query(api.templates.templates.frozenContent, {
-						versionId: (await t.query(api.contracts.contracts.state, { id }))!.templateVersionId
+						templateVersionId: (await t.query(api.contracts.contracts.state, { contractId: id }))!
+							.templateVersionId
 					})
 				)
-			).items[0]._id
+			).items[0].id
 		).toBe(itemId);
 		// Rep selections enter review; admin selections are automatically approved.
 		await t.run(({ db }) => db.patch('memberships', membershipId, { role: 'rep' }));

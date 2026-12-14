@@ -1,4 +1,5 @@
-import { ConvexError, type Infer } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { type Infer } from 'convex/values';
 import type { TemplateItem } from '../../../lib/playbook/model';
 import type { TemplateDetailRecord } from '../../../lib/playbook/structure';
 import { playbookStructure } from '../../../lib/playbook/structure';
@@ -14,7 +15,7 @@ export type UnrevisedDetailRecord = HistoricalItem &
 	Pick<TemplateDetailRecord, 'renderKey'> &
 	Partial<Pick<TemplateDetailRecord, 'lastOperation'>>;
 type RevisionContent = TemplateItem &
-	Pick<HistoricalItem, 'companyId' | '_creationTime' | 'contentRevision'>;
+	Pick<HistoricalItem, 'companyId' | 'createdAt' | 'contentRevision'>;
 
 /** Re-read the authoritative owner at every mutable-body write boundary. */
 async function currentMutableVersion(
@@ -36,7 +37,7 @@ async function currentMutableVersion(
 		version.companyId !== companyId ||
 		version.mutability !== 'mutable'
 	)
-		throw new ConvexError('This template revision is no longer mutable.');
+		throw apiError('VALIDATION', 'This template revision is no longer mutable.');
 	return version;
 }
 
@@ -56,8 +57,8 @@ export function businessItem(item: TemplateItem): TemplateItem {
 export function snapshotItem(item: HistoricalItem): HistoricalItem {
 	return {
 		...businessItem(item),
-		_id: item._id,
-		_creationTime: item._creationTime,
+		id: item.id,
+		createdAt: item.createdAt,
 		companyId: item.companyId,
 		contentRevision: item.contentRevision
 	};
@@ -65,7 +66,7 @@ export function snapshotItem(item: HistoricalItem): HistoricalItem {
 export function itemRevision(saved: RevisionContent) {
 	return {
 		companyId: saved.companyId,
-		itemCreatedAt: saved._creationTime,
+		itemCreatedAt: saved.createdAt,
 		contentRevision: saved.contentRevision,
 		body: businessItem(saved)
 	};
@@ -76,8 +77,8 @@ export function historicalRevision(
 ): HistoricalItem {
 	return {
 		...businessItem(saved.body),
-		_id: itemId,
-		_creationTime: saved.itemCreatedAt,
+		id: itemId,
+		createdAt: saved.itemCreatedAt,
 		companyId: saved.companyId,
 		contentRevision: saved.contentRevision
 	};
@@ -97,7 +98,7 @@ export async function storeItemRevision(
 			knownVersion.companyId !== saved.companyId ||
 			knownVersion.mutability !== 'mutable')
 	)
-		throw new ConvexError('This template revision is no longer mutable.');
+		throw apiError('VALIDATION', 'This template revision is no longer mutable.');
 	const contentRevision = { ...itemRevision(saved), mutableVersionId };
 	await assertStorageCapacity(ctx, { documents: 1, bytes: documentBytes(contentRevision) });
 	return ctx.db.insert('playbookItemRevisions', contentRevision);
@@ -123,11 +124,11 @@ export async function replaceDraftItemRevision(
 		!previous ||
 		previous.companyId !== saved.companyId ||
 		previous.mutableVersionId !== mutableVersionId ||
-		previous.itemCreatedAt !== saved._creationTime ||
+		previous.itemCreatedAt !== saved.createdAt ||
 		saved.contentRevision !== previous.contentRevision + 1 ||
-		!version.items.some((item) => item.itemId === saved._id && item.revisionId === revisionId)
+		!version.items.some((item) => item.itemId === saved.id && item.revisionId === revisionId)
 	)
-		throw new ConvexError('This template revision cannot be replaced.');
+		throw apiError('VALIDATION', 'This template revision cannot be replaced.');
 	const contentRevision = { ...itemRevision(saved), mutableVersionId };
 	await assertStorageCapacity(ctx, { documents: 1, bytes: documentBytes(contentRevision) });
 	await ctx.db.replace('playbookItemRevisions', revisionId, contentRevision);
@@ -139,7 +140,7 @@ export function compactHead(
 	saved: TemplateItem &
 		Pick<
 			TemplateDetailRecord,
-			| '_creationTime'
+			| 'createdAt'
 			| 'companyId'
 			| 'contentRevision'
 			| 'currentRevisionId'
@@ -151,7 +152,7 @@ export function compactHead(
 	if (saved.lastOperation) validateOperationId(saved.lastOperation.id);
 	return {
 		companyId: saved.companyId,
-		createdAt: saved._creationTime,
+		createdAt: saved.createdAt,
 		audience: saved.audience,
 		contentRevision: saved.contentRevision,
 		currentRevisionId: saved.currentRevisionId,
@@ -207,7 +208,7 @@ export async function createAuthoringItem(
 	const createdAt = Date.now();
 	const saved = {
 		...businessItem(content),
-		_creationTime: createdAt,
+		createdAt,
 		companyId: content.companyId,
 		contentRevision: 1,
 		...(content.lastOperation ? { lastOperation: content.lastOperation } : {}),
@@ -222,5 +223,5 @@ export async function createAuthoringItem(
 	const head = compactHead({ ...saved, currentRevisionId });
 	await assertStorageCapacity(ctx, { documents: 1, bytes: documentBytes(head) });
 	const id = await ctx.db.insert('playbookItems', head);
-	return { ...saved, _id: id, currentRevisionId };
+	return { ...saved, id, currentRevisionId };
 }

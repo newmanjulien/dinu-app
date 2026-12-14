@@ -18,17 +18,28 @@
 	} = $props();
 	let element = $state<HTMLDivElement>();
 	let parking = $state<HTMLDivElement>();
-	// Reparent the existing subtree so reopening reuses page nodes and annotation owners.
+	// Reparent the existing subtree only when the destination container changes so binding
+	// updates on the same target never detach DOM nodes or collapse live Ranges.
 	$effect(() => {
 		const node = element,
 			destination = target ?? parking;
 		if (node && destination && node.parentElement !== destination) {
 			destination.append(node);
 		}
-		if (node && binding && node.parentElement === binding.target) binding.place(node);
+	});
+	$effect(() => {
+		const node = element,
+			park = parking;
 		return () => {
-			if (node && binding) binding.unplace(node);
-			if (node && parking && node.parentElement !== parking) parking.append(node);
+			if (node && park && node.parentElement !== park) park.append(node);
+		};
+	});
+	$effect(() => {
+		const node = element,
+			current = binding;
+		if (node && current && target && node.parentElement === current.target) current.place(node);
+		return () => {
+			if (node && current) current.unplace(node);
 		};
 	});
 </script>

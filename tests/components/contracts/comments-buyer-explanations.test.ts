@@ -2,7 +2,7 @@ import { mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Id } from '../../../src/convex/_generated/dataModel';
 import type { ContractBuyerLink } from '../../../src/lib/contracts/saved';
-import type { ContractEditor } from '../../../src/lib/contracts/state/editors.svelte';
+import type { ContractSession } from '../../../src/lib/contracts/state/contract-session.svelte';
 import type { DocumentAnnotation } from '../../../src/lib/playbook/document-overlay';
 import type {
 	setViewerSession,
@@ -60,8 +60,8 @@ describe('ContractCommentsView buyer explanation guarantee', () => {
 				items: [
 					{
 						audience: 'buyer' as const,
-						_id: buyerItemId,
-						_creationTime: 1,
+						id: buyerItemId,
+						createdAt: 1,
 						companyId: 'company-1' as Id<'companies'>,
 						contentRevision: 1,
 						trigger: {
@@ -78,7 +78,7 @@ describe('ContractCommentsView buyer explanation guarantee', () => {
 					}
 				]
 			}
-		} as unknown as ContractEditor;
+		} as unknown as ContractSession;
 
 		const buyerLink: ContractBuyerLink = {
 			id: 'link-1' as Id<'buyerLinks'>,

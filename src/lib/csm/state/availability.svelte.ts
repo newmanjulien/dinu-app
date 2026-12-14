@@ -68,3 +68,8 @@ export function setCsmAvailability() {
 export function useCsmAvailability() {
 	return getContext<CsmAvailability | undefined>(key);
 }
+export function requireCsmAvailability() {
+	const availability = getContext<CsmAvailability | undefined>(key);
+	if (!availability) throw new Error('CsmAvailability context is missing.');
+	return availability;
+}

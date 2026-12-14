@@ -1,5 +1,6 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { ConvexError, v, type Infer } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import {
 	TEMPLATE_SOURCE_MAX_BLOCKS,
 	TEMPLATE_SOURCE_MAX_BYTES,
@@ -59,7 +60,7 @@ export async function currentPendingTemplate(ctx: QueryCtx, company: Doc<'compan
 		source.source !== 'docx' ||
 		source.state !== 'pending'
 	)
-		throw new ConvexError('The pending upload is unavailable. Reload and try again.');
+		throw apiError('UNAVAILABLE', 'The pending upload is unavailable. Reload and try again.');
 	return source;
 }
 export const status = query({
@@ -69,7 +70,7 @@ export const status = query({
 		const owner = await requirePermission(ctx, 'manageTemplate');
 		const { company } = owner;
 		if (company.templateSourceId)
-			return { kind: 'released', progress: { state: 'completed' }, receipt: null };
+			return { status: 'released', progress: { state: 'completed' }, receipt: null };
 		const [booking, source, explicit] = await Promise.all([
 			setupBooking(ctx, company._id),
 			currentPendingTemplate(ctx, company),
@@ -83,18 +84,18 @@ export const status = query({
 		};
 		const pending = source ? { filename: source.filename } : null;
 		if (booking?.status === 'scheduled' || booking?.status === 'completed') {
-			if (pending) return { ...details, kind: 'waiting', pending };
+			if (pending) return { ...details, status: 'waiting', pending };
 			if (company.setup?.setupIntake?.step !== 'complete')
 				return {
 					...details,
-					kind: 'intake',
+					status: 'intake',
 					step: company.setup?.setupIntake?.step === 'negotiation' ? 'negotiation' : 'team'
 				};
-			return { ...details, kind: 'upload' };
+			return { ...details, status: 'upload' };
 		}
 		return {
 			...details,
-			kind: 'booking',
+			status: 'booking',
 			pending
 		};
 	}
@@ -103,14 +104,15 @@ export const status = query({
 function validateCount(value: number | undefined, label: string) {
 	if (value === undefined) return;
 	if (!Number.isSafeInteger(value) || value < 0 || value > SETUP_INTAKE_MAX_COUNT)
-		throw new ConvexError(`Enter a valid number of ${label}.`);
+		throw apiError('VALIDATION', `Enter a valid number of ${label}.`);
 }
 
 function normalizeOptionalText(value: string | undefined) {
 	const trimmed = value?.trim();
 	if (!trimmed) return undefined;
 	if (trimmed.length > SETUP_INTAKE_MAX_TEXT_LENGTH)
-		throw new ConvexError(
+		throw apiError(
+			'PAYLOAD_TOO_LARGE',
 			`Keep your answer to ${SETUP_INTAKE_MAX_TEXT_LENGTH.toLocaleString('en-US')} characters or fewer.`
 		);
 	return trimmed;
@@ -133,7 +135,7 @@ export const saveIntake = mutation({
 		if (setup?.setupIntake?.step === 'complete') return null;
 		const booking = await setupBooking(ctx, company._id);
 		if (booking?.status !== 'scheduled' && booking?.status !== 'completed')
-			throw new ConvexError('Confirm your setup call before continuing.');
+			throw apiError('PRECONDITION', 'Confirm your setup call before continuing.');
 
 		const now = Date.now();
 		const existing = setup?.setupIntake;
@@ -154,7 +156,7 @@ export const saveIntake = mutation({
 			};
 		} else {
 			if (existing?.step !== 'negotiation')
-				throw new ConvexError('Complete the previous step before continuing.');
+				throw apiError('PRECONDITION', 'Complete the previous step before continuing.');
 			const negotiationSystem = normalizeOptionalText(args.negotiationSystem);
 			setupIntake = {
 				step: 'complete',
@@ -219,11 +221,12 @@ async function uploadCompany(ctx: QueryCtx, membershipId: Id<'memberships'>) {
 		revisions.length ||
 		receipts.length
 	)
-		throw new ConvexError(
+		throw apiError(
+			'CONFLICT',
 			'This company already has a template source or an import in progress. Its template source cannot be replaced.'
 		);
 	if (booking?.status !== 'scheduled' && booking?.status !== 'completed')
-		throw new ConvexError('Confirm your setup call before uploading a template.');
+		throw apiError('PRECONDITION', 'Confirm your setup call before uploading a template.');
 	return { access, pending: await currentPendingTemplate(ctx, company) };
 }
 export const authorize = internalQuery({
@@ -278,7 +281,10 @@ export const prepare = internalMutation({
 		const { access, pending } = await uploadCompany(ctx, args.membershipId);
 		const { index } = validateDocumentSource(args.blocks);
 		if (args.blocks.length > TEMPLATE_SOURCE_MAX_BLOCKS)
-			throw new ConvexError('The prepared document failed validation. Select the DOCX again.');
+			throw apiError(
+				'VALIDATION',
+				'The prepared document failed validation. Select the DOCX again.'
+			);
 		const integrity = templateSourceIntegrity(args.blocks);
 		if (
 			integrity.blocksJsonBytes > TEMPLATE_SOURCE_MAX_BYTES ||
@@ -291,7 +297,10 @@ export const prepare = internalMutation({
 					(i.context?.length ?? 0) > 1200
 			)
 		)
-			throw new ConvexError('The prepared document failed validation. Select the DOCX again.');
+			throw apiError(
+				'VALIDATION',
+				'The prepared document failed validation. Select the DOCX again.'
+			);
 		const file = await ctx.db.system.get('_storage', args.originalFileId);
 		if (
 			!file ||
@@ -303,11 +312,11 @@ export const prepare = internalMutation({
 				(byte) => byte.toString(16).padStart(2, '0')
 			).join('') !== args.fileHash
 		)
-			throw new ConvexError('The uploaded Word file is unavailable. Select it again.');
+			throw apiError('UNAVAILABLE', 'The uploaded Word file is unavailable. Select it again.');
 		const now = Date.now();
 		const existing = reusable(pending, access.profile._id, args.fileHash, now);
 		if (existing && existing.fingerprint !== integrity.fingerprint)
-			throw new ConvexError('The prepared document is inconsistent.');
+			throw apiError('VALIDATION', 'The prepared document is inconsistent.');
 		if (existing) {
 			await discardPendingFile(ctx, args.originalFileId, {
 				kind: 'company',
@@ -326,7 +335,7 @@ export const prepare = internalMutation({
 			)
 			.take(16);
 		if (deleting.length + Number(!!pending) >= 16)
-			throw new ConvexError('Too many unfinished uploads. Try again after they expire.');
+			throw apiError('RATE_LIMITED', 'Too many unfinished uploads. Try again after they expire.');
 		const uploadedAt = Date.now();
 		const expiresAt = uploadedAt + UPLOAD_TTL;
 		const pendingTemplateSource = {

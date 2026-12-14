@@ -1,4 +1,5 @@
-import { ConvexError, v, type Infer } from 'convex/values';
+import { apiError } from './apiErrors';
+import { v, type Infer } from 'convex/values';
 import type { Id } from '../../_generated/dataModel';
 import type { ActionCtx, MutationCtx } from '../../_generated/server';
 import { internal } from '../../_generated/api';
@@ -31,7 +32,7 @@ export async function adoptPendingFile(
 ) {
 	const pending = await pendingFile(ctx, fileId);
 	if (!pending || pending.expiresAt <= Date.now() || !sameOwner(pending.owner, owner))
-		throw new ConvexError('The uploaded file expired or is unavailable. Upload it again.');
+		throw apiError('CONFLICT', 'The uploaded file expired or is unavailable. Upload it again.');
 	await ctx.db.delete('pendingUploads', pending._id);
 }
 
@@ -44,7 +45,7 @@ export async function discardPendingFile(
 	const pending = await pendingFile(ctx, fileId);
 	if (!pending) return;
 	if (owner && !sameOwner(pending.owner, owner))
-		throw new ConvexError('This uploaded file is unavailable.');
+		throw apiError('UNAVAILABLE', 'This uploaded file is unavailable.');
 	await ctx.db.delete('pendingUploads', pending._id);
 	await ctx.storage.delete(fileId);
 }

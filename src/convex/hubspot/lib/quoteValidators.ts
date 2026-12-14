@@ -8,7 +8,7 @@ export const oauthPurpose = v.union(v.literal('base'), v.literal('quotes'));
 
 export const quoteRequest = v.object({
 	membershipId: v.id('memberships'),
-	id: v.id('contracts'),
+	contractId: v.id('contracts'),
 	operationId: v.string(),
 	expectedStateRevision: v.number(),
 	destination: hubspotDestination

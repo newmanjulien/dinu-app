@@ -83,7 +83,7 @@ it('scopes consolidated Home assistance to the authenticated membership and excl
 	const viewer = await t.query(api.accounts.accounts.viewer, {});
 	expect(viewer).not.toHaveProperty('hasCreatedContract');
 	expect(viewer).not.toHaveProperty('colleaguesInvited');
-	const bootstrap = await t.query(api.accounts.accounts.homeBootstrap, {});
+	const bootstrap = await t.query(api.platform.startup.homeBootstrap, {});
 	expect(bootstrap.viewer).toEqual(viewer);
 	const home = bootstrap.home!;
 	expect(home.scope).toEqual({

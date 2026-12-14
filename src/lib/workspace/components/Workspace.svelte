@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { useConvexClient } from 'convex-svelte';
 	import { page } from '$app/state';
 	import { useViewer, useViewerSession } from '../state/viewer-session.svelte';
+	import { useWorkspaceStore } from '../state/workspace-store.svelte';
 	import { DocumentResources, setDocumentResources } from '$lib/document/runtime/resources.svelte';
 	import { DocumentScheduler } from '$lib/document/runtime/scheduler';
 	import { loadComponent, loadModule } from '../../data/state/component-loader.svelte';
@@ -10,7 +10,6 @@
 	import { useWorkspacePresentation } from '../state/presentation.svelte';
 	import { browser } from '$app/environment';
 	import { beforeNavigate, afterNavigate, onNavigate } from '$app/navigation';
-	import { getContractSnapshotCache } from '$lib/contracts/snapshot-cache';
 	import {
 		recordDocumentNavigation,
 		cancelDocumentNavigation
@@ -31,8 +30,7 @@
 	const session = useViewerSession();
 	const presentation = useWorkspacePresentation();
 	const viewer = useViewer();
-	const client = useConvexClient();
-	const cache = getContractSnapshotCache(client);
+	const cache = useWorkspaceStore()!.tenant!.cache;
 	const destinations = getWorkspaceDestinations();
 	const services = useWorkspaceLiveServices();
 	const warm = (path: string) => destinations?.prepare(path);

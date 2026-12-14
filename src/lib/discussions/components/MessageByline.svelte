@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Avatar from '$lib/ui/Avatar.svelte';
 	import UserIcon from 'phosphor-svelte/lib/UserIcon';
-	import type { DiscussionAuthor } from '../state/session.svelte';
+	import type { DiscussionAuthor } from '../state/discussion-store.svelte';
 	let {
 		author,
 		viewerKey,

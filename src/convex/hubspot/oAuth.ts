@@ -1,6 +1,7 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { sha256 as hashState } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { ConvexError, v } from 'convex/values';
+import { v } from 'convex/values';
 import { internal } from '../_generated/api';
 import { action, mutation, env, internalMutation } from '../_generated/server';
 import { requireMembership } from '../accounts/lib/auth';
@@ -14,14 +15,22 @@ import { reserveOAuthState } from './lib/oAuth';
 import { permissionsForRole } from '../accounts/lib/permissions';
 
 export const start = mutation({
-	args: { purpose: v.optional(oauthPurpose) },
+	args: { membershipId: v.id('memberships'), purpose: v.optional(oauthPurpose) },
 	returns: v.object({ url: v.string(), state: v.string() }),
-	handler: async (ctx, { purpose = 'base' }): Promise<{ url: string; state: string }> => {
+	handler: async (
+		ctx,
+		{ membershipId, purpose = 'base' }
+	): Promise<{ url: string; state: string }> => {
 		const redirectUri = hubspotRedirectUri();
 		if (!hubspotConfigured() || !redirectUri)
-			throw new ConvexError('HubSpot installation is not configured yet.');
+			throw apiError('UNAVAILABLE', 'HubSpot installation is not configured yet.');
 		const state = crypto.randomUUID() + crypto.randomUUID();
-		await reserveOAuthState(ctx, bytesToHex(hashState(new TextEncoder().encode(state))), purpose);
+		await reserveOAuthState(
+			ctx,
+			bytesToHex(hashState(new TextEncoder().encode(state))),
+			purpose,
+			membershipId
+		);
 		const url = new URL('https://app.hubspot.com/oauth/authorize');
 		url.search = new URLSearchParams({
 			client_id: env.HUBSPOT_CLIENT_ID!,
@@ -51,10 +60,10 @@ export const claim = internalMutation({
 			state.companyId !== access.companyId ||
 			!permissionsForRole(access.membership.role, access.isOwner).manageIntegrations
 		)
-			throw new ConvexError('Installation expired. Start again.');
+			throw apiError('CONFLICT', 'Installation expired. Start again.');
 		const current = await requireInstallAllowed(ctx, access.companyId);
 		if (state.lifecycleVersion !== (current?.version ?? 0))
-			throw new ConvexError('Installation expired. Start again.');
+			throw apiError('CONFLICT', 'Installation expired. Start again.');
 		await ctx.db.patch('hubspotOAuthStates', state._id, { claimed: true });
 		return state._id;
 	}
@@ -79,7 +88,7 @@ export const commit = internalMutation({
 			state.companyId !== access.companyId ||
 			!permissionsForRole(access.membership.role, access.isOwner).manageIntegrations
 		)
-			throw new ConvexError('Installation expired. Start again.');
+			throw apiError('CONFLICT', 'Installation expired. Start again.');
 		const current = await requireInstallAllowed(ctx, access.companyId, args.accountId);
 		const existing = await ctx.db
 			.query('hubspotConnections')
@@ -89,11 +98,11 @@ export const commit = internalMutation({
 			(existing ? ((await credentialsFor(ctx, existing._id))?.generation ?? 0) : 0) !==
 			state.generation
 		)
-			throw new ConvexError('Another installation finished first. Reload to see its status.');
+			throw apiError('CONFLICT', 'Another installation finished first. Reload to see its status.');
 		if (state.lifecycleVersion !== (current?.version ?? 0))
-			throw new ConvexError('Installation expired. Start again.');
+			throw apiError('CONFLICT', 'Installation expired. Start again.');
 		if (existing && existing.accountId !== args.accountId)
-			throw new ConvexError('Reconnect using the original HubSpot account.');
+			throw apiError('PRECONDITION', 'Reconnect using the original HubSpot account.');
 		const quotes = existing?.quotes;
 		if (
 			state.purpose === 'quotes' &&
@@ -104,7 +113,7 @@ export const commit = internalMutation({
 				(quotes?.epoch ?? 0) !== state.quoteEpoch ||
 				!hubspotConfigured())
 		)
-			throw new ConvexError('HubSpot Quotes installation expired. Start again.');
+			throw apiError('CONFLICT', 'HubSpot Quotes installation expired. Start again.');
 		const value = {
 			companyId: access.companyId,
 			accountId: args.accountId,
@@ -115,7 +124,8 @@ export const commit = internalMutation({
 			status: 'connected' as const,
 			quotes
 		};
-		if (existing?.status === 'retiring') throw new ConvexError('HubSpot is being uninstalled.');
+		if (existing?.status === 'retiring')
+			throw apiError('VALIDATION', 'HubSpot is being uninstalled.');
 		const connectionId = existing?._id ?? (await ctx.db.insert('hubspotConnections', value));
 		if (existing) await ctx.db.replace('hubspotConnections', existing._id, value);
 		const credentials = existing ? await credentialsFor(ctx, existing._id) : null;
@@ -151,12 +161,14 @@ export const commit = internalMutation({
 		return state.purpose !== 'quotes' || quoteGranted;
 	}
 });
+// EXEMPTION: External HubSpot OAuth callback cannot carry client membershipId; `claim`/`commit`
+// verify current membership against the signed single-use `hubspotOAuthStates` record.
 export const finish = action({
 	args: { state: v.string(), code: v.string(), purpose: v.optional(oauthPurpose) },
 	returns: v.boolean(),
 	handler: async (ctx, args): Promise<boolean> => {
 		if (args.state.length > 200 || args.code.length > 4096)
-			throw new ConvexError('Invalid installation response.');
+			throw apiError('VALIDATION', 'Invalid installation response.');
 		const stateId = await ctx.runMutation(internal.hubspot.oAuth.claim, {
 			hash: await sha256(args.state),
 			purpose: args.purpose ?? 'base'
@@ -172,21 +184,21 @@ export const finish = action({
 			{ signal: AbortSignal.timeout(20_000) }
 		);
 		if (!response.ok)
-			throw new ConvexError('HubSpot could not verify this installation. Start again.');
+			throw apiError('UNAVAILABLE', 'HubSpot could not verify this installation. Start again.');
 		const raw: unknown = await response.json();
 		if (!raw || typeof raw !== 'object')
-			throw new ConvexError('HubSpot returned an invalid installation.');
+			throw apiError('UNAVAILABLE', 'HubSpot returned an invalid installation.');
 		const info = raw as Record<string, unknown>;
 		if (
 			!/^\d+$/.test(String(info.hub_id)) ||
 			!Array.isArray(info.scopes) ||
 			!info.scopes.every((x: unknown) => typeof x === 'string')
 		)
-			throw new ConvexError('HubSpot returned an invalid installation.');
+			throw apiError('UNAVAILABLE', 'HubSpot returned an invalid installation.');
 		const scopes = info.scopes as string[];
 		const required = [...HUBSPOT_BASE_SCOPES, ...(args.purpose === 'quotes' ? quoteScopes : [])];
 		if (required.some((s) => !scopes.includes(s)))
-			throw new ConvexError('The installation is missing required permissions.');
+			throw apiError('NOT_FOUND', 'The installation is missing required permissions.');
 		return ctx.runMutation(internal.hubspot.oAuth.commit, {
 			stateId,
 			accountId: String(info.hub_id),

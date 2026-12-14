@@ -3,13 +3,8 @@ import type { TemplateAudience } from '../model';
 import { queryOnce, type SnapshotClient } from '../../data/query-once';
 import { ReadAttempt } from '$lib/data/attempt';
 import { lookupStorage } from '$lib/data/storage-lookup';
-import {
-	hasCachedQueryError,
-	holdRetryFeedback,
-	logReadError,
-	waitForQueryEviction
-} from '$lib/data/convex-read-retry';
-import { releaseStartupRouteReads } from '$lib/data/startup/route-reads';
+import { holdRetryFeedback, logReadError } from '$lib/data/state/eviction';
+import { LiveQuery } from '$lib/data/state/live-query.svelte';
 import { getContext, setContext, untrack } from 'svelte';
 import type { ConvexClient } from 'convex/browser';
 import type { FunctionReturnType } from 'convex/server';
@@ -113,7 +108,7 @@ type ReadRetry = {
 };
 
 /** Membership lifetime. Read demand is independent of drafts and mounted authoring. */
-export class TemplateAuthoringSession {
+export class PlaybookStore {
 	private opened = false;
 	private detailQueue = new Map<string, object>();
 	private flushQueued = false;
@@ -378,8 +373,8 @@ export class TemplateAuthoringSession {
 			if (detail) records.push(detail);
 		}
 		const result = this.slot?.confirmation;
-		if (result?.status === 'saved' && !records.some((record) => record._id === result.item._id)) {
-			const detail = this.detail(result.item._id);
+		if (result?.status === 'saved' && !records.some((record) => record.id === result.item.id)) {
+			const detail = this.detail(result.item.id);
 			if (detail) records.push(detail);
 		}
 		if (
@@ -501,7 +496,7 @@ export class TemplateAuthoringSession {
 		if (member?.outcome !== 'failed' || !this.pinnedIds().has(id)) return '';
 		const snapshot = this.observedDetail(id);
 		return snapshot?.status === 'present' &&
-			snapshot.item._id === id &&
+			snapshot.item.id === id &&
 			this.structure &&
 			detailMatches(this.structure, snapshot)
 			? ''
@@ -576,7 +571,7 @@ export class TemplateAuthoringSession {
 			slot.phase !== 'confirmed' &&
 			operation?.kind === 'save'
 			? operation.request.id
-				? this.structure?.items.find((item) => item._id === operation.request.id)?.renderKey
+				? this.structure?.items.find((item) => item.id === operation.request.id)?.renderKey
 				: operation.request.operationId
 			: undefined;
 	}
@@ -589,21 +584,21 @@ export class TemplateAuthoringSession {
 		const operation = slot.operation;
 		const id =
 			response?.status === 'saved'
-				? response.item._id
+				? response.item.id
 				: operation.kind === 'save'
 					? (operation.request.id ??
-						base.items.find((item) => item.renderKey === operation.request.operationId)?._id)
+						base.items.find((item) => item.renderKey === operation.request.operationId)?.id)
 					: operation.id;
 		if (operation.kind === 'delete')
-			return { ...base, items: base.items.filter((item) => item._id !== id) };
-		const old = base.items.find((item) => item._id === id);
+			return { ...base, items: base.items.filter((item) => item.id !== id) };
+		const old = base.items.find((item) => item.id === id);
 		const record =
 			response?.status === 'saved'
 				? response.item
 				: {
 						...operation.request.item,
-						_id: (id ?? `pending:${operation.request.operationId}`) as Id<'playbookItems'>,
-						_creationTime: old?._creationTime ?? 0,
+						id: (id ?? `pending:${operation.request.operationId}`) as Id<'playbookItems'>,
+						createdAt: old?.createdAt ?? 0,
 						companyId: this.options.companyId,
 						contentRevision: operation.request.expectedContentRevision + 1,
 						renderKey: old?.renderKey ?? operation.request.operationId
@@ -612,7 +607,7 @@ export class TemplateAuthoringSession {
 		return {
 			...base,
 			items: old
-				? base.items.map((item) => (item._id === id ? projected : item))
+				? base.items.map((item) => (item.id === id ? projected : item))
 				: [...base.items, projected]
 		};
 	}
@@ -655,13 +650,13 @@ export class TemplateAuthoringSession {
 	private authoritativeDetail(id: string, value: TemplateContentSnapshot | undefined) {
 		const base = this.structure;
 		if (!this.current || !base?.ready || !value?.ready || !sameSource(value, base)) return;
-		const head = base.items.find((item) => item._id === id);
+		const head = base.items.find((item) => item.id === id);
 		if (
 			value.status === 'present' &&
 			head &&
-			head._id === value.item._id &&
+			head.id === value.item.id &&
 			head.companyId === value.item.companyId &&
-			head._creationTime === value.item._creationTime &&
+			head.createdAt === value.item.createdAt &&
 			head.contentRevision === value.item.contentRevision &&
 			head.renderKey === value.item.renderKey
 		)
@@ -679,7 +674,7 @@ export class TemplateAuthoringSession {
 			detailMatches(base, value) &&
 			value.status === 'present' &&
 			value.item.audience === this.options.audience &&
-			value.item._id === id
+			value.item.id === id
 			? value.item
 			: null;
 	}
@@ -695,14 +690,14 @@ export class TemplateAuthoringSession {
 			slot &&
 			sameSource(slot, this.structure) &&
 			result?.status === 'saved' &&
-			result.item._id === id &&
+			result.item.id === id &&
 			!slot.detailAccepted
 		)
 			return result.item;
 		return null;
 	}
 	detailStatus(id: string): 'present' | 'missing' | 'loading' {
-		if (this.current && !this.structure!.items.some((item) => item._id === id)) return 'missing';
+		if (this.current && !this.structure!.items.some((item) => item.id === id)) return 'missing';
 		return this.authoritativeDetail(id, this.observedDetail(id)) ? 'present' : 'loading';
 	}
 	acceptSource() {
@@ -740,11 +735,11 @@ export class TemplateAuthoringSession {
 	select(itemId: string, annotationId: string): AnnotationAdmission {
 		if (!this.detailScopeCurrent || !this.structure?.ready || itemId.startsWith('pending:'))
 			return { status: 'rejected' };
-		const head = this.structure?.items.find((item) => item._id === itemId);
+		const head = this.structure?.items.find((item) => item.id === itemId);
 		if (!head) return { status: 'rejected' };
 		if (
 			this.slot &&
-			this.pendingRenderKey === this.structure?.items.find((item) => item._id === itemId)?.renderKey
+			this.pendingRenderKey === this.structure?.items.find((item) => item.id === itemId)?.renderKey
 		)
 			return { status: 'rejected' };
 		const decision = this.controller.assess({ kind: 'switch-item', itemId });
@@ -854,7 +849,7 @@ export class TemplateAuthoringSession {
 										...(result.status === 'conflict'
 											? {
 													kind: 'conflict' as const,
-													itemId: result.item._id,
+													itemId: result.item.id,
 													minimumContentRevision: result.item.contentRevision
 												}
 											: { kind: 'missing' as const }),
@@ -911,11 +906,11 @@ export class TemplateAuthoringSession {
 		if (!watermarkAtLeast(structure, result)) return;
 		const id =
 			result.status === 'saved'
-				? result.item._id
+				? result.item.id
 				: slot.operation.kind === 'delete'
 					? slot.operation.id
 					: undefined;
-		const head = structure.items.find((item) => item._id === id);
+		const head = structure.items.find((item) => item.id === id);
 		const structureAccepted =
 			slot.structureAccepted ||
 			(result.status === 'deleted'
@@ -951,12 +946,12 @@ export class TemplateAuthoringSession {
 		const operation = slot.operation;
 		const id =
 			slot.confirmation?.status === 'saved'
-				? slot.confirmation.item._id
+				? slot.confirmation.item.id
 				: ((slot.recoveryWitness?.kind === 'conflict' ? slot.recoveryWitness.itemId : undefined) ??
 					(operation.kind === 'delete' ? operation.id : operation.request.id) ??
 					(this.structure?.ready && operation.kind === 'save'
 						? this.structure.items.find((item) => item.renderKey === operation.request.operationId)
-								?._id
+								?.id
 						: undefined) ??
 					slot.learnedTargetId);
 		return id;
@@ -1074,229 +1069,167 @@ export class TemplateAuthoringSession {
 		this.structureRetryStartedAt = undefined;
 		this.structureLoading = true;
 		const generation = this.transportGeneration;
-		const attempt = new ReadAttempt(15_000);
-		let subscription: ReturnType<SnapshotClient['onUpdate']> | undefined;
+		const token = new ReadAttempt(15_000);
+		token.complete(); // LiveQuery owns the 15 s acquisition deadline; token identifies this attempt.
 		let cancelFeedback: (() => void) | undefined;
 		let failed = false;
-		let delivered = false;
 		const owns = () =>
 			!this.disposed &&
 			this.available &&
 			!this.suspended &&
 			this.transportGeneration === generation &&
 			(this.options.generation?.() ?? generation) === generation &&
-			this.structureToken === attempt;
-		const active = () => owns() && !failed && !attempt.signal.aborted;
-		const releaseSubscription = () => {
-			const handle = subscription;
-			subscription = undefined;
-			try {
-				handle?.();
-			} catch (cause) {
-				logReadError('Template structure subscription cleanup failed.', cause);
-			}
-		};
+			this.structureToken === token;
+		const active = () => owns() && !failed;
 		const clearFeedback = () => {
 			const cancel = cancelFeedback;
 			cancelFeedback = undefined;
 			cancel?.();
 		};
+		let live!: LiveQuery<typeof api.playbook.items.currentStructure>;
 		const release = () => {
-			this.settleRetryStructure(attempt, 'retired');
-			if (this.structureToken === attempt) this.structureToken = undefined;
+			this.settleRetryStructure(token, 'retired');
+			if (this.structureToken === token) this.structureToken = undefined;
 			if (this.structureRelease === release) this.structureRelease = undefined;
-			attempt.signal.removeEventListener('abort', abort);
-			attempt.abort();
 			clearFeedback();
-			releaseSubscription();
-		};
-		const failTransport = (cause?: unknown) => {
-			if (!owns() || failed) return;
-			failed = true;
-			this.structureTerminal = true;
-			this.structureLoading = false;
-			this.settleRetryStructure(attempt, 'failed');
-			this.structureError = this.copy.refreshFailed;
-			logReadError('Template structure acquisition failed.', cause);
-			release();
-			this.syncSubscriptions();
-			this.settleLeave();
-		};
-		const abort = () => {
-			if (attempt.abortOutcome?.kind === 'timeout') failTransport(attempt.signal.reason);
+			live?.dispose();
 		};
 		// Install ownership before eviction or SDK code can synchronously deliver.
-		this.structureToken = attempt;
+		this.structureToken = token;
 		this.structureRelease = release;
 		if (isRetry && this.readRetry && this.ownsReadRetry(this.readRetry))
-			this.readRetry.structureToken = attempt;
-		attempt.signal.addEventListener('abort', abort, { once: true });
-		const accept = (value: StructureSnapshot) => {
-			if (!active() || value === undefined) return;
-			// A missing pointer can validly report generation zero; stale ready
-			// deliveries cannot publish a receipt or settle first acquisition.
-			if (
-				this.structureWatermark &&
-				value.ready &&
-				sameSource(value, this.structureWatermark) &&
-				value.authoringGeneration < this.structureWatermark.authoringGeneration
-			)
-				return;
-			// Capture an unobserved entry against the old structure before replacement.
-			this.trackEntrySource();
-			this.settleRetryStructure(attempt, value.ready ? 'accepted' : 'unavailable', value);
-			delivered = true;
-			attempt.complete();
-			clearFeedback();
-			this.structureObserved = true;
-			this.structureReady = value.ready;
-			if (!value.ready) {
-				this.structureWatermark = undefined;
-				this.withdrawStructure(immutable(value));
-				this.sourceRead.observeEnvelope(value);
+			this.readRetry.structureToken = token;
+		live = new LiveQuery(this.options.client, api.playbook.items.currentStructure, {
+			isCurrent: active,
+			onValue: (value) => {
+				if (!active() || value === undefined) return;
+				// A missing pointer can validly report generation zero; stale ready
+				// deliveries cannot publish a receipt or settle first acquisition.
+				if (
+					this.structureWatermark &&
+					value.ready &&
+					sameSource(value, this.structureWatermark) &&
+					value.authoringGeneration < this.structureWatermark.authoringGeneration
+				)
+					return;
+				// Capture an unobserved entry against the old structure before replacement.
+				this.trackEntrySource();
+				this.settleRetryStructure(token, value.ready ? 'accepted' : 'unavailable', value);
+				clearFeedback();
+				this.structureObserved = true;
+				this.structureReady = value.ready;
+				if (!value.ready) {
+					this.structureWatermark = undefined;
+					this.withdrawStructure(immutable(value));
+					this.sourceRead.observeEnvelope(value);
+					if (!active()) return;
+					this.structureLoading = false;
+					this.structureError = '';
+					this.structureRejected = false;
+					this.options.onLiveStructure?.(value, generation);
+					if (!active()) return;
+					this.syncSubscriptions();
+					this.settleLeave();
+					return;
+				}
+				const members = value.items.map((item) => item.id as string);
+				if (
+					members.length !== this.memberIds.length ||
+					members.some((id, i) => id !== this.memberIds[i])
+				) {
+					this.memberIds = members;
+					this.rankingDirty = true;
+				}
+				const previousSource = this.structure ?? this.structureWatermark;
+				if (previousSource && !sameSource(previousSource, value)) {
+					this.storageEpoch++;
+					this.writtenDetails.clear();
+					this.recentIds = [];
+					this.openedAt.clear();
+					this.rejectedDetails.clear();
+					for (const id of this.details.keys()) this.releaseDetail(id, true);
+					this.requestedSelection = null;
+					if (!this.editor?.hasUnsavedWork) this.editor?.discard();
+					this.selectedId = this.editor?.draft?.persistedId ?? null;
+				}
+				const previous = this.structure;
+				this.structureObserved = true;
+				this.structure = immutable(value);
+				this.structureWatermark = {
+					templateSourceId: value.templateSourceId,
+					templateSourceFingerprint: value.templateSourceFingerprint,
+					authoringGeneration: value.authoringGeneration,
+					structuralGeneration: value.structuralGeneration
+				};
+				this.sourceRead.observeEnvelope(this.structure);
 				if (!active()) return;
-				this.structureLoading = false;
+				for (const [id, entry] of this.details) {
+					const before = previous?.items.find((item) => item.id === id);
+					const head = value.items.find((item) => item.id === id);
+					const saved = this.slot?.confirmation;
+					const awaitingSaveHead =
+						saved?.status === 'saved' &&
+						saved.item.id === id &&
+						entry.snapshot?.status === 'present' &&
+						entry.snapshot.item.contentRevision === saved.item.contentRevision &&
+						head &&
+						head.contentRevision < saved.item.contentRevision;
+					if (
+						!awaitingSaveHead &&
+						((entry.snapshot && !detailMatches(this.structure, entry.snapshot)) ||
+							(entry.awaiting && before?.contentRevision !== head?.contentRevision))
+					)
+						this.releaseDetail(id, true);
+				}
+				this.detailVersion++;
 				this.structureError = '';
 				this.structureRejected = false;
+				this.structureLoading = false;
 				this.options.onLiveStructure?.(value, generation);
 				if (!active()) return;
 				this.syncSubscriptions();
-				this.settleLeave();
-				return;
-			}
-			const members = value.items.map((item) => item._id as string);
-			if (
-				members.length !== this.memberIds.length ||
-				members.some((id, i) => id !== this.memberIds[i])
-			) {
-				this.memberIds = members;
-				this.rankingDirty = true;
-			}
-			const previousSource = this.structure ?? this.structureWatermark;
-			if (previousSource && !sameSource(previousSource, value)) {
-				this.storageEpoch++;
-				this.writtenDetails.clear();
-				this.recentIds = [];
-				this.openedAt.clear();
-				this.rejectedDetails.clear();
-				for (const id of this.details.keys()) this.releaseDetail(id, true);
-				this.requestedSelection = null;
-				if (!this.editor?.hasUnsavedWork) this.editor?.discard();
-				this.selectedId = this.editor?.draft?.persistedId ?? null;
-			}
-			const previous = this.structure;
-			this.structureObserved = true;
-			this.structure = immutable(value);
-			this.structureWatermark = {
-				templateSourceId: value.templateSourceId,
-				templateSourceFingerprint: value.templateSourceFingerprint,
-				authoringGeneration: value.authoringGeneration,
-				structuralGeneration: value.structuralGeneration
-			};
-			this.sourceRead.observeEnvelope(this.structure);
-			if (!active()) return;
-			for (const [id, entry] of this.details) {
-				const before = previous?.items.find((item) => item._id === id);
-				const head = value.items.find((item) => item._id === id);
-				const saved = this.slot?.confirmation;
-				const awaitingSaveHead =
-					saved?.status === 'saved' &&
-					saved.item._id === id &&
-					entry.snapshot?.status === 'present' &&
-					entry.snapshot.item.contentRevision === saved.item.contentRevision &&
-					head &&
-					head.contentRevision < saved.item.contentRevision;
-				if (
-					!awaitingSaveHead &&
-					((entry.snapshot && !detailMatches(this.structure, entry.snapshot)) ||
-						(entry.awaiting && before?.contentRevision !== head?.contentRevision))
-				)
-					this.releaseDetail(id, true);
-			}
-			this.detailVersion++;
-			this.structureError = '';
-			this.structureRejected = false;
-			this.structureLoading = false;
-			this.options.onLiveStructure?.(value, generation);
-			if (!active()) return;
-			this.syncSubscriptions();
-			this.reconcile();
-		};
-		const fail = (cause?: unknown) => {
-			if (!active()) return;
-			failed = true;
-			attempt.complete();
-			this.structureTerminal = true;
-			this.settleRetryStructure(attempt, 'failed');
-			clearFeedback();
-			try {
-				this.structureRejected = true;
-				this.withdrawStructure(null);
-				this.sourceRead.retireStartup();
-				if (!owns()) return;
-				this.options.onLiveStructure?.(null, generation);
-				logReadError('Template structure query failed.', cause);
-				if (!owns()) return;
-				this.sourceRead.storage?.clearTemplates(this.options.audience);
-				this.syncSubscriptions();
-				if (!owns()) return;
-				const cancel = holdRetryFeedback(startedAt, () => {
-					if (!owns()) return;
+				this.reconcile();
+			},
+			onFailure: (cause, rejected) => {
+				if (!active()) return;
+				failed = true;
+				this.structureTerminal = true;
+				this.settleRetryStructure(token, 'failed');
+				clearFeedback();
+				if (!rejected) {
 					this.structureLoading = false;
 					this.structureError = this.copy.refreshFailed;
+					logReadError('Template structure acquisition failed.', cause);
+					release();
 					this.syncSubscriptions();
 					this.settleLeave();
-				});
-				if (owns()) cancelFeedback = cancel;
-				else cancel();
-			} finally {
-				// Delivered failure is semantic; this abort only retires SDK work.
-				attempt.abort(cause, 'retired');
-				releaseSubscription();
-			}
-		};
-		const subscribe = () => {
-			if (!active()) return;
-			try {
-				subscription = this.options.client.onUpdate(
-					api.playbook.items.currentStructure,
-					{ audience: this.options.audience },
-					accept,
-					fail
-				);
-				if (!active()) {
-					// Synchronous failure/retirement may precede the returned handle.
-					releaseSubscription();
 					return;
 				}
-				if (!delivered) {
-					const cached = subscription.getCurrentValue?.();
-					if (cached !== undefined) accept(cached);
+				try {
+					this.structureRejected = true;
+					this.withdrawStructure(null);
+					this.sourceRead.retireStartup();
+					if (!owns()) return;
+					this.options.onLiveStructure?.(null, generation);
+					if (!owns()) return;
+					this.sourceRead.storage?.clearTemplates(this.options.audience);
+					this.syncSubscriptions();
+					if (!owns()) return;
+					const cancel = holdRetryFeedback(startedAt, () => {
+						if (!owns()) return;
+						this.structureLoading = false;
+						this.structureError = this.copy.refreshFailed;
+						this.syncSubscriptions();
+						this.settleLeave();
+					});
+					if (owns()) cancelFeedback = cancel;
+					else cancel();
+				} finally {
+					live.dispose();
 				}
-			} catch (cause) {
-				fail(cause);
 			}
-		};
-		try {
-			const args = { audience: this.options.audience };
-			if (isRetry) releaseStartupRouteReads();
-			if (!active()) return;
-			if (
-				isRetry &&
-				hasCachedQueryError(this.options.client, api.playbook.items.currentStructure, args)
-			) {
-				void waitForQueryEviction(
-					this.options.client,
-					api.playbook.items.currentStructure,
-					args,
-					attempt.signal
-				).then(subscribe, failTransport);
-			} else {
-				subscribe();
-			}
-		} catch (cause) {
-			failTransport(cause);
-		}
+		});
+		live.start({ audience: this.options.audience }, isRetry);
 	}
 	private syncReads() {
 		const needed = this.readScopeCurrent && (this.opened || Boolean(this.slot));
@@ -1368,7 +1301,7 @@ export class TemplateAuthoringSession {
 		this.trimRetained();
 	}
 	private acceptSavedDetail(result: Extract<Confirmation, { status: 'saved' }>) {
-		const id = result.item._id;
+		const id = result.item.id;
 		this.releaseDetail(id, true);
 		const snapshot = immutable({
 			ready: true as const,
@@ -1394,7 +1327,7 @@ export class TemplateAuthoringSession {
 		const saved = this.slot?.confirmation;
 		if (
 			saved?.status === 'saved' &&
-			saved.item._id === id &&
+			saved.item.id === id &&
 			entry?.snapshot?.status === 'present' &&
 			entry.snapshot.item.contentRevision === saved.item.contentRevision
 		)
@@ -1438,8 +1371,8 @@ export class TemplateAuthoringSession {
 		const attempt = new ReadAttempt(15_000);
 		const generation = this.transportGeneration;
 		const active = (id: string, token: object) => {
-			const before = base.items.find((item) => item._id === id);
-			const head = this.structure?.items.find((item) => item._id === id);
+			const before = base.items.find((item) => item.id === id);
+			const head = this.structure?.items.find((item) => item.id === id);
 			return Boolean(
 				this.detailScopeCurrent &&
 				this.transportGeneration === generation &&
@@ -1451,7 +1384,7 @@ export class TemplateAuthoringSession {
 				before.audience === this.options.audience &&
 				head.audience === this.options.audience &&
 				before.companyId === head.companyId &&
-				before._creationTime === head._creationTime &&
+				before.createdAt === head.createdAt &&
 				before.contentRevision === head.contentRevision &&
 				before.renderKey === head.renderKey
 			);
@@ -1487,7 +1420,7 @@ export class TemplateAuthoringSession {
 			if (
 				value.status !== 'present' ||
 				value.item.audience !== this.options.audience ||
-				value.item._id !== id ||
+				value.item.id !== id ||
 				!this.structure ||
 				!detailMatches(this.structure, value)
 			) {
@@ -1560,6 +1493,9 @@ export class TemplateAuthoringSession {
 						} else accept(id, token, value);
 					}
 				};
+				// INVARIANT: Keep microtask-batched `playbookItems.batchContent` RPCs here; never replace
+				// with per-item reactive `LiveQuery` subscriptions (would open N concurrent subscriptions
+				// during template scroll/preload and break bounded read/memory budgets).
 				await queryOnce(
 					this.options.client,
 					api.playbook.items.batchContent,
@@ -1626,7 +1562,7 @@ export class TemplateAuthoringSession {
 			!this.recentIds.includes(id) ||
 			snapshot.status !== 'present' ||
 			snapshot.item.audience !== this.options.audience ||
-			snapshot.item._id !== id ||
+			snapshot.item.id !== id ||
 			!detailMatches(base, snapshot) ||
 			this.writtenDetails.get(id) === snapshot
 		)
@@ -1645,7 +1581,7 @@ export class TemplateAuthoringSession {
 			this.recentIds.includes(id) &&
 			snapshot.status === 'present' &&
 			snapshot.item.audience === this.options.audience &&
-			snapshot.item._id === id &&
+			snapshot.item.id === id &&
 			detailMatches(base, snapshot);
 		this.scheduledDetails.set(
 			id,
@@ -1691,7 +1627,7 @@ export class TemplateAuthoringSession {
 		}
 		if (!id) return { slot, current: null };
 		const detail = this.authoritativeDetail(id, this.observedDetail(id)),
-			head = structure.items.find((item) => item._id === id);
+			head = structure.items.find((item) => item.id === id);
 		if (witness && sameSource(structure, witness.watermark)) {
 			if (witness.kind === 'missing' && head) return null;
 			if (
@@ -1715,10 +1651,10 @@ export class TemplateAuthoringSession {
 		const context = this.recoveryContext();
 		if (!context || (this.controller.hasUnsavedWork && !replaceDraft)) return false;
 		this.controller.restore(context.slot.recovery, context.current);
-		if (context.current) this.rememberOpen(context.current._id);
+		if (context.current) this.rememberOpen(context.current.id);
 		this.slot = null;
 		this.requestedSelection = null;
-		this.selectedId = context.current?._id ?? null;
+		this.selectedId = context.current?.id ?? null;
 		this.syncSubscriptions();
 		return true;
 	}
@@ -1964,7 +1900,7 @@ export class TemplateAuthoringSession {
 					member.outcome === 'accepted' &&
 					(!snapshot ||
 						snapshot.status !== 'present' ||
-						snapshot.item._id !== id ||
+						snapshot.item.id !== id ||
 						!detailMatches(value, snapshot))
 				)
 					member.outcome = 'pending';
@@ -2010,7 +1946,7 @@ export class TemplateAuthoringSession {
 			}
 			if (action.structureOutcome !== 'accepted') continue;
 			const base = this.structure;
-			if (!base?.ready || !base.items.some((item) => item._id === id)) {
+			if (!base?.ready || !base.items.some((item) => item.id === id)) {
 				member.outcome = 'unavailable';
 				clearTimeout(member.timer);
 				member.timer = undefined;
@@ -2029,7 +1965,7 @@ export class TemplateAuthoringSession {
 				entry?.observed &&
 				entry.snapshot?.status === 'present' &&
 				entry.snapshot.item.audience === this.options.audience &&
-				entry.snapshot.item._id === id &&
+				entry.snapshot.item.id === id &&
 				detailMatches(base, entry.snapshot)
 			) {
 				member.outcome = 'accepted';
@@ -2172,11 +2108,9 @@ export class TemplateAuthoringSession {
 		this.projectedDetails = [];
 	}
 }
-const key = Symbol('template-authoring-session');
-export const setTemplateAuthoringSession = (
-	session: TemplateAuthoringSession,
-	audience: TemplateAudience
-) => setContext(audience === 'buyer' ? buyerKey : key, session);
-const buyerKey = Symbol('buyer-template-authoring-session');
-export const getTemplateAuthoringSession = (audience: TemplateAudience) =>
-	getContext<TemplateAuthoringSession>(audience === 'buyer' ? buyerKey : key);
+const key = Symbol('playbook-store');
+const buyerKey = Symbol('buyer-playbook-store');
+export const setPlaybookStore = (store: PlaybookStore, audience: TemplateAudience) =>
+	setContext(audience === 'buyer' ? buyerKey : key, store);
+export const getPlaybookStore = (audience: TemplateAudience) =>
+	getContext<PlaybookStore>(audience === 'buyer' ? buyerKey : key);

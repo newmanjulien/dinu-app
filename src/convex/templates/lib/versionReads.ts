@@ -1,4 +1,4 @@
-import { ConvexError } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
 import {
 	SAVED_CONTENT_SCHEMA,
 	savedContentDatabase,
@@ -89,9 +89,9 @@ export async function versionReader(
 ) {
 	const storedVersion = await ctx.db.get('templateVersions', versionId);
 	if (!storedVersion || storedVersion.companyId !== companyId)
-		throw new ConvexError('This template version is unavailable.');
+		throw apiError('UNAVAILABLE', 'This template version is unavailable.');
 	if (requireFrozen && storedVersion.mutability !== 'frozen')
-		throw new ConvexError('This template version has not been captured.');
+		throw apiError('VALIDATION', 'This template version has not been captured.');
 	const version = storedVersion;
 	const { blockCount, itemCount, templateSourceId } = version;
 	const references = versionReferences(version);
@@ -142,7 +142,8 @@ export async function versionReader(
 			companyId,
 			await sourceMetadata()
 		);
-		if (result.length !== blockCount) throw new ConvexError('This template version is incomplete.');
+		if (result.length !== blockCount)
+			throw apiError('VALIDATION', 'This template version is incomplete.');
 		return result;
 	}
 	let sourcePromise: Promise<Doc<'templateSources'>> | undefined;
@@ -180,7 +181,7 @@ export async function versionReader(
 		async readIdentity() {
 			const source = await sourceMetadata();
 			if (source.blockCount !== blockCount || source.fingerprint !== version.validation.fingerprint)
-				throw new ConvexError('This template version is incomplete.');
+				throw apiError('VALIDATION', 'This template version is incomplete.');
 			templateReadCapacity(version, source);
 			const generations = templateGenerations(version);
 			return {
@@ -216,12 +217,12 @@ export async function readAppliedOverlays(
 	const appliedItems = appliedIds.length > 0 ? await reader.readItemsByIds(appliedIds) : [];
 	return appliedItems.flatMap((item) => {
 		if (!isRepItem(item)) return [];
-		const optionId = concessions[item._id];
+		const optionId = concessions[item.id];
 		const concession = item.concessions.find((c) => c.id === optionId);
 		if (!concession) return [];
 		return [
 			{
-				itemId: item._id,
+				itemId: item.id,
 				trigger: item.trigger,
 				concessions: [{ id: concession.id, changes: concession.changes }]
 			}
@@ -244,6 +245,6 @@ async function resolveVersionItem(
 		!Number.isFinite(contentRevision.itemCreatedAt) ||
 		contentRevision.itemCreatedAt < 0
 	)
-		throw new ConvexError('This template version is incomplete.');
+		throw apiError('VALIDATION', 'This template version is incomplete.');
 	return historicalRevision(contentRevision, reference.itemId);
 }

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
-	BuyerContract,
+	BuyerDocumentStore,
 	type BuyerDocumentContent
-} from '../../../src/lib/buyer/state/contract.svelte';
+} from '../../../src/lib/buyer/state/document-store.svelte';
 import { BuyerLinkController } from '../../../src/lib/buyer/state/links.svelte';
 import { BuyerLinkCopyFeedback } from '../../../src/lib/buyer/state/copy-feedback.svelte';
 import { HubSpotDeals } from '../../../src/lib/integrations/state/hubspot-deals.svelte';
-import { DiscussionSession } from '../../../src/lib/discussions/state/session.svelte';
+import { DiscussionStore } from '../../../src/lib/discussions/state/discussion-store.svelte';
 import { ReadAttempt } from '../../../src/lib/data/attempt';
 import { api } from '../../../src/convex/_generated/api';
 import { getFunctionName, type FunctionReference, type FunctionReturnType } from 'convex/server';
@@ -42,7 +42,7 @@ const contractId = 'contract' as Id<'contracts'>;
 const buyerCode = 'Ab3Cd4Ef5Gh6I';
 const buyerState: FunctionReturnType<typeof api.buyer.links.currentState> = {
 	templateVersionId: 'version' as Id<'templateVersions'>,
-	kind: 'current',
+	status: 'current',
 	companyName: 'Ocean Company',
 	buyerName: 'Ocean Buyer',
 	buyerRefreshable: false,
@@ -138,8 +138,8 @@ it('bounds snapshot acquisition and ignores results after a buyer view is replac
 });
 it('clears discussions on delivered access rejection and recovers on retry', async () => {
 	const { client, reads } = snapshots(api.discussions.discussions.list);
-	const session = new DiscussionSession(
-		client as unknown as ConstructorParameters<typeof DiscussionSession>[0],
+	const session = new DiscussionStore(
+		client as unknown as ConstructorParameters<typeof DiscussionStore>[0],
 		{ kind: 'buyer', token: buyerCode },
 		() => 1,
 		{ policy: () => ({ readOnly: true, generation: 0 }) }
@@ -179,22 +179,19 @@ it('clears discussions on delivered access rejection and recovers on retry', asy
 
 it('retains the accepted buyer resource through an opening retry and tears it down on access withdrawal', () => {
 	const network = controlledClient();
-	const owner = new BuyerContract(buyerCode, network.client);
+	const owner = new BuyerDocumentStore(buyerCode, network.client);
 	owner.mount();
 	// Accepted resources in this case belong to actual live token access.
 	network.publish('buyer/links:currentState', buyerState);
 	owner.content = buyerContent;
-	owner.Host = unused;
 	owner.mountReady = true;
 	const scheduler = owner.scheduler,
-		Host = owner.Host,
 		content = owner.content,
 		generation = owner.generation;
 	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
 	owner.fail(generation, 'opening');
 	owner.retry();
 	expect(owner.scheduler).toBe(scheduler);
-	expect(owner.Host).toBe(Host);
 	expect(owner.content).toBe(content);
 	expect(owner.mountReady).toBe(true);
 	expect(owner.generation).toBe(generation);

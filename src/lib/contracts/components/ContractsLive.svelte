@@ -12,10 +12,9 @@
 		type WorkspaceActions
 	} from '$lib/workspace/state/live.svelte';
 	import { getWorkspaceDestinations } from '$lib/workspace/state/context.svelte';
-	import { useReadPaginatedQuery } from '$lib/data/state/read-paginated-query.svelte';
+	import { usePaginatedQuery } from '$lib/data/state/paginated-query.svelte';
 	import { useCompanySetup } from '$lib/workspace/state/company-setup/company-setup.svelte';
 	import { setInteractionOwner } from '$lib/ui/interactions';
-	import { getContractSnapshotCache } from '$lib/contracts/snapshot-cache';
 	import type { createVisibleContractWarming } from '$lib/contracts/state/visible-contracts.svelte';
 	import { useWorkspacePresentation } from '$lib/workspace/state/presentation.svelte';
 	import { loadModule } from '$lib/data/state/component-loader.svelte';
@@ -51,7 +50,6 @@
 	const settled = $derived(search.trim() === query);
 	const setup = useCompanySetup();
 	const client = useConvexClient();
-	const cache = getContractSnapshotCache(client);
 	const feedback = getWorkspaceFeedback();
 	const copies = getBuyerLinkCopyFeedback();
 	const generation = () => session.transportGeneration;
@@ -115,7 +113,7 @@
 	$effect(() => {
 		if (settled) activeQuery = query;
 	});
-	const browse = useReadPaginatedQuery(
+	const browse = usePaginatedQuery(
 		api.contracts.contracts.browse,
 		() =>
 			!canAct() || activeQuery === undefined || (!activeQuery && !expandedBrowse)
@@ -264,7 +262,7 @@
 				id,
 				() => {
 					const token = owner.workspace?.lists.home.currentData?.page.find(
-						(card) => card._id === id
+						(card) => card.id === id
 					)?.buyerLinkToken;
 					return typeof token === 'string' ? token : undefined;
 				},
@@ -333,7 +331,7 @@
 		},
 		observe,
 		statusFor: (id) => feedback.statusFor(id),
-		isDeleted: (id) => cache.isDeleted(id),
+		isDeleted: (id) => Boolean(destinations?.isDeleted(id)),
 		showMore(limit) {
 			if (canAct()) {
 				visibleLimit = limit;

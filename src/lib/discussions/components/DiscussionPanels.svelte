@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
-	import type { DiscussionSession } from '../state/session.svelte';
+	import type { DiscussionStore } from '../state/discussion-store.svelte';
 	import type { DiscussionAnchor } from '../validators';
 	import type { DocumentHighlightController } from '$lib/document/highlights/controller';
 	import DocumentPanelRail from '$lib/document/components/layout/DocumentPanelRail.svelte';
@@ -52,7 +52,7 @@
 		initialSelectionPointer,
 		onActivate
 	}: {
-		session: DiscussionSession;
+		session: DiscussionStore;
 		highlights?: DocumentHighlightController;
 		documentRoot?: HTMLElement | null;
 		layout?: HTMLElement | null;

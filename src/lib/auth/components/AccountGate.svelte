@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { workspaceReadResources } from '../../workspace/read-storage';
 	import { useAccountContext } from '../state/account-context.svelte';
-	import { useAuth, useConvexClient, useQuery } from 'convex-svelte';
+	import { useAuth, useConvexClient } from 'convex-svelte';
 	import { api } from '../../../convex/_generated/api.js';
-	import { createCacheScope } from '$lib/contracts/browser-storage';
-	import { contractCacheResources, replaceContractCacheScope } from '$lib/contracts/snapshot-cache';
+	import { useLiveQuery } from '../../data/state/live-query.svelte';
+	import { retirePersistentCaches } from '../../data/persistent-cache-registry';
 	import {
 		setAccount,
 		useViewerSession,
@@ -21,9 +20,13 @@
 	const publication = useAccountContext();
 	const auth = useAuth();
 	const session = useViewerSession();
-	session.registerResources(contractCacheResources);
-	session.registerResources(workspaceReadResources);
-	const viewer = useQuery(api.accounts.accounts.viewer, {});
+	// Queue `viewer` before auth ACK (expectAuth: true) so it ships in the same first WS frame
+	// as pre-auth route reads; all consumption stays gated on `auth.isAuthenticated`.
+	const viewer = useLiveQuery(
+		api.accounts.accounts.viewer,
+		() => ({}),
+		() => session.transportGeneration
+	);
 	const startup = useStartupAccount();
 	let receivedViewer = $state(false);
 	const data = $derived.by(() => {
@@ -132,22 +135,16 @@
 					membershipId: account.membership.id,
 					sessionId: session.preparedSessionId ?? undefined
 				})();
-			if (auth.isAuthenticated && (viewer.error || profileLost)) workspaceReadResources.clear();
+			if (auth.isAuthenticated && (viewer.error || profileLost)) session.clearCaches?.();
 			if (value) {
 				if (
 					account?.profile.id !== value.profile.id ||
 					account?.membership?.id !== value.membership?.id
 				) {
-					replaceContractCacheScope(
-						createCacheScope(
-							value.membership && session.userId
-								? {
-										userId: session.userId,
-										profileId: value.profile.id,
-										membershipId: value.membership.id
-									}
-								: null
-						)
+					retirePersistentCaches(
+						value.membership && session.userId
+							? { userId: session.userId, membershipId: value.membership.id }
+							: undefined
 					);
 				}
 				account = value;
@@ -158,7 +155,7 @@
 				publication.rejected = true;
 			else if (publication && value !== undefined) publication.rejected = false;
 			if (value === null) {
-				replaceContractCacheScope(createCacheScope(null));
+				retirePersistentCaches();
 				account = undefined;
 				accountUserId = null;
 				if (publication) publication.account = null;

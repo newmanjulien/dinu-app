@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import TextInput from '$lib/ui/TextInput.svelte';
 	import { Button } from '$lib/ui';
 	import SettingsCard from './SettingsCard.svelte';
@@ -39,7 +40,8 @@
 					? 120
 					: 32
 	);
-	let draftValue = $derived(value);
+	let dirty = $state(false);
+	let draftValue = $state(untrack(() => value));
 	let localErrorText = $state<string | null>(null);
 	let hideServerError = $state(false);
 
@@ -65,9 +67,14 @@
 	const canSave = $derived(changed && !validationErrorText && !saving);
 
 	$effect(() => {
-		void value;
-		localErrorText = null;
-		hideServerError = false;
+		const liveValue = value;
+		untrack(() => {
+			if (!dirty) {
+				draftValue = liveValue;
+				localErrorText = null;
+				hideServerError = false;
+			}
+		});
 	});
 
 	async function handleSave() {
@@ -78,7 +85,11 @@
 			return;
 		}
 
-		await onSave(trimmedDraftValue);
+		const submitted = trimmedDraftValue;
+		await onSave(submitted);
+		if (draftValue.trim() === submitted && !errorText) {
+			dirty = false;
+		}
 	}
 </script>
 
@@ -93,6 +104,7 @@
 			aria-invalid={Boolean(shownErrorText)}
 			aria-describedby={shownErrorText ? `${fieldId}-message` : undefined}
 			oninput={() => {
+				dirty = draftValue.trim() !== value.trim();
 				localErrorText = null;
 				hideServerError = true;
 			}}

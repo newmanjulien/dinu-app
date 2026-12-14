@@ -1,4 +1,5 @@
-import { ConvexError, type Infer } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { type Infer } from 'convex/values';
 import type { Doc, Id } from '../../_generated/dataModel';
 import type { QueryCtx } from '../../_generated/server';
 import { accessibleContract, requireMembership, type CompanyAccess } from '../../accounts/lib/auth';
@@ -16,7 +17,7 @@ export async function buyerDiscussionContext(
 	token: string
 ): Promise<DiscussionContext> {
 	const found = await resolveAccess(ctx, token);
-	if (!found) throw new ConvexError('This link is unavailable.');
+	if (!found) throw apiError('UNAVAILABLE', 'This link is unavailable.');
 	return {
 		root: found.contract,
 		link: found.link,
@@ -31,7 +32,7 @@ export async function sellerDiscussionContext(
 ): Promise<{ access: CompanyAccess; context: DiscussionContext }> {
 	const access = await requireMembership(ctx, membershipId);
 	const root = accessibleContract(await ctx.db.get('contracts', id), access);
-	if (!root) throw new ConvexError('This contract is unavailable.');
+	if (!root) throw apiError('UNAVAILABLE', 'This contract is unavailable.');
 	const [cleanup, link] = await Promise.all([
 		ctx.db
 			.query('cleanupJobs')
@@ -40,7 +41,7 @@ export async function sellerDiscussionContext(
 		liveLinkFor(ctx, root._id)
 	]);
 	if (cleanup || !link || link.companyId !== access.companyId)
-		throw new ConvexError('Create a buyer link before commenting.');
+		throw apiError('PRECONDITION', 'Create a buyer link before commenting.');
 	return {
 		access,
 		context: { root, link, view: link.currentView }

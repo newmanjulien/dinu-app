@@ -4,8 +4,8 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import { useViewerSession } from '$lib/workspace/state/viewer-session.svelte';
 	import WorkspacePresentationReporter from '$lib/workspace/components/WorkspacePresentationReporter.svelte';
-	import { getContractEditors } from '$lib/contracts/state/editors.svelte';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { getContractStore } from '$lib/contracts/state/contract-store.svelte';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import { workBlockMessage } from '$lib/contracts/work-policy';
 	import SettingsCard from '$lib/settings/SettingsCard.svelte';
 	import { useHubSpotDeals } from '$lib/integrations/state/hubspot-deals.svelte';
@@ -18,7 +18,7 @@
 
 	let { id }: { id: string } = $props();
 	const session = useViewerSession();
-	const saves = getContractEditors();
+	const saves = getContractStore();
 	const hubspot = useHubSpotDeals();
 	const connection = hubspot.connection;
 	const acquired = untrack(() => saves.retainMetadata(id));
@@ -63,11 +63,11 @@
 		renaming = true;
 		renameError = null;
 		try {
-			await saves.rename(contract._id, name);
+			await saves.rename(contract.id, name);
 			if (alive && draftName.trim() === name) nameDirty = false;
 		} catch (error) {
 			if (alive)
-				renameError = convexErrorMessage(error, 'We couldn’t rename this contract. Try again.');
+				renameError = apiErrorMessage(error, 'We couldn’t rename this contract. Try again.');
 		} finally {
 			if (alive) renaming = false;
 		}
@@ -76,13 +76,13 @@
 	function requestDelete() {
 		if (!alive || !contract || disabled) return;
 		deleteError = null;
-		contractToDelete = { id: contract._id, title: contract.title };
+		contractToDelete = { id: contract.id, title: contract.title };
 	}
 
 	async function confirmDelete() {
 		const request = contractToDelete;
 		if (!request || !alive) return;
-		if (!contract || contract._id !== request.id || disabled) {
+		if (!contract || contract.id !== request.id || disabled) {
 			deleteError = 'This contract is no longer ready to delete. Close and try again.';
 			return;
 		}
@@ -95,7 +95,7 @@
 			contractToDelete = null;
 		} catch (error) {
 			if (alive)
-				deleteError = convexErrorMessage(error, 'We couldn’t delete this contract. Try again.');
+				deleteError = apiErrorMessage(error, 'We couldn’t delete this contract. Try again.');
 		} finally {
 			if (alive) deleting = false;
 		}
@@ -122,7 +122,7 @@
 
 {#if relinking && contract && !session.blocked}
 	<HubSpotRelink
-		contractId={contract._id}
+		contractId={contract.id}
 		link={contract.hubspot}
 		onClose={() => (relinking = false)}
 	/>

@@ -10,7 +10,7 @@ import {
 	type ReviewTag
 } from '../approval';
 import type { ContractPersistence } from './persistence.svelte';
-import { convexErrorMessage } from '$lib/data/convex-error';
+import { apiErrorMessage } from '$lib/data/convex-error';
 
 type DecisionArgs = FunctionArgs<typeof api.contracts.approvals.decide>;
 type RequestArgs = FunctionArgs<typeof api.contracts.approvals.request>;
@@ -55,6 +55,9 @@ export class ContractReviewController {
 
 	constructor(private options: Options) {}
 
+	get busy() {
+		return this.deciding || this.requesting || this.completionBusy;
+	}
 	get completion() {
 		const completion = this.options.persistence.confirmed.review.completion;
 		return this.options.isAdmin() && completion?.kind === 'awaitingConfirmation'
@@ -151,7 +154,7 @@ export class ContractReviewController {
 		if (
 			!this.active ||
 			!this.available ||
-			this.deciding ||
+			this.busy ||
 			!this.options.canReview() ||
 			!current ||
 			current.disabled ||
@@ -163,8 +166,11 @@ export class ContractReviewController {
 		this._decisionError = null;
 		let attemptedStatus = current.status;
 		try {
-			await this.options.preflight?.();
-			if (!(await this.options.persistence.savePending())) return;
+			const [, saved] = await Promise.all([
+				this.options.preflight?.() ?? Promise.resolve(),
+				this.options.persistence.savePending()
+			]);
+			if (!saved) return;
 			if (!this.active || !this.available || !this.options.canReview()) return;
 			let args = this.decisions.get(key);
 			if (
@@ -186,7 +192,7 @@ export class ContractReviewController {
 				attemptedStatus = latest.status;
 				args = {
 					membershipId: this.options.membershipId,
-					id: this.options.contractId,
+					contractId: this.options.contractId,
 					itemId: tag.itemId,
 					expectedOptionId: tag.optionId,
 					expectedStateRevision: this.options.persistence.confirmed.stateRevision,
@@ -205,7 +211,7 @@ export class ContractReviewController {
 					itemId: tag.itemId,
 					optionId: tag.optionId,
 					status: attemptedStatus,
-					message: convexErrorMessage(
+					message: apiErrorMessage(
 						error,
 						'We couldn’t save this decision. Choose it again to retry.'
 					)
@@ -216,13 +222,16 @@ export class ContractReviewController {
 	}
 
 	async requestApproval() {
-		if (!this.active || !this.available || this.requesting || !this.options.canRequest()) return;
+		if (!this.active || !this.available || this.busy || !this.options.canRequest()) return;
 		this.requesting = true;
 		this._requestError = null;
 		let attemptedGeneration = this.options.persistence.confirmed.review.generation;
 		try {
-			await this.options.preflight?.();
-			if (!(await this.options.persistence.savePending())) return;
+			const [, saved] = await Promise.all([
+				this.options.preflight?.() ?? Promise.resolve(),
+				this.options.persistence.savePending()
+			]);
+			if (!saved) return;
 			if (!this.active || !this.available || !this.options.canRequest()) return;
 			if (
 				this.requestAttempt &&
@@ -233,7 +242,7 @@ export class ContractReviewController {
 			}
 			this.requestAttempt ??= {
 				membershipId: this.options.membershipId,
-				id: this.options.contractId,
+				contractId: this.options.contractId,
 				expectedGeneration: this.options.persistence.confirmed.review.generation,
 				operationId: crypto.randomUUID()
 			};
@@ -247,7 +256,7 @@ export class ContractReviewController {
 					generation: attemptedGeneration,
 					title: this.options.persistence.confirmed.title,
 					choices: this.options.persistence.choices,
-					message: convexErrorMessage(error, 'We couldn’t request approval. Try again.')
+					message: apiErrorMessage(error, 'We couldn’t request approval. Try again.')
 				};
 		} finally {
 			if (this.active) this.requesting = false;
@@ -258,8 +267,7 @@ export class ContractReviewController {
 		if (
 			!this.active ||
 			!this.available ||
-			this.completionBusy ||
-			this.deciding ||
+			this.busy ||
 			!this.options.canReview() ||
 			!this.completion
 		)
@@ -268,8 +276,11 @@ export class ContractReviewController {
 		this._completionError = null;
 		let attemptedKey = this.completionKey;
 		try {
-			await this.options.preflight?.();
-			if (!(await this.options.persistence.savePending())) return;
+			const [, saved] = await Promise.all([
+				this.options.preflight?.() ?? Promise.resolve(),
+				this.options.persistence.savePending()
+			]);
+			if (!saved) return;
 			if (!this.active || !this.available || !this.options.canReview() || !this.completion) return;
 			if (
 				this.completionAttempt &&
@@ -280,7 +291,7 @@ export class ContractReviewController {
 			}
 			const attempt = (this.completionAttempt ??= {
 				membershipId: this.options.membershipId,
-				id: this.options.contractId,
+				contractId: this.options.contractId,
 				expectedGeneration: this.completion.generation,
 				expectedDecidedAt: this.completion.decidedAt,
 				operationId: crypto.randomUUID()
@@ -293,7 +304,7 @@ export class ContractReviewController {
 			if (this.active && this.available && attemptedKey)
 				this._completionError = {
 					key: attemptedKey,
-					message: convexErrorMessage(error, 'We couldn’t save your choice. Try again.')
+					message: apiErrorMessage(error, 'We couldn’t save your choice. Try again.')
 				};
 		} finally {
 			if (this.active) this.completionBusy = false;

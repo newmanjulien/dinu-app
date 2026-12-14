@@ -1,4 +1,5 @@
-import { ConvexError, getConvexSize } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { getConvexSize } from 'convex/values';
 import type { Doc, Id } from '../../_generated/dataModel';
 import type { MutationCtx } from '../../_generated/server';
 import { DISCUSSION_MESSAGE_LIMIT, DISCUSSION_THREAD_LIMIT } from '../../../lib/discussions/limits';
@@ -26,11 +27,13 @@ async function adjust(ctx: MutationCtx, owner: Owner, delta: Delta) {
 	if (next.threads < 0 || next.messages < 0 || next.bytes < 0)
 		throw new Error('Invalid discussion capacity accounting.');
 	if (next.threads > DISCUSSION_THREAD_LIMIT || next.messages > DISCUSSION_MESSAGE_LIMIT)
-		throw new ConvexError(
+		throw apiError(
+			'PAYLOAD_TOO_LARGE',
 			'This contract has reached its comment limit. Remove an older discussion before adding another message.'
 		);
 	if (next.bytes > MAX_DISCUSSION_BYTES)
-		throw new ConvexError(
+		throw apiError(
+			'PAYLOAD_TOO_LARGE',
 			'This contract has reached its comment storage limit. Shorten this message or remove an older discussion.'
 		);
 	// INVARIANT: Empty discussions never erase or reset the visitor-number sequence.

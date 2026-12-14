@@ -13,7 +13,7 @@ import {
 	getContractSnapshotCache,
 	releaseContractSnapshotCache,
 	replaceContractCacheScope
-} from '../../../src/lib/contracts/snapshot-cache';
+} from '../../../src/lib/contracts/state/contract-store.svelte';
 import { createCacheScope } from '../../../src/lib/contracts/browser-storage';
 import { controlledClient } from '../../support/transport';
 import { createdContract, documentFixture } from '../../support/document';
@@ -30,8 +30,8 @@ vi.mock('convex-svelte', () => ({
 	useConvexClient: () => context.client,
 	useQuery: () => ({ data: undefined, error: undefined, isLoading: false })
 }));
-vi.mock('$lib/data/state/read-paginated-query.svelte', () => ({
-	useReadPaginatedQuery: (
+vi.mock('$lib/data/state/paginated-query.svelte', () => ({
+	usePaginatedQuery: (
 		_ref: unknown,
 		args: () => 'skip' | { membershipId: string; search?: string },
 		options: { initialNumItems: number }
@@ -86,8 +86,8 @@ vi.mock('$lib/data/state/read-paginated-query.svelte', () => ({
 		};
 	}
 }));
-vi.mock('$lib/data/state/read-query.svelte', () => ({
-	useReadQuery: () => context.setup
+vi.mock('$lib/data/state/live-query.svelte', () => ({
+	useLiveQuery: () => context.setup
 }));
 vi.mock(
 	'$lib/integrations/components/IntegrationCatalog.svelte',
@@ -187,10 +187,10 @@ async function fixture(
 	const card = {
 		hasUnreadComment: false,
 		buyerLinkToken: null as string | null,
-		_id: 'contract-a' as Id<'contracts'>,
+		id: 'contract-a' as Id<'contracts'>,
 		templateVersionId: 'version-a' as Id<'templateVersions'>,
 		title: 'Synthetic Buyer',
-		_creationTime: 1,
+		createdAt: 1,
 		hubspot: undefined,
 		workBlock: null,
 		savedAt: 1,
@@ -210,7 +210,7 @@ async function fixture(
 			queueMicrotask(() =>
 				read.update([
 					{
-						id: data.contract._id,
+						contractId: data.contract.id,
 						contract: {
 							...data.contract,
 							buyerName: null,
@@ -387,18 +387,18 @@ it('warms one saved snapshot and shared template on idle and pauses during inter
 	expect(f.cache.allowBackground).not.toHaveBeenCalled();
 	await clock.frame();
 	// Wait for the lazy viewport contributor before advancing the shared owner's idle callback.
-	await vi.waitFor(() => expect(f.cache.templateHint(f.card._id)).toBeDefined(), { interval: 5 });
+	await vi.waitFor(() => expect(f.cache.templateHint(f.card.id)).toBeDefined(), { interval: 5 });
 	expect(f.cache.allowBackground).not.toHaveBeenCalled();
 	await vi.advanceTimersByTimeAsync(100);
 	await settle();
 	expect(f.cache.allowBackground).toHaveBeenCalled();
-	expect(f.cache.backgroundCandidates).toHaveBeenLastCalledWith([f.card._id], []);
-	await vi.waitFor(() => expect(f.cache.peek(f.card._id)?.status).toBe('ready'), { interval: 5 });
+	expect(f.cache.backgroundCandidates).toHaveBeenLastCalledWith([f.card.id], []);
+	await vi.waitFor(() => expect(f.cache.peek(f.card.id)?.status).toBe('ready'), { interval: 5 });
 	expect(
 		f.network.observations
 			.filter((read) => read.name === 'contracts/contracts:batchState')
 			.map((read) => read.args)
-	).toEqual([{ ids: [f.card._id] }]);
+	).toEqual([{ contractIds: [f.card.id] }]);
 	expect(f.version).toHaveBeenCalledTimes(1);
 	expect(f.cache.loadFrozenVersion).toHaveBeenCalledTimes(1);
 	expect(f.cache.loadFrozenVersion).toHaveBeenCalledWith(

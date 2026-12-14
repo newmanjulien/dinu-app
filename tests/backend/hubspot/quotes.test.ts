@@ -140,7 +140,7 @@ describe('HubSpot Quotes workflow', () => {
 		const current = await playbookState(f);
 		await f.repClient.mutation(api.contracts.contracts.save, {
 			membershipId: f.rep.membershipId,
-			id: f.id,
+			contractId: f.id,
 			selections: {},
 			expectedStateRevision: current.stateRevision,
 			operationId: fixtureOperationId('removed-after-queue')

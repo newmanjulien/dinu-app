@@ -1,4 +1,5 @@
-import { ConvexError, type Infer } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { type Infer } from 'convex/values';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { Doc } from '../../_generated/dataModel';
@@ -36,9 +37,9 @@ export async function buyerDiscussionActor(
 	browserToken: string
 ): Promise<DiscussionActor> {
 	if (await memberForCompany(ctx, root.companyId))
-		throw new ConvexError('Comment on this contract from your dashboard.');
+		throw apiError('VALIDATION', 'Comment on this contract from your dashboard.');
 	if (!validBuyerToken(browserToken))
-		throw new ConvexError('Enable cookies to comment, then refresh and try again.');
+		throw apiError('VALIDATION', 'Enable cookies to comment, then refresh and try again.');
 	const key = fingerprint(JSON.stringify(['discussion', root._id, browserToken]));
 	return { key };
 }

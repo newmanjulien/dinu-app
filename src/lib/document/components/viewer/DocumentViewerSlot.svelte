@@ -9,8 +9,12 @@
 	let {
 		entry,
 		attachment,
-		...bindings
-	}: ViewerBindings & { entry?: DocumentResource; attachment?: DocumentAttachment } = $props();
+		bindings
+	}: {
+		entry?: DocumentResource;
+		attachment?: DocumentAttachment;
+		bindings: ViewerBindings;
+	} = $props();
 	const section = getDocumentSection();
 	if (!section) throw new Error('DocumentViewerSlot requires a DocumentSection.');
 	let target = $state<HTMLDivElement>();

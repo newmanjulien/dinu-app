@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import AuthBridge from '../../../../src/lib/auth/components/AuthBridge.svelte';
-	import AccountSession from '../../../../src/lib/auth/components/AccountSession.svelte';
-	import StartupDataProvider from '../../../../src/lib/data/components/StartupDataProvider.svelte';
+	import AppSessionProvider from '../../../../src/lib/auth/components/AppSessionProvider.svelte';
 	import RequireAccount from '../../../../src/lib/auth/components/RequireAccount.svelte';
 	import WorkspaceFrame from '../../../../src/lib/workspace/components/WorkspaceFrame.svelte';
 	import { setStartupPreparation } from '../../../../src/lib/data/startup/preparation';
@@ -33,19 +31,15 @@
 	onDestroy(() => preparation.cancel());
 </script>
 
-<AuthBridge
-	><StartupDataProvider
-		><AccountSession>
-			<WorkspaceFrame>
-				{#if entry}<form><label>Email<input aria-label="Email" /></label></form>
-				{:else}<WorkspacePresentation
-						><ContractsFrame active={page.route.id === '/(app)/(workspace)/contracts'}
-							><RequireAccount recoveryOnly={page.route.id === '/(app)/(workspace)/contracts'}
-								><LoadingPrivate /></RequireAccount
-							></ContractsFrame
-						></WorkspacePresentation
-					>{/if}
-			</WorkspaceFrame>
-		</AccountSession></StartupDataProvider
-	></AuthBridge
->
+<AppSessionProvider>
+	<WorkspaceFrame>
+		{#if entry}<form><label>Email<input aria-label="Email" /></label></form>
+		{:else}<WorkspacePresentation
+				><ContractsFrame active={page.route.id === '/(app)/(workspace)/contracts'}
+					><RequireAccount recoveryOnly={page.route.id === '/(app)/(workspace)/contracts'}
+						><LoadingPrivate /></RequireAccount
+					></ContractsFrame
+				></WorkspacePresentation
+			>{/if}
+	</WorkspaceFrame>
+</AppSessionProvider>

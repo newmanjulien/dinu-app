@@ -1,5 +1,5 @@
 import type { Infer } from 'convex/values';
-import type { Doc, Id } from '../../convex/_generated/dataModel';
+import type { Id } from '../../convex/_generated/dataModel';
 import type * as validators from './validators';
 import { PLAYBOOK_INSTRUCTION_KEYS, type PlaybookInstructionKey } from './item-content-predicates';
 export type {
@@ -26,11 +26,12 @@ export const isBuyerItem = <T extends { audience: TemplateAudience }>(
 ): item is Extract<T, { audience: 'buyer' }> => item.audience === 'buyer';
 export type TemplateItemId = Id<'playbookItems'>;
 /** Identity shared by mutable heads and immutable snapshot entries. */
-export type RepInstructionRecord<ItemId extends string = Id<'playbookItems'>> = Pick<
-	Doc<'playbookItems'>,
-	'_creationTime' | 'contentRevision'
-> &
-	RepInstruction & { _id: ItemId; renderKey?: string };
+export type RepInstructionRecord<ItemId extends string = Id<'playbookItems'>> = RepInstruction & {
+	id: ItemId;
+	createdAt: number;
+	contentRevision: number;
+	renderKey?: string;
+};
 export type ConcessionSelection = Readonly<Record<string, string>>;
 export function sameSelection(a: ConcessionSelection, b: ConcessionSelection): boolean {
 	if (a === b) return true;

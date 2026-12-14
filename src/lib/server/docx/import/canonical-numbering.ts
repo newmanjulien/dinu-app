@@ -1,6 +1,6 @@
 import type { SourceBlock } from '../../../document/source/source-model';
 import { TEMPLATE_SOURCE_MAX_BLOCKS } from '../../../document/source/import-limits';
-import type { CanonicalNumbering } from '../export/numbering';
+import type { CanonicalNumbering } from '../../../document/export/numbering';
 import { numberAddresses } from '../../../document/numbering/numbering';
 import { validateDocumentSource } from '../../../document/source/validate-source';
 import type { parseDocument } from './document';

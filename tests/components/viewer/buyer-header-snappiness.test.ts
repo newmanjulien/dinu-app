@@ -1,6 +1,6 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BuyerContract } from '../../../src/lib/buyer/state/contract.svelte';
+import * as buyerSession from '../../../src/lib/buyer/state/buyer-session.svelte';
 import { BuyerSeller } from '../../../src/lib/buyer/state/seller.svelte';
 import { writeBuyerHelpHidden } from '../../../src/lib/help/buyer-preference';
 import { page } from '../../support/navigation.svelte';
@@ -35,7 +35,9 @@ beforeEach(() => {
 		seller = this;
 		return () => {};
 	});
-	vi.spyOn(BuyerContract.prototype, 'warmCode').mockImplementation(() => {});
+	vi.spyOn(buyerSession, 'loadBuyerDocumentHost').mockImplementation(
+		() => new Promise(() => {})
+	);
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async () => new Response(null, { status: 204 }))
@@ -54,7 +56,7 @@ async function admitLink() {
 	component = mount(Harness, { target: document.body });
 	await settle();
 	network.publish('buyer/links:currentState', {
-		kind: 'current',
+		status: 'current',
 		buyerName: 'Ocean Buyer',
 		companyName: 'Ocean Company',
 		buyerRefreshable: false,

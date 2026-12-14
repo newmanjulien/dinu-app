@@ -1,3 +1,4 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { paginationResultValidator } from 'convex/server';
 import { ConvexError, v } from 'convex/values';
 import { internal } from '../_generated/api';
@@ -45,7 +46,8 @@ async function deletionOptions(ctx: QueryCtx) {
 		let scanned = 0;
 		for await (const member of members) {
 			if (++scanned > MEMBERSHIP_ELIGIBILITY_SCAN_LIMIT)
-				throw new ConvexError(
+				throw apiError(
+					'CONFLICT',
 					'Company membership cleanup is still in progress. Try again shortly.'
 				);
 			if (member.profileId !== profile._id && (await liveProfile(ctx, member.profileId))) {
@@ -113,9 +115,10 @@ export const beginExecution = internalMutation({
 	handler: async (ctx, args) => {
 		const options = await deletionOptions(ctx);
 		if (options.mode === 'transferOwnership')
-			throw new ConvexError('Transfer company ownership before deleting your account.');
+			throw apiError('FORBIDDEN', 'Transfer company ownership before deleting your account.');
 		if (args.mode !== options.mode || args.companyId !== options.companyId)
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'Your company membership changed. Review the deletion confirmation again.'
 			);
 		const existing = options.marker;
@@ -125,19 +128,19 @@ export const beginExecution = internalMutation({
 			existing.clerkId === options.profile.clerkId;
 		if (args.retryHold) {
 			if (!ownsActiveHold || options.mode !== 'accountAndCompany')
-				throw new ConvexError('There is no pending deletion to retry.');
+				throw apiError('VALIDATION', 'There is no pending deletion to retry.');
 		} else {
 			const phrase =
 				options.mode === 'accountAndCompany'
 					? 'delete my account and company'
 					: 'delete my account';
 			if (args.confirmation.trim() !== phrase)
-				throw new ConvexError(`Type "${phrase}" to continue.`);
+				throw apiError('VALIDATION', `Type "${phrase}" to continue.`);
 		}
-		if (!args.executionId) throw new ConvexError('Invalid deletion request.');
+		if (!args.executionId) throw apiError('VALIDATION', 'Invalid deletion request.');
 		if (options.mode === 'accountAndCompany') {
 			if (existing && !ownsActiveHold)
-				throw new ConvexError('Company deletion is already in progress.');
+				throw apiError('CONFLICT', 'Company deletion is already in progress.');
 			const requestedAt = Date.now();
 			const id = options.companyId;
 			await ctx.db.patch('companies', options.companyId, {
@@ -264,7 +267,7 @@ export const markMany = internalMutation({
 	returns: v.null(),
 	handler: async (ctx, { identities }) => {
 		if (identities.length > ACCOUNT_DELETION_BATCH_SIZE)
-			throw new ConvexError('Account reconciliation batch is too large.');
+			throw apiError('PAYLOAD_TOO_LARGE', 'Account reconciliation batch is too large.');
 		for (const identity of identities) {
 			try {
 				await ctx.runMutation(internal.accounts.deletion.mark, identity);

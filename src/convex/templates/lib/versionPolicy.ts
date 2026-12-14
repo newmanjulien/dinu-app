@@ -1,4 +1,4 @@
-import { ConvexError } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
 import { MAX_DOCUMENT_BLOCKS, MAX_PLAYBOOK_ITEMS } from '../../../lib/playbook/validation';
 import type { Doc } from '../../_generated/dataModel';
 import { documentBytes } from '../../platform/lib/storageCapacity';
@@ -109,7 +109,7 @@ export function versionReferences(version: Doc<'templateVersions'>) {
 		references.size !== itemCount ||
 		new Set(version.items.map((item) => item.revisionId)).size !== itemCount
 	)
-		throw new ConvexError('This template version is incomplete.');
+		throw apiError('VALIDATION', 'This template version is incomplete.');
 	return references;
 }
 

@@ -157,7 +157,7 @@ Transfers and owner
 recovery never change personal roles. Playbook and contract authoring retain their
 existing access.
 
-Every public company operation supplies its stable `membershipId`. Convex resolves
+Every public company mutation/action supplies its stable `membershipId` (with two documented exemptions: `hubspot.oAuth.finish`, which validates its signed single-use OAuth state hash + bound membership server-side, and `accounts.deletionActions.execute`, which authorizes via fresh verified Clerk JWT). Convex resolves
 membership from authenticated identity and rejects stale or foreign IDs. Company
 avatar uploads authorize before storage and again in the committing mutation;
 switching to Rep during upload prevents commit and rejected uploads are cleaned up.
@@ -296,7 +296,7 @@ definitive 4xx refusal it immediately releases the hold; on an ambiguous timeout
 completes cleanup or releases the hold automatically. Account-only deletion creates no company hold.
 
 Successful deletion clears local state and redirects directly to `/login`
-from the persistent auth bridge, even if session loss has already removed the
+from `AppSession` (`AppSessionProvider`), even if session loss has already removed the
 deletion modal. It does not wait for a redundant sign-out request or Convex cleanup.
 Protected routes also redirect when Clerk finishes loading without a session.
 

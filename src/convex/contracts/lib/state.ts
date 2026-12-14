@@ -1,3 +1,4 @@
+import { apiError } from '../../platform/lib/apiErrors';
 import type { Infer } from 'convex/values';
 import { ConvexError } from 'convex/values';
 import type { Doc, Id } from '../../_generated/dataModel';
@@ -32,11 +33,11 @@ export async function accessibleContractState(
 /** Generic seller authorization belongs to the contract domain, independent of buyer links. */
 export async function seller(
 	ctx: QueryCtx,
-	args: { membershipId?: Id<'memberships'>; id: Id<'contracts'> }
+	args: { membershipId?: Id<'memberships'>; contractId: Id<'contracts'> }
 ) {
 	const access = await requireMembership(ctx, args.membershipId);
-	const contract = await accessibleContractState(ctx, args.id, access);
-	if (!contract) throw new ConvexError('This contract is unavailable.');
+	const contract = await accessibleContractState(ctx, args.contractId, access);
+	if (!contract) throw apiError('UNAVAILABLE', 'This contract is unavailable.');
 	return { access, contract };
 }
 

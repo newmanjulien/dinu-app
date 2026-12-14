@@ -2,7 +2,7 @@ import { v } from 'convex/values';
 
 export const wordExportRequest = v.object({
 	membershipId: v.id('memberships'),
-	id: v.id('contracts'),
+	contractId: v.id('contracts'),
 	operationId: v.string(),
 	expectedStateRevision: v.number()
 });

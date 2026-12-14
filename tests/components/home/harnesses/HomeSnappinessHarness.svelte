@@ -10,7 +10,7 @@
 		WorkspaceDestinations,
 		setWorkspaceDestinations
 	} from '../../../../src/lib/workspace/state/context.svelte';
-	import { getContractSnapshotCache } from '../../../../src/lib/contracts/snapshot-cache';
+	import { getContractSnapshotCache } from '../../../../src/lib/contracts/state/contract-store.svelte';
 	import type { StartupHome } from '../../../../src/lib/data/startup/data';
 	import type { CsmState } from '../../csm/harnesses/csm-state.svelte';
 	import type { StartupSetup } from '../../../../src/lib/data/startup/data';

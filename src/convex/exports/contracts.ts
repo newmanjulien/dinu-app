@@ -1,4 +1,5 @@
-import { ConvexError, v } from 'convex/values';
+import { apiError } from '../platform/lib/apiErrors';
+import { v } from 'convex/values';
 import { approvedConcessionMap, contractReadiness } from '../../lib/contracts/changes';
 import { contractName } from '../../lib/contracts/filename';
 import { sourceBlock } from '../../lib/document/source/source-validators';
@@ -52,15 +53,15 @@ export const prepare = internalQuery({
 		if (prior) {
 			if (
 				prior.companyId !== access.companyId ||
-				prior.contractId !== args.id ||
+				prior.contractId !== args.contractId ||
 				prior.membershipId !== access.membershipId ||
 				prior.profileId !== access.profile._id
 			)
-				throw new ConvexError('This download attempt is unavailable.');
+				throw apiError('UNAVAILABLE', 'This download attempt is unavailable.');
 			if (!prior.fileId)
-				throw new ConvexError('This download attempt expired. Start a new download.');
+				throw apiError('CONFLICT', 'This download attempt expired. Start a new download.');
 			const url = await ctx.storage.getUrl(prior.fileId);
-			if (!url) throw new ConvexError('This download attempt expired. Start a new download.');
+			if (!url) throw apiError('CONFLICT', 'This download attempt expired. Start a new download.');
 			return {
 				kind: 'existing' as const,
 				url,
@@ -71,11 +72,12 @@ export const prepare = internalQuery({
 
 		await requireContractWork(ctx, contract);
 		if (contract.root.stateRevision !== args.expectedStateRevision)
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'The saved contract changed. Review the current contract and try again.'
 			);
 		if (!contractReadiness(contract.root.concessions).ready)
-			throw new ConvexError('Approve or remove pending concessions before downloading.');
+			throw apiError('PRECONDITION', 'Approve or remove pending concessions before downloading.');
 
 		const concessions = approvedConcessionMap(contract.root.concessions);
 		const reader = await snapshotReader(ctx, contract.root);
@@ -127,15 +129,15 @@ export const commit = internalMutation({
 		if (prior) {
 			if (
 				prior.companyId !== access.companyId ||
-				prior.contractId !== args.id ||
+				prior.contractId !== args.contractId ||
 				prior.membershipId !== access.membershipId ||
 				prior.profileId !== access.profile._id
 			)
-				throw new ConvexError('This download attempt is unavailable.');
+				throw apiError('UNAVAILABLE', 'This download attempt is unavailable.');
 			if (!prior.fileId || prior.createdAt + EXPORT_TTL_MS <= Date.now())
-				throw new ConvexError('This download attempt expired. Start a new download.');
+				throw apiError('CONFLICT', 'This download attempt expired. Start a new download.');
 			const url = await ctx.storage.getUrl(prior.fileId);
-			if (!url) throw new ConvexError('This download attempt expired. Start a new download.');
+			if (!url) throw apiError('CONFLICT', 'This download attempt expired. Start a new download.');
 			await discardPendingFile(ctx, args.fileId, { kind: 'company', companyId: access.companyId });
 			return { url, filename: prior.filename };
 		}
@@ -147,9 +149,9 @@ export const commit = internalMutation({
 			contract.root.title !== args.expectedTitle ||
 			!sameDestination(contract.hubspot, args.expectedDestination)
 		)
-			throw new ConvexError('The saved contract changed. Start a new download.');
+			throw apiError('CONFLICT', 'The saved contract changed. Start a new download.');
 		if (!contractReadiness(contract.root.concessions).ready)
-			throw new ConvexError('Approve or remove pending concessions before downloading.');
+			throw apiError('PRECONDITION', 'Approve or remove pending concessions before downloading.');
 
 		await adoptPendingFile(ctx, args.fileId, { kind: 'company', companyId: access.companyId });
 		const now = Date.now();
@@ -183,7 +185,7 @@ export const commit = internalMutation({
 			await ctx.db.patch('wordExports', attemptId, { expiresAt });
 		}
 		const url = await ctx.storage.getUrl(args.fileId);
-		if (!url) throw new ConvexError('This download is unavailable. Start a new download.');
+		if (!url) throw apiError('UNAVAILABLE', 'This download is unavailable. Start a new download.');
 		return { url, filename };
 	}
 });

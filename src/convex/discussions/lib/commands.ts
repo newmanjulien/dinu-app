@@ -1,4 +1,5 @@
-import { ConvexError, type Infer } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { type Infer } from 'convex/values';
 import type { Id } from '../../_generated/dataModel';
 import type { MutationCtx } from '../../_generated/server';
 import {
@@ -63,7 +64,7 @@ export async function writeDiscussion(
 	const prior = await receipt(ctx, key, inputs);
 	if (prior) {
 		if (prior.companyId !== context.root.companyId || prior.contractId !== context.root._id)
-			throw new ConvexError('This operation is unavailable.');
+			throw apiError('OPERATION_INVALID', 'This operation is unavailable.');
 		return JSON.parse(prior.result) as Infer<typeof writeResult>;
 	}
 
@@ -74,12 +75,14 @@ export async function writeDiscussion(
 
 	if (command.kind === 'create') {
 		if (command.contentRevision !== view.contentRevision)
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				'This passage changed. Select the current wording to comment. Your draft is still here.'
 			);
-		if (!validDiscussionAnchor(command.anchor)) throw new ConvexError('Select a shorter passage.');
+		if (!validDiscussionAnchor(command.anchor))
+			throw apiError('VALIDATION', 'Select a shorter passage.');
 		if (!validDiscussionText(command.text))
-			throw new ConvexError('Enter a message of 20,000 characters or fewer.');
+			throw apiError('PAYLOAD_TOO_LARGE', 'Enter a message of 20,000 characters or fewer.');
 
 		const reader = await versionReader(ctx, view.templateVersionId, root.companyId, true);
 		const appliedIds = Object.keys(view.concessions) as Id<'playbookItems'>[];
@@ -98,7 +101,7 @@ export async function writeDiscussion(
 		];
 		const parts = anchorPassage(resolved, command.anchor, true);
 		if (!parts)
-			throw new ConvexError('This passage changed. Select the current wording to comment.');
+			throw apiError('CONFLICT', 'This passage changed. Select the current wording to comment.');
 		const footprint = extractFootprint(engine.index, parts, engine.generatedAnchors);
 
 		await quota.commit();
@@ -138,10 +141,10 @@ export async function writeDiscussion(
 
 	if (command.kind === 'reply') {
 		if (!validDiscussionText(command.text))
-			throw new ConvexError('Enter a message of 20,000 characters or fewer.');
+			throw apiError('PAYLOAD_TOO_LARGE', 'Enter a message of 20,000 characters or fewer.');
 		const thread = await ctx.db.get('discussionThreads', command.threadId);
 		if (!thread || !ownsDiscussion(context, thread))
-			throw new ConvexError('This discussion is unavailable.');
+			throw apiError('UNAVAILABLE', 'This discussion is unavailable.');
 
 		await quota.commit();
 		const unreadByTeam = !actor.profileId;
@@ -177,16 +180,16 @@ export async function writeDiscussion(
 
 	const message = await ctx.db.get('discussionMessages', command.messageId);
 	if (!message || !ownsDiscussion(context, message) || message.authorKey !== actor.key)
-		throw new ConvexError('Only the author can change this message.');
+		throw apiError('FORBIDDEN', 'Only the author can change this message.');
 	if (message.revision !== command.expectedRevision)
-		throw new ConvexError('This message changed. Refresh before editing it.');
+		throw apiError('CONFLICT', 'This message changed. Refresh before editing it.');
 	const thread = await ctx.db.get('discussionThreads', message.threadId);
 	if (!thread || !ownsDiscussion(context, thread))
-		throw new ConvexError('This discussion is unavailable.');
+		throw apiError('UNAVAILABLE', 'This discussion is unavailable.');
 
 	if (command.kind === 'edit') {
 		if (!validDiscussionText(command.text))
-			throw new ConvexError('Enter a message of 20,000 characters or fewer.');
+			throw apiError('PAYLOAD_TOO_LARGE', 'Enter a message of 20,000 characters or fewer.');
 		await quota.commit();
 		const unreadByTeam = !actor.profileId;
 		await accountMessageEdit(ctx, message, {
@@ -220,7 +223,7 @@ export async function writeDiscussion(
 	}
 
 	if (command.target !== (message.reply ? 'reply' : 'thread'))
-		throw new ConvexError('This discussion changed. Refresh before deleting it.');
+		throw apiError('CONFLICT', 'This discussion changed. Refresh before deleting it.');
 	await quota.commit();
 	if (!message.reply) {
 		await deleteThreadAndMessages(ctx, thread._id);
@@ -254,20 +257,21 @@ export async function markDiscussionSeen(
 	input: SeenInput
 ): Promise<Infer<typeof markSeenResult>> {
 	validateOperationId(input.operationId);
-	if (!actor.profileId) throw new ConvexError('Only the company team can acknowledge messages.');
+	if (!actor.profileId)
+		throw apiError('FORBIDDEN', 'Only the company team can acknowledge messages.');
 	if (
 		input.messages.length > MAX_MARK_SEEN_BATCH ||
 		input.messages.some((m) => !Number.isSafeInteger(m.revision) || m.revision < 1) ||
 		new Set(input.messages.map((m) => m.messageId)).size !== input.messages.length
 	)
-		throw new ConvexError('Use a bounded list of distinct message revisions.');
+		throw apiError('VALIDATION', 'Use a bounded list of distinct message revisions.');
 
 	const key = discussionOperationKey(actor, 'discussion-mark-seen', input.operationId);
 	const inputs = JSON.stringify([context.root._id, input.messages]);
 	const prior = await receipt(ctx, key, inputs);
 	if (prior) {
 		if (prior.companyId !== context.root.companyId || prior.contractId !== context.root._id)
-			throw new ConvexError('This operation is unavailable.');
+			throw apiError('OPERATION_INVALID', 'This operation is unavailable.');
 		return JSON.parse(prior.result) as Infer<typeof markSeenResult>;
 	}
 
@@ -279,7 +283,8 @@ export async function markDiscussionSeen(
 	);
 	const unread = loaded.flatMap(({ seen, message }) => {
 		if (!message) return [];
-		if (!ownsDiscussion(context, message)) throw new ConvexError('This message is unavailable.');
+		if (!ownsDiscussion(context, message))
+			throw apiError('UNAVAILABLE', 'This message is unavailable.');
 		return !message.profileId && message.unreadByTeam && message.revision === seen.revision
 			? [message]
 			: [];

@@ -16,7 +16,7 @@
 	import { setIntegrationFeedback } from '$lib/integrations/state/feedback.svelte';
 	import { useHubSpotDeals } from '$lib/integrations/state/hubspot-deals.svelte';
 	import { getWorkspaceFeedback } from '$lib/workspace/state/chrome/workspace-feedback.svelte';
-	import { getTemplateAuthoringSession } from '$lib/playbook/state/template-authoring-session.svelte';
+	import { getPlaybookStore } from '$lib/playbook/state/playbook-store.svelte';
 	import { getHeaderContent } from '$lib/workspace/state/chrome/header-content.svelte';
 	import { useWorkspacePresentation } from '../state/presentation.svelte';
 	import { loadComponent } from '../../data/state/component-loader.svelte';
@@ -30,8 +30,8 @@
 	const feedback = getWorkspaceFeedback();
 	const copies = getBuyerLinkCopyFeedback();
 	const integrations = setIntegrationFeedback();
-	const authoring = getTemplateAuthoringSession('rep');
-	const buyerAuthoring = getTemplateAuthoringSession('buyer');
+	const authoring = getPlaybookStore('rep');
+	const buyerAuthoring = getPlaybookStore('buyer');
 	let completionNotice = $state<string | null>(null);
 	let completionTimer: ReturnType<typeof setTimeout> | undefined;
 	let previousRepCompletion = authoring.completion;

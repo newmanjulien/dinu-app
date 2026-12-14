@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { rendering } from './rendering.svelte';
-	import type { ContractEditor } from '../../../../src/lib/contracts/state/editors.svelte';
+	import type { ContractSession } from '../../../../src/lib/contracts/state/contract-session.svelte';
 	import type { Id } from '../../../../src/convex/_generated/dataModel';
 	let {
 		editor,
 		onVisible
 	}: {
-		editor: ContractEditor;
+		editor: ContractSession;
 		onVisible?: () => void;
 		snapshot?: unknown;
 		onFailure?: () => void;

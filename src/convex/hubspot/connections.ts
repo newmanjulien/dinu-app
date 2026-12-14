@@ -1,4 +1,5 @@
-import { ConvexError, v } from 'convex/values';
+import { apiError } from '../platform/lib/apiErrors';
+import { v } from 'convex/values';
 import { internalMutation, internalQuery, query, type MutationCtx } from '../_generated/server';
 import { availableCompany, requireMembership } from '../accounts/lib/auth';
 import { hubspotConfigured } from './lib/config';
@@ -97,9 +98,12 @@ export const forMember = internalQuery({
 			.withIndex('by_companyId', (q) => q.eq('companyId', access.companyId))
 			.unique();
 		if (!row || row.status !== 'connected' || !hubspotConfigured())
-			throw new ConvexError('HubSpot is not connected. Ask an admin to install or reconnect it.');
+			throw apiError(
+				'FORBIDDEN',
+				'HubSpot is not connected. Ask an admin to install or reconnect it.'
+			);
 		const connection = await attachCredentials(ctx, row);
-		if (!connection) throw new ConvexError('HubSpot credentials are unavailable.');
+		if (!connection) throw apiError('UNAVAILABLE', 'HubSpot credentials are unavailable.');
 		return connection;
 	}
 });

@@ -3,10 +3,10 @@ import type { ConvexClient } from 'convex/browser';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { api } from '../../../convex/_generated/api';
-import type { ContractEditors } from '$lib/contracts/state/editors.svelte';
+import type { ContractStore } from '$lib/contracts/state/contract-store.svelte';
 import { contractReadiness } from '$lib/contracts/changes';
 import { IdempotentAction } from '$lib/contracts/state/idempotent-action.svelte';
-import { convexErrorMessage } from '$lib/data/convex-error';
+import { apiErrorMessage } from '$lib/data/convex-error';
 import { type LiveContractMetadata } from '$lib/contracts/saved';
 import { waitForRead } from '$lib/data/attempt';
 import { buyerPath } from '../urls';
@@ -22,7 +22,7 @@ export class BuyerLinkController {
 	private alive = true;
 	constructor(
 		private client: Pick<ConvexClient, 'query' | 'action' | 'connectionState'>,
-		private editors: Pick<ContractEditors, 'reserveForLink'>,
+		private editors: Pick<ContractStore, 'reserveForLink'>,
 		private membershipId: Id<'memberships'>,
 		private id: Id<'contracts'>,
 		private onCopied: (created: boolean) => void,
@@ -37,29 +37,64 @@ export class BuyerLinkController {
 		const current = () => this.alive && this.isCurrent() && operationCurrent();
 		if (this.busy || !current()) return;
 		this.error = null;
+		// Synchronous clipboard fast path when the token is already known (preserves Safari user activation).
+		const immediateToken = this.currentToken();
+		if (typeof immediateToken === 'string') {
+			this.busy = 'Checking link…';
+			try {
+				await this.copyToClipboard(immediateToken, false, current);
+			} catch (error) {
+				if (current())
+					this.error = apiErrorMessage(error, 'We couldn’t prepare the link. Try again.');
+			} finally {
+				if (this.alive) this.busy = null;
+			}
+			return;
+		}
 		this.busy = 'Checking link…';
+		const canAsyncClipboard =
+			typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function';
+		let resolveUrl!: (blob: Blob) => void;
+		let rejectUrl!: (error: unknown) => void;
+		let clipboardWrite: Promise<void> | undefined;
+		if (canAsyncClipboard) {
+			try {
+				const blobPromise = new Promise<Blob>((resolve, reject) => {
+					resolveUrl = resolve;
+					rejectUrl = reject;
+				});
+				// Prevent unhandled rejection when link creation fails before clipboard reads the blob.
+				blobPromise.catch(() => {});
+				clipboardWrite = navigator.clipboard.write([
+					new ClipboardItem({ 'text/plain': blobPromise })
+				]);
+				clipboardWrite.catch(() => {});
+			} catch {
+				clipboardWrite = undefined;
+			}
+		}
+		let resolvedLink: { token: string; created: boolean } | undefined;
 		try {
 			if (!this.client.connectionState().isWebSocketConnected)
 				throw new ConvexError('Reconnect to prepare a link.');
-			const args = { membershipId: this.membershipId, id: this.id };
-			let existingToken: string | null = null;
+			const args = { membershipId: this.membershipId, contractId: this.id };
 			await this.capture.run({
 				timeoutMs: 20_000,
 				isCurrent: current,
 				prepare: async (signal) => {
 					const observedToken = this.currentToken();
 					if (typeof observedToken === 'string') {
-						existingToken = observedToken;
+						resolvedLink = { token: observedToken, created: false };
 						return null;
 					}
 					let fetchedState: LiveContractMetadata | null | undefined;
 					if (observedToken === undefined) {
 						fetchedState = await waitForRead(
-							this.client.query(api.contracts.contracts.state, { id: this.id }),
+							this.client.query(api.contracts.contracts.state, { contractId: this.id }),
 							signal
 						);
 						if (fetchedState?.buyerLink) {
-							existingToken = fetchedState.buyerLink.token;
+							resolvedLink = { token: fetchedState.buyerLink.token, created: false };
 							return null;
 						}
 					}
@@ -76,18 +111,26 @@ export class BuyerLinkController {
 						if (!current()) return null;
 						if (reservation.needsSave)
 							throw new ConvexError('Resolve unsaved changes before continuing.');
+						const persisted = reservation.editor.persistence;
 						const state =
 							reservation.currentState ??
-							(!savedPending && fetchedState !== undefined
-								? fetchedState
-								: await waitForRead(
-										this.client.query(api.contracts.contracts.state, { id: this.id }),
-										signal
-									));
+							(savedPending && persisted && !reservation.editor.isDeleted
+								? {
+										concessions: persisted.confirmed.concessions,
+										stateRevision: persisted.confirmed.stateRevision,
+										workBlock: persisted.workBlock,
+										buyerLink: reservation.editor.buyerLink ?? null
+									}
+								: !savedPending && fetchedState !== undefined
+									? fetchedState
+									: await waitForRead(
+											this.client.query(api.contracts.contracts.state, { contractId: this.id }),
+											signal
+										));
 						if (reservation.needsSave)
 							throw new ConvexError('Resolve unsaved changes before continuing.');
 						if (state?.buyerLink) {
-							existingToken = state.buyerLink.token;
+							resolvedLink = { token: state.buyerLink.token, created: false };
 							return null;
 						}
 						if (!state || !contractReadiness(state.concessions, state.workBlock).ready)
@@ -114,15 +157,42 @@ export class BuyerLinkController {
 					return link;
 				},
 				finish: async (link) => {
-					await this.copyToClipboard(link.token, link.created, current);
+					resolvedLink = { token: link.token, created: link.created };
 				}
 			});
-			if (existingToken && current()) {
-				await this.copyToClipboard(existingToken, false, current);
+			if (!resolvedLink || !current()) {
+				rejectUrl?.(new Error('Link operation retired.'));
+				return;
+			}
+			const { token, created } = resolvedLink;
+			if (clipboardWrite) {
+				const tokenCurrent = () => {
+					const observed = this.currentToken();
+					return current() && (typeof observed !== 'string' || observed === token);
+				};
+				if (!tokenCurrent()) {
+					rejectUrl(new Error('Link operation retired.'));
+					return;
+				}
+				resolveUrl(new Blob([`${location.origin}${buyerPath(token)}`], { type: 'text/plain' }));
+				try {
+					await clipboardWrite;
+				} catch {
+					if (!tokenCurrent()) return;
+					throw new ConvexError(
+						created
+							? 'Link created, but couldn’t copy it. Try again.'
+							: 'Couldn’t copy the link. Try again.'
+					);
+				}
+				if (tokenCurrent()) this.onCopied(created);
+			} else {
+				await this.copyToClipboard(token, created, current);
 			}
 		} catch (error) {
+			rejectUrl?.(error);
 			if (current())
-				this.error = convexErrorMessage(error, 'We couldn’t prepare the link. Try again.');
+				this.error = apiErrorMessage(error, 'We couldn’t prepare the link. Try again.');
 		} finally {
 			if (this.alive) this.busy = null;
 		}

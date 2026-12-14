@@ -2,11 +2,9 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '../../../../src/convex/_generated/api';
-	import { createReadQuery } from '../../../../src/lib/data/state/read-query.svelte';
-	import {
-		setBuyerContract,
-		type BuyerContract
-	} from '../../../../src/lib/buyer/state/contract.svelte';
+	import { createLiveQuery } from '../../../../src/lib/data/state/live-query.svelte';
+	import { setBuyerSession } from '../../../../src/lib/buyer/state/buyer-session.svelte';
+	import type { BuyerDocumentStore } from '../../../../src/lib/buyer/state/document-store.svelte';
 	import BuyerUtilityRail from '../../../../src/lib/buyer/components/BuyerUtilityRail.svelte';
 	import DocumentTools from '../../../../src/lib/document/components/tools/DocumentTools.svelte';
 	import { HubSpotDeals } from '../../../../src/lib/integrations/state/hubspot-deals.svelte';
@@ -26,11 +24,11 @@
 		state: CsmState;
 		workspace: DocumentWorkspace;
 		variant?: 'contract' | TemplateHelpVariant;
-		buyer?: BuyerContract;
+		buyer?: BuyerDocumentStore;
 		download: () => void;
 	} = $props();
 	untrack(() => {
-		if (buyer) setBuyerContract(buyer);
+		if (buyer) setBuyerSession({ document: buyer });
 	});
 	const client = useConvexClient();
 	const contractHelp = new HelpSession();
@@ -53,7 +51,7 @@
 			})
 		);
 	});
-	const connection = createReadQuery(client, api.hubspot.connections.status, {});
+	const connection = createLiveQuery(client, api.hubspot.connections.status, {});
 	const deals = new HubSpotDeals({
 		client,
 		membershipId: untrack(() => state.viewer.membership.id),

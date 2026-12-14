@@ -1,14 +1,49 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import BuyerDocumentFrame from './BuyerDocumentFrame.svelte';
-	import { getBuyerContract } from '../state/contract.svelte';
+	import {
+		getBuyerSession,
+		loadBuyerDocumentHost,
+		type BuyerHostComponent
+	} from '../state/buyer-session.svelte';
 	import BuyerDownloadFeedback from './BuyerDownloadFeedback.svelte';
 	import BuyerUtilityRail from './BuyerUtilityRail.svelte';
 	import { afterPaint } from '$lib/document/runtime/scheduler';
 	import { recordDocumentLoadingMilestone } from '$lib/document/runtime/render-perf';
-	const contract = getBuyerContract();
+
+	let { host }: { host?: BuyerHostComponent } = $props();
+	const session = getBuyerSession();
+	const contract = session.document;
 	let target: HTMLDivElement;
+	let loadedHost = $state.raw<BuyerHostComponent>();
+	const Host = $derived(host ?? loadedHost);
 	let helpPresented = $state(false);
+
+	$effect(() => {
+		if (host) return;
+		if (!contract.allowed) {
+			loadedHost = undefined;
+			return;
+		}
+		if (loadedHost || contract.error) return;
+		let active = true;
+		const generation = contract.generation;
+		void loadBuyerDocumentHost()
+			.then((component) => {
+				if (active && contract.allowed && contract.generation === generation && !contract.error) {
+					loadedHost = component;
+				}
+			})
+			.catch(() => {
+				if (active && contract.allowed && contract.generation === generation && !contract.error) {
+					contract.fail(generation, 'code');
+				}
+			});
+		return () => {
+			active = false;
+		};
+	});
+
 	$effect(() => {
 		if (!contract.help.admitted) {
 			helpPresented = false;
@@ -36,7 +71,8 @@
 			.catch(() => {});
 		return () => lifetime.abort();
 	});
-	onMount(() => contract.attach(target));
+
+	onMount(() => contract.attachForeground(() => Boolean(target?.isConnected)));
 </script>
 
 <BuyerUtilityRail />
@@ -45,15 +81,15 @@
 	<p role="alert" class="p-12 text-center text-sm">
 		{contract.error} <button class="underline" onclick={() => contract.retry()}>Retry</button>
 	</p>
-{:else if !contract.mountReady || !helpPresented}
+{:else if !contract.mountReady || !Host || !helpPresented}
 	<BuyerDocumentFrame loading />
 {/if}
 <div bind:this={target}>
 	{#key contract.generation}
 		{@const generation = contract.generation}
 		<svelte:boundary onerror={() => untrack(() => contract.fail(generation, 'construction'))}>
-			{#if contract.allowed && helpPresented && contract.mountReady && contract.Host && contract.content}
-				<contract.Host {contract} />
+			{#if contract.allowed && helpPresented && contract.mountReady && Host && contract.content}
+				<Host {contract} />
 			{/if}
 			{#snippet failed()}
 				{#if !contract.error}

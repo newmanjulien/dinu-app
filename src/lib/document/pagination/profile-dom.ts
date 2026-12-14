@@ -18,6 +18,9 @@ function margins(style: CSSStyleDeclaration) {
 	};
 }
 
+// INVARIANT: Synchronous DOM layout profiling MUST remain strictly read-only with exact
+// `.document-page__content` style and token-span parity so paginated line/page breaks match
+// rendered pages identically without layout thrashing.
 /** Shared only by a bounds attempt and its immediate fallback; never escapes readParagraph. */
 class ParagraphRead {
 	#style?: CSSStyleDeclaration;

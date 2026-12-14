@@ -59,3 +59,6 @@ export function csmState() {
 	return state;
 }
 export type CsmState = ReturnType<typeof csmState>;
+export function runEffectRoot(fn: () => void) {
+	return $effect.root(fn);
+}

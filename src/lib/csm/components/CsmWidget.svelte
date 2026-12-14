@@ -53,8 +53,22 @@
 		canRead: (mode) => current() && mode === 'support',
 		availability: useCsmAvailability()
 	});
+	let dialogAvailabilityRelease: (() => void) | undefined;
+	function syncDialogAvailability(active: boolean) {
+		if (active) {
+			if (!dialogAvailabilityRelease) {
+				dialogAvailabilityRelease = owner.availability.attach(client);
+				if (owner.availability.snapshot) owner.availability.refresh(client);
+			}
+		} else if (dialogAvailabilityRelease) {
+			const release = dialogAvailabilityRelease;
+			dialogAvailabilityRelease = undefined;
+			release();
+		}
+	}
 	onDestroy(() => {
 		alive = false;
+		syncDialogAvailability(false);
 		owner.dispose();
 	});
 
@@ -97,19 +111,17 @@
 			inProgress = false;
 		}
 	});
-	// Attach availability while the support modal is admitted so it warms in parallel with the modal chunk.
+	// Keep availability attached strictly while the support modal is open and eligible.
 	$effect(() => {
-		if (
-			!currentDialog ||
-			admitted !== currentDialog ||
-			completed === currentDialog ||
-			inProgress ||
-			owner.unresolved ||
-			!canStart() ||
-			!owner.canRead('support')
-		)
-			return;
-		return owner.availability.attach(client);
+		const active = Boolean(
+			currentDialog &&
+			completed !== currentDialog &&
+			!inProgress &&
+			!owner.unresolved &&
+			canStart() &&
+			owner.canRead('support')
+		);
+		untrack(() => syncDialogAvailability(active));
 	});
 	const body = loadComponent(
 		loadCsmModal,
@@ -143,6 +155,10 @@
 
 	function show() {
 		if (activeDialog || !section || !content || !canStart() || !owner.canRead('support')) return;
+		// Start loading the modal chunk and warming/attaching availability synchronously on click
+		// rather than waiting for ModalShell's effect tick.
+		void loadCsmModal().catch(() => {});
+		if (!owner.unresolved) syncDialogAvailability(true);
 		activeDialog = {
 			path: page.url.pathname,
 			section,
@@ -155,6 +171,7 @@
 	async function closeDialog(closing: SupportDialog) {
 		if (activeDialog !== closing) return;
 		activeDialog = undefined;
+		syncDialogAvailability(false);
 		await tick();
 		if (activeDialog) return;
 		const target = [closing.trigger, action, trigger].find(

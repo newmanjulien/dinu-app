@@ -66,7 +66,7 @@
 		const rows = browseCurrent
 			? contribution!.browse.results
 			: matchingHomeRows(firstPage?.page ?? [], requestedQuery);
-		const cards = contribution ? rows.filter((card) => !contribution.isDeleted(card._id)) : rows;
+		const cards = contribution ? rows.filter((card) => !contribution.isDeleted(card.id)) : rows;
 		const hasMore =
 			current &&
 			(browsing
@@ -114,7 +114,7 @@
 				cardMetadataCurrent &&
 				snapshot.home?.contracts.page.some(
 					(row) =>
-						row._id === card._id &&
+						row.id === card.id &&
 						typeof row.buyerLinkToken === 'string' &&
 						row.buyerLinkToken === card.buyerLinkToken
 				)
@@ -292,7 +292,7 @@
 				</div>
 			{:else if list.cards.length}
 				<ContractGrid>
-					{#each list.cards as contract, index (contract._id)}
+					{#each list.cards as contract, index (contract.id)}
 						<ContractCard
 							class={[
 								index >= visibleRows && '@max-[600px]:hidden',
@@ -302,12 +302,12 @@
 								index >= visibleRows * 5 && '@[1500px]:@max-[1800px]:hidden',
 								index >= visibleRows * 6 && '@[1800px]:hidden'
 							]}
-							status={contribution?.statusFor(contract._id)}
+							status={contribution?.statusFor(contract.id)}
 							{contract}
 							metadataCurrent={cardMetadataCurrent}
 							{observe}
-							onWarm={() => contribution?.warm(contract._id)}
-							onCool={() => contribution?.cool(contract._id)}
+							onWarm={() => contribution?.warm(contract.id)}
+							onCool={() => contribution?.cool(contract.id)}
 							actions={contribution?.cardActions}
 							previewAuthority={() => previewCopyAuthority(contract)}
 						/>

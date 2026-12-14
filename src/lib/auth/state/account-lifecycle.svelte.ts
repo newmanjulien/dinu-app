@@ -209,14 +209,25 @@ export class AccountLifecycle {
 		const generation = ++this.generation;
 		this.setPhase('saving-before-company-exit');
 		try {
-			for (const editor of this.editors) {
-				if (!this.current(generation)) throw new Error('Your session changed. Please try again.');
-				if (discard) {
+			if (discard) {
+				for (const editor of this.editors) {
+					if (!this.current(generation)) throw new Error('Your session changed. Please try again.');
 					editor.suspend();
 					editor.discard();
-				} else {
+				}
+			} else {
+				const pendingEditors: SessionEditor[] = [];
+				for (const editor of this.editors) {
+					if (!this.current(generation)) throw new Error('Your session changed. Please try again.');
 					editor.retry();
-					if (editor.pending && !(await editor.prepareToLeave()))
+					if (editor.pending) pendingEditors.push(editor);
+				}
+				if (pendingEditors.length) {
+					const results = await Promise.all(
+						pendingEditors.map((editor) => editor.prepareToLeave())
+					);
+					if (!this.current(generation)) throw new Error('Your session changed. Please try again.');
+					if (results.some((saved) => !saved))
 						throw new Error(
 							'Your changes could not be saved. Retry leaving, or discard your changes and leave.'
 						);
@@ -298,12 +309,17 @@ export class AccountLifecycle {
 		// Assign the shared attempt before any provider call can change identity.
 		await Promise.resolve();
 		try {
+			const pendingEditors: SessionEditor[] = [];
 			for (const editor of this.editors) {
 				if (!this.current(generation)) return;
 				editor.retry();
-				if (editor.pending && !(await editor.prepareToLeave())) {
-					if (this.current(generation))
-						this.error = 'Your changes haven’t been saved. Retry, cancel logout, or discard them.';
+				if (editor.pending) pendingEditors.push(editor);
+			}
+			if (pendingEditors.length) {
+				const results = await Promise.all(pendingEditors.map((editor) => editor.prepareToLeave()));
+				if (!this.current(generation)) return;
+				if (results.some((saved) => !saved)) {
+					this.error = 'Your changes haven’t been saved. Retry, cancel logout, or discard them.';
 					return;
 				}
 			}

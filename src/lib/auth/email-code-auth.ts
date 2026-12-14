@@ -25,6 +25,23 @@ type ClerkEmailCodeAuthControllerDeps = {
 	waitForClerkUpdate?: () => Promise<void>;
 };
 
+type FlowMode = 'login' | 'createAccount' | 'invitation';
+type Attempt =
+	| {
+			mode: 'login' | 'invitation';
+			origin: FlowMode;
+			email: string;
+			id: string;
+			emailAddressId?: string;
+			transferReady?: boolean;
+	  }
+	| {
+			mode: 'createAccount';
+			origin: FlowMode;
+			email: string;
+			id: string;
+	  };
+
 // Clerk shares its current resources across mounted flows. Drain abandoned requests
 // before starting another operation so their responses cannot replace a newer attempt.
 let pendingOperation: Promise<void> = Promise.resolve();
@@ -35,10 +52,7 @@ export function createClerkEmailCodeAuthController({
 	waitForClerkUpdate = tick
 }: ClerkEmailCodeAuthControllerDeps): ClerkEmailCodeAuthController {
 	let generation = 0;
-	let attempt:
-		| { mode: 'login' | 'invitation'; id: string; emailAddressId?: string }
-		| { mode: 'createAccount'; id: string }
-		| null = null;
+	let attempt: Attempt | null = null;
 
 	function reset() {
 		generation++;
@@ -59,12 +73,17 @@ export function createClerkEmailCodeAuthController({
 		return result;
 	}
 
-	async function mutate(current: number, result: Promise<ClerkMutationResult>) {
+	async function settle(current: number, result: Promise<ClerkMutationResult>) {
 		const completed = await result;
 		check(current);
-		throwIfClerkError(completed);
 		await waitForClerkUpdate();
 		check(current);
+		return completed;
+	}
+
+	async function mutate(current: number, result: Promise<ClerkMutationResult>) {
+		const completed = await settle(current, result);
+		throwIfClerkError(completed);
 	}
 
 	function requireResource<T extends { readonly id?: string }>(resource: T | null, id?: string): T {
@@ -73,40 +92,45 @@ export function createClerkEmailCodeAuthController({
 		return resource;
 	}
 
-	function begin(email: string, mode: 'login' | 'createAccount' | 'invitation') {
+	async function startAttempt(current: number, normalized: string, mode: FlowMode) {
+		if (mode !== 'createAccount') {
+			await mutate(
+				current,
+				requireResource(getSignIn()).create({
+					identifier: normalized,
+					...(mode === 'invitation' ? { signUpIfMissing: true } : {})
+				})
+			);
+			const signIn = requireResource(getSignIn());
+			const factor =
+				mode === 'login' ? signIn.supportedFirstFactors.find(isEmailCodeFactor) : undefined;
+			if (mode === 'login' && !factor)
+				throw new Error('Email code log-in is not enabled in Clerk.');
+			if (!signIn.id) throw new Error('Start the email verification again.');
+			const id = signIn.id;
+			const emailAddressId = factor?.emailAddressId;
+			await mutate(
+				current,
+				signIn.emailCode.sendCode(emailAddressId ? { emailAddressId } : undefined)
+			);
+			requireResource(getSignIn(), id);
+			attempt = { mode, origin: mode, email: normalized, id, emailAddressId };
+		} else {
+			await mutate(current, requireResource(getSignUp()).create({ emailAddress: normalized }));
+			const signUp = requireResource(getSignUp());
+			if (!signUp.id) throw new Error('Start the email verification again.');
+			const id = signUp.id;
+			await mutate(current, signUp.verifications.sendEmailCode());
+			requireResource(getSignUp(), id);
+			attempt = { mode, origin: mode, email: normalized, id };
+		}
+	}
+
+	function begin(email: string, mode: FlowMode) {
 		const normalized = email.trim().toLowerCase();
 		if (!normalized) return Promise.reject(new Error('Enter your work email.'));
 		reset();
-		return run(async (current) => {
-			if (mode !== 'createAccount') {
-				await mutate(
-					current,
-					requireResource(getSignIn()).create({
-						identifier: normalized,
-						...(mode === 'invitation' ? { signUpIfMissing: true } : {})
-					})
-				);
-				const signIn = requireResource(getSignIn());
-				const factor =
-					mode === 'login' ? signIn.supportedFirstFactors.find(isEmailCodeFactor) : undefined;
-				if (mode === 'login' && !factor)
-					throw new Error('Email code log-in is not enabled in Clerk.');
-				if (!signIn.id) throw new Error('Start the email verification again.');
-				const id = signIn.id;
-				const emailAddressId = factor?.emailAddressId;
-				await mutate(current, signIn.emailCode.sendCode({ emailAddressId }));
-				requireResource(getSignIn(), id);
-				attempt = { mode, id, emailAddressId };
-			} else {
-				await mutate(current, requireResource(getSignUp()).create({ emailAddress: normalized }));
-				const signUp = requireResource(getSignUp());
-				if (!signUp.id) throw new Error('Start the email verification again.');
-				const id = signUp.id;
-				await mutate(current, signUp.verifications.sendEmailCode());
-				requireResource(getSignUp(), id);
-				attempt = { mode, id };
-			}
-		});
+		return run((current) => startAttempt(current, normalized, mode));
 	}
 
 	function verifyCode(code: string) {
@@ -114,27 +138,51 @@ export function createClerkEmailCodeAuthController({
 		if (!normalizedCode) return Promise.reject(new Error('Enter your verification code.'));
 		return run(async (current) => {
 			if (!attempt) throw new Error('Start the email verification again.');
-			const { mode, id } = attempt;
+			const currentAttempt = attempt;
+			const { mode, origin, email, id } = currentAttempt;
 			if (mode !== 'createAccount') {
-				const signIn = requireResource(getSignIn(), id);
-				if (signIn.status !== 'complete' && !(mode === 'invitation' && signIn.isTransferable))
-					await mutate(current, signIn.emailCode.verifyCode({ code: normalizedCode }));
-				const verified = requireResource(getSignIn(), id);
-				if (mode === 'invitation' && verified.isTransferable) {
+				const existingSignIn = getSignIn();
+				const alreadyTransferable =
+					mode === 'invitation' &&
+					(Boolean(currentAttempt.transferReady) ||
+						(existingSignIn !== null &&
+							existingSignIn.id === id &&
+							isSignInTransferable(existingSignIn)));
+				let verifyError: unknown | null = null;
+				if (!alreadyTransferable) {
+					const signIn = requireResource(existingSignIn, id);
+					if (signIn.status !== 'complete') {
+						const completed = await settle(
+							current,
+							signIn.emailCode.verifyCode({ code: normalizedCode })
+						);
+						verifyError = completed.error;
+					}
+				}
+				const verified = getSignIn();
+				const shouldTransfer =
+					mode === 'invitation' &&
+					(alreadyTransferable ||
+						(verified !== null && verified.id === id && isSignInTransferable(verified)) ||
+						isTransferToSignUpError(verifyError));
+				if (shouldTransfer) {
+					currentAttempt.transferReady = true;
 					// Clerk carries the verified email into account creation; no second code or account choice.
 					await mutate(current, requireResource(getSignUp()).create({ transfer: true }));
 					const signUp = requireResource(getSignUp());
 					if (!signUp.id) throw new Error('Start the email verification again.');
-					attempt = { mode: 'createAccount', id: signUp.id };
 					assertSignUpComplete(signUp);
+					attempt = { mode: 'createAccount', origin, email, id: signUp.id };
 					await mutate(current, signUp.finalize());
 					return;
 				}
-				assertSignInComplete(verified);
-				await mutate(current, verified.finalize());
+				if (verifyError) throw verifyError;
+				const completedSignIn = requireResource(verified, id);
+				assertSignInComplete(completedSignIn);
+				await mutate(current, completedSignIn.finalize());
 			} else {
 				const signUp = requireResource(getSignUp(), id);
-				if (signUp.status !== 'complete')
+				if (origin === 'createAccount' && signUp.status !== 'complete')
 					await mutate(current, signUp.verifications.verifyEmailCode({ code: normalizedCode }));
 				const verified = requireResource(getSignUp(), id);
 				assertSignUpComplete(verified);
@@ -147,17 +195,35 @@ export function createClerkEmailCodeAuthController({
 		return run(async (current) => {
 			if (!attempt) throw new Error('Start the email verification again.');
 			if (attempt.mode !== 'createAccount') {
-				await mutate(
-					current,
-					requireResource(getSignIn(), attempt.id).emailCode.sendCode({
-						emailAddressId: attempt.emailAddressId
-					})
-				);
+				const signIn = getSignIn();
+				if (
+					signIn &&
+					signIn.id === attempt.id &&
+					signIn.status === 'needs_first_factor' &&
+					!attempt.transferReady &&
+					!isSignInTransferable(signIn)
+				) {
+					await mutate(
+						current,
+						signIn.emailCode.sendCode(
+							attempt.emailAddressId ? { emailAddressId: attempt.emailAddressId } : undefined
+						)
+					);
+					return;
+				}
+				await startAttempt(current, attempt.email, attempt.origin);
 			} else {
-				await mutate(
-					current,
-					requireResource(getSignUp(), attempt.id).verifications.sendEmailCode()
-				);
+				const signUp = getSignUp();
+				if (
+					attempt.origin === 'createAccount' &&
+					signUp &&
+					signUp.id === attempt.id &&
+					signUp.status !== 'complete'
+				) {
+					await mutate(current, signUp.verifications.sendEmailCode());
+					return;
+				}
+				await startAttempt(current, attempt.email, attempt.origin);
 			}
 		});
 	}
@@ -247,6 +313,14 @@ function assertSignUpComplete(signUp: SignUpFutureResource) {
 			`Clerk sign-up is not complete. Current status: ${signUp.status}. Missing required fields: ${describeClerkFields(signUp.missingFields)}.`
 		);
 	}
+}
+
+function isSignInTransferable(signIn: SignInFutureResource) {
+	return signIn.isTransferable || signIn.firstFactorVerification?.status === 'transferable';
+}
+
+function isTransferToSignUpError(error: unknown) {
+	return getClerkErrorCode(error) === 'sign_up_if_missing_transfer';
 }
 
 function isEmailCodeFactor(

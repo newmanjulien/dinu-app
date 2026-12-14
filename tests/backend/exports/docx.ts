@@ -34,8 +34,9 @@ export function textContent(node: XmlNode): string {
 		.map((child) => (typeof child === 'string' ? child : textContent(child)))
 		.join('');
 }
-export async function readDocx(blob: Blob) {
-	const entries = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+export async function readDocx(input: Blob | Uint8Array) {
+	const bytes = input instanceof Uint8Array ? input : new Uint8Array(await input.arrayBuffer());
+	const entries = unzipSync(bytes);
 	// Parse every XML part, including relationships and content types, to catch broken packages.
 	return Object.fromEntries(
 		Object.entries(entries)

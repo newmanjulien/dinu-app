@@ -2,12 +2,8 @@ import { isRepItem, sameSelection, type RepInstructionRecord } from '$lib/playbo
 import type { TemplateContent } from '../../templates/model';
 import { sameFrozenContentIdentity } from '$lib/document/source/content-wire';
 import { ReadAttempt, waitForRead } from '$lib/data/attempt';
-import {
-	hasCachedQueryError,
-	holdRetryFeedback,
-	logReadError,
-	waitForQueryEviction
-} from '$lib/data/convex-read-retry';
+import { holdRetryFeedback } from '$lib/data/state/eviction';
+import { LiveQuery } from '$lib/data/state/live-query.svelte';
 import { releaseStartupRouteReads } from '$lib/data/startup/route-reads';
 import {
 	sameSavedReadIdentity,
@@ -16,18 +12,15 @@ import {
 	type SavedReadIdentity,
 	type SavedStartupRead
 } from '$lib/data/startup/saved';
-import type { SessionEditor } from '$lib/workspace/state/viewer-session.svelte';
 import type { ConvexClient } from 'convex/browser';
-import type { FunctionReturnType } from 'convex/server';
-import { getContext, setContext, untrack } from 'svelte';
-import { SvelteMap } from 'svelte/reactivity';
+import { untrack } from 'svelte';
 import { api } from '../../../convex/_generated/api';
 import type { Id } from '../../../convex/_generated/dataModel';
 import type { DocumentSourceInput } from '$lib/document/runtime/source.svelte';
 import { concessionSelectionMap } from '../changes';
-import { DraftJournal, discoverContractDrafts, type DraftRecovery } from './draft-recovery.svelte';
-import { ContractPersistence } from './persistence.svelte';
-import { convexErrorMessage } from '$lib/data/convex-error';
+import type { DraftJournal, DraftRecovery, DraftStore } from './draft-store.svelte';
+import type { ContractPersistence } from './persistence.svelte';
+import { apiErrorMessage } from '$lib/data/convex-error';
 import {
 	olderContractState,
 	persistedContractMetadata,
@@ -36,22 +29,20 @@ import {
 	type LiveContractState,
 	type ReadyContract
 } from '../saved';
-import type { getContractSnapshotCache } from '../snapshot-cache';
-import { optimisticRemove, optimisticRename } from '../optimistic';
+import type { ContractSnapshotCache } from './contract-store.svelte';
 
-type LiveMetadata = LiveContractMetadata;
-type Metadata = LiveContractState;
+export type LiveMetadata = LiveContractMetadata;
+export type ContractMetadata = LiveContractState;
 export type RequestDelivery = LiveMetadata['requestDelivery'];
 
-const persistedMetadata = persistedContractMetadata;
-const cachedWorkBlock = (value: ReadyContract['contract']): Metadata['workBlock'] =>
+const cachedWorkBlock = (value: ReadyContract['contract']): ContractMetadata['workBlock'] =>
 	'workBlock' in value &&
 	(value.workBlock === 'association-required' || value.workBlock === 'deal-unavailable')
 		? value.workBlock
 		: null;
 
-type SnapshotCache = Pick<
-	ReturnType<typeof getContractSnapshotCache>,
+export type ContractCacheAccess = Pick<
+	ContractSnapshotCache,
 	| 'templateHint'
 	| 'loadFrozenVersion'
 	| 'acceptFrozenContent'
@@ -73,20 +64,39 @@ export type SaveNotice = {
 	message?: string;
 };
 
-type Options = {
-	userId: string;
-	membershipId: Id<'memberships'>;
-	companyId: Id<'companies'>;
-	startupContractId?: string;
-	startupContractRead?: (id: string) => SavedStartupRead | undefined;
-	client: Pick<ConvexClient, 'onUpdate' | 'mutation' | 'query'>;
-	cache: SnapshotCache;
-	registerEditor: (editor: SessionEditor) => () => void;
-};
+export interface ContractSessionOwner {
+	readonly accessAvailable: boolean;
+	readonly frozen: boolean;
+	readonly drafts: DraftStore;
+	readonly options: {
+		readonly userId: string;
+		readonly membershipId: Id<'memberships'>;
+		readonly companyId: Id<'companies'>;
+		readonly startupContractId?: string;
+		readonly startupContractRead?: (id: string) => SavedStartupRead | undefined;
+		readonly client: Pick<ConvexClient, 'onUpdate' | 'mutation' | 'query'>;
+		readonly cache: ContractCacheAccess;
+	};
+	isRemoving(id: string): boolean;
+	observeStartupState(id: string, live: LiveMetadata | null): void;
+	retireStartup(id: string): void;
+	startupContentCurrent(
+		identity: SavedReadIdentity,
+		state: ContractMetadata | null | undefined
+	): boolean;
+	retainMetadata(id: string): { read: ContractMetadataRead; release: () => void };
+	createPersistence(
+		session: ContractSession,
+		state: ContractMetadata,
+		recovery: DraftRecovery['draft'] | null
+	): ContractPersistence;
+	deleted(id: string): void;
+	releaseClean(session: ContractSession): void;
+}
 
 /** One compact live observation shared by Settings and the saved opening. No journal/content. */
-class ContractMetadataRead {
-	data = $state.raw<Metadata | null>();
+export class ContractMetadataRead {
+	data = $state.raw<ContractMetadata | null>();
 	buyerName = $state<string | null>(null);
 	requestDelivery = $state.raw<RequestDelivery>(null);
 	buyerLink = $state.raw<ContractBuyerLink | null>();
@@ -95,19 +105,19 @@ class ContractMetadataRead {
 	current = $state(false);
 	error = $state<string | null>(null);
 	rejected = $state(false);
-	private attempt?: ReadAttempt;
-	private unsubscribe?: () => void;
-	private refreshCurrent?: () => void;
+	private live?: LiveQuery<typeof api.contracts.contracts.state>;
 	private listeners = new Set<() => void>();
+
 	constructor(
 		readonly id: string,
-		private owner: ContractEditors
+		private owner: ContractSessionOwner
 	) {
 		const cached = owner.options.cache.peek(id)?.contract;
 		this.data = cached
 			? { ...cached, workBlock: cachedWorkBlock(cached), hubspot: cached.hubspot }
 			: undefined;
 	}
+
 	listen(listener: () => void) {
 		this.listeners.add(listener);
 		listener();
@@ -115,14 +125,16 @@ class ContractMetadataRead {
 			this.listeners.delete(listener);
 		};
 	}
+
 	private publish() {
 		for (const listener of [...this.listeners]) listener();
 	}
+
 	seed(live: LiveMetadata | null) {
 		// Optimistic deletion hides rows immediately, but cannot discard an unsaved journal.
 		if (live === null && this.owner.isRemoving(this.id)) return;
-		const data = live ? persistedMetadata(live) : null;
-		if (data && (data.companyId !== this.owner.options.companyId || data._id !== this.id)) {
+		const data = live ? persistedContractMetadata(live) : null;
+		if (data && (data.companyId !== this.owner.options.companyId || data.id !== this.id)) {
 			this.reject();
 			return;
 		}
@@ -139,82 +151,51 @@ class ContractMetadataRead {
 		else this.owner.deleted(this.id);
 		this.publish();
 	}
+
 	start() {
-		if (this.attempt || !this.owner.accessAvailable) return;
-		const attempt = (this.attempt = new ReadAttempt(15_000));
+		if (this.live || !this.owner.accessAvailable) return;
 		this.error = null;
 		this.rejected = false;
-		const owns = () => this.attempt === attempt && !attempt.signal.aborted;
-		attempt.signal.addEventListener(
-			'abort',
-			() => {
-				if (this.attempt !== attempt) return;
-				this.unsubscribe?.();
-				this.unsubscribe = undefined;
-				this.refreshCurrent = undefined;
-				this.attempt = undefined;
-				this.current = false;
-				this.owner.retireStartup(this.id);
-				this.error = 'We couldn’t check this contract. Try again.';
-				this.publish();
-			},
-			{ once: true }
-		);
-		const accept = (live: LiveMetadata | null) => {
-			if (!owns()) return;
-			attempt.complete();
-			this.owner.observeStartupState(this.id, live);
-			this.seed(live);
-		};
-		const args = { id: this.id as Id<'contracts'> };
-		const subscribe = () => {
-			if (!owns()) return;
-			const unsubscribe = this.owner.options.client.onUpdate(
-				api.contracts.contracts.state,
-				args,
-				accept,
-				(cause) => {
-					logReadError('Contract metadata query failed.', cause);
-					if (owns()) this.reject();
-				}
-			);
-			if (owns()) {
-				this.unsubscribe = unsubscribe;
-				this.refreshCurrent = () => {
-					try {
-						const live = unsubscribe.getCurrentValue();
-						if (live === undefined) return;
-						this.owner.observeStartupState(this.id, live);
-						if (live === null && this.current && this.data === null) return;
-						if (
-							live &&
-							this.current &&
-							this.data &&
-							live.metadataRevision <= this.data.metadataRevision
-						)
-							return;
-						accept(live);
-					} catch {
-						// An optional read failure must not turn a committed rename into an error.
+		const query: LiveQuery<typeof api.contracts.contracts.state> = new LiveQuery(
+			this.owner.options.client,
+			api.contracts.contracts.state,
+			{
+				evictOnStart: true,
+				isCurrent: (): boolean => this.live === query,
+				onValue: (live) => {
+					this.owner.observeStartupState(this.id, live);
+					this.seed(live);
+				},
+				onFailure: (_cause, rejected) => {
+					if (rejected) {
+						this.reject();
+					} else {
+						this.stop();
+						this.error = 'We couldn’t check this contract. Try again.';
+						this.publish();
 					}
-				};
-				this.refreshCurrent();
-			} else unsubscribe();
-		};
-		if (hasCachedQueryError(this.owner.options.client, api.contracts.contracts.state, args)) {
-			void waitForQueryEviction(
-				this.owner.options.client,
-				api.contracts.contracts.state,
-				args,
-				attempt.signal
-			).then(subscribe);
-		} else {
-			subscribe();
+				}
+			}
+		);
+		this.live = query;
+		query.start({ contractId: this.id as Id<'contracts'> });
+	}
+
+	confirmCurrent() {
+		if (!this.live) return;
+		try {
+			const live = this.live.getCurrentValue();
+			if (live === undefined) return;
+			this.owner.observeStartupState(this.id, live);
+			if (live === null && this.current && this.data === null) return;
+			if (live && this.current && this.data && live.metadataRevision <= this.data.metadataRevision)
+				return;
+			this.seed(live);
+		} catch {
+			// An optional read failure must not turn a committed rename into an error.
 		}
 	}
-	confirmCurrent() {
-		this.refreshCurrent?.();
-	}
+
 	reject() {
 		if (this.rejected) return;
 		this.stop();
@@ -229,32 +210,32 @@ class ContractMetadataRead {
 		this.owner.options.cache.invalidate(this.id);
 		this.publish();
 	}
+
 	stop() {
 		this.owner.retireStartup(this.id);
-		const attempt = this.attempt;
-		this.attempt = undefined;
-		this.unsubscribe?.();
-		this.unsubscribe = undefined;
-		this.refreshCurrent = undefined;
-		attempt?.abort();
+		const query = this.live;
+		this.live = undefined;
+		query?.dispose();
 		this.current = false;
 	}
+
 	retry = () => {
 		releaseStartupRouteReads();
 		this.stop();
 		this.start();
 		this.publish();
 	};
+
 	destroy() {
 		this.stop();
 		this.listeners.clear();
 	}
 }
 
-/** One contract editor and draft backup survive route changes within this member session. */
-export class ContractEditor {
+/** One contract editor session and draft backup surviving route changes within a member session. */
+export class ContractSession {
 	readonly journal: DraftJournal;
-	metadata = $state.raw<Metadata | null>();
+	metadata = $state.raw<ContractMetadata | null>();
 	buyerName = $state<string | null>(null);
 	requestDelivery = $state.raw<RequestDelivery>(null);
 	buyerLink = $state.raw<ContractBuyerLink | null>();
@@ -291,85 +272,6 @@ export class ContractEditor {
 	private startup?: SavedStartupAssist;
 	private settledStartup?: { startup: SavedStartupAssist; result: SavedStartupContent };
 	private startupReadable = false;
-	withdrawStartupContent() {
-		this.startup = undefined;
-		this.settledStartup = undefined;
-		if (!this.startupReadable) return;
-		this.owner.options.cache.invalidate(this.id);
-		this.retireView();
-		this.fail('We couldn’t check this contract’s content. Try again.');
-	}
-	supplyStartup(startup: SavedStartupAssist) {
-		if (
-			startup.bootstrap.state._id === this.id &&
-			startup.current() &&
-			!this.isDeleted &&
-			!this.startup
-		) {
-			this.startup = startup;
-			void startup.content.then(
-				(result) => {
-					if (this.startup === startup && result) this.settledStartup = { startup, result };
-				},
-				() => {}
-			);
-		}
-	}
-
-	get readable() {
-		return this.snapshot && this.readableContract
-			? {
-					id: this.id,
-					status: 'ready' as const,
-					snapshot: this.snapshot,
-					contract: this.readableContract
-				}
-			: undefined;
-	}
-	get currentReady() {
-		return this.validated && !this.error && Boolean(this.persistence && this.metadata);
-	}
-	private acceptReadable(data: ReadyContract) {
-		if (data.id !== this.id || data.contract.companyId !== this.owner.options.companyId) return;
-		if (this.readableContract && olderContractState(data.contract, this.readableContract)) return;
-		const lease = this.owner.options.cache.retainFrozenVersion(
-			data.contract.templateVersionId,
-			data.contract.companyId,
-			data.snapshot
-		);
-		const previous = this.releaseImmutable;
-		this.releaseImmutable = lease.release;
-		this.snapshot = lease.definition.content;
-		this.readableContract = data.contract;
-		previous?.();
-	}
-	private restoreReadable() {
-		const cached = this.owner.options.cache.peek(this.id);
-		if (cached) this.acceptReadable(cached);
-		if (!this.restoration) {
-			const attempt = new ReadAttempt(15_000);
-			this.viewAttempt = attempt;
-			this.restoration = this.owner.options.cache
-				.restore(this.id, attempt.signal)
-				.then((data) => {
-					if (
-						data &&
-						this.alive &&
-						this.viewAttempt === attempt &&
-						!attempt.signal.aborted &&
-						!this.removed &&
-						this.attachments
-					)
-						this.acceptReadable(data);
-					return data;
-				})
-				.catch(() => undefined)
-				.finally(() => {
-					attempt.complete();
-				});
-		}
-		return this.restoration;
-	}
 
 	private view!: {
 		renderChoices: Record<string, string>;
@@ -378,26 +280,13 @@ export class ContractEditor {
 		definitionsReady: boolean;
 	};
 	private retireView!: () => void;
-	get items() {
-		return this.view.items;
-	}
-	get renderChoices() {
-		return this.view.renderChoices;
-	}
-	get documentInput() {
-		return this.view.input;
-	}
-	get definitionsReady() {
-		return this.view.definitionsReady;
-	}
 
 	constructor(
 		readonly id: string,
-		private owner: ContractEditors,
+		private owner: ContractSessionOwner,
 		recovery?: DraftRecovery
 	) {
-		this.journal =
-			recovery?.journal ?? new DraftJournal(owner.options.userId, id, owner.options.membershipId);
+		this.journal = recovery?.journal ?? owner.drafts.journal(id);
 		this.recovery = recovery?.draft ?? this.journal.read();
 		this.recovered = Boolean(this.recovery);
 		this.releaseEffects = $effect.root(() => {
@@ -439,6 +328,7 @@ export class ContractEditor {
 			this.retireView = () => {
 				this.startupReadable = false;
 				this.startup = undefined;
+				this.settledStartup = undefined;
 				this.snapshot = undefined;
 				this.releaseImmutable?.();
 				this.releaseImmutable = undefined;
@@ -485,20 +375,112 @@ export class ContractEditor {
 		});
 	}
 
-	attach() {
-		return untrack(() => {
-			const token = Symbol('contract-view');
-			this.attached.add(token);
-			this.attachments = this.attached.size;
-			const cached = this.owner.options.cache.peek(this.id);
-			if (cached) this.acceptReadable(cached);
-			return () => {
-				untrack(() => {
-					if (this.attached.delete(token)) this.attachments = this.attached.size;
-				});
-			};
-		});
+	withdrawStartupContent() {
+		this.startup = undefined;
+		this.settledStartup = undefined;
+		if (!this.startupReadable) return;
+		this.owner.options.cache.invalidate(this.id);
+		this.retireView();
+		this.fail('We couldn’t check this contract’s content. Try again.');
 	}
+
+	supplyStartup(startup: SavedStartupAssist) {
+		if (
+			startup.bootstrap.state.id === this.id &&
+			startup.current() &&
+			!this.isDeleted &&
+			!this.startup
+		) {
+			this.startup = startup;
+			void startup.content.then(
+				(result) => {
+					if (this.startup === startup && result) this.settledStartup = { startup, result };
+				},
+				() => {}
+			);
+		}
+	}
+
+	get readable() {
+		return this.snapshot && this.readableContract
+			? {
+					id: this.id,
+					status: 'ready' as const,
+					snapshot: this.snapshot,
+					contract: this.readableContract
+				}
+			: undefined;
+	}
+	get currentReady() {
+		return this.validated && !this.error && Boolean(this.persistence && this.metadata);
+	}
+	get items() {
+		return this.view.items;
+	}
+	get renderChoices() {
+		return this.view.renderChoices;
+	}
+	get documentInput() {
+		return this.view.input;
+	}
+	get definitionsReady() {
+		return this.view.definitionsReady;
+	}
+
+	private acceptReadable(data: ReadyContract) {
+		if (data.id !== this.id || data.contract.companyId !== this.owner.options.companyId) return;
+		if (this.readableContract && olderContractState(data.contract, this.readableContract)) return;
+		const lease = this.owner.options.cache.retainFrozenVersion(
+			data.contract.templateVersionId,
+			data.contract.companyId,
+			data.snapshot
+		);
+		const previous = this.releaseImmutable;
+		this.releaseImmutable = lease.release;
+		this.snapshot = lease.definition.content;
+		this.readableContract = data.contract;
+		previous?.();
+	}
+
+	private restoreReadable() {
+		const cached = this.owner.options.cache.peek(this.id);
+		if (cached) this.acceptReadable(cached);
+		if (!this.restoration) {
+			const attempt = new ReadAttempt(15_000);
+			this.viewAttempt = attempt;
+			this.restoration = this.owner.options.cache
+				.restore(this.id, attempt.signal)
+				.then((data) => {
+					if (
+						data &&
+						this.alive &&
+						this.viewAttempt === attempt &&
+						!attempt.signal.aborted &&
+						!this.removed &&
+						this.attachments
+					)
+						this.acceptReadable(data);
+					return data;
+				})
+				.catch(() => undefined)
+				.finally(() => {
+					attempt.complete();
+				});
+		}
+		return this.restoration;
+	}
+
+	attach() {
+		const token = Symbol('contract-view');
+		this.attached.add(token);
+		this.attachments = this.attached.size;
+		const cached = this.owner.options.cache.peek(this.id);
+		if (cached) this.acceptReadable(cached);
+		return () => {
+			if (this.attached.delete(token)) this.attachments = this.attached.size;
+		};
+	}
+
 	get pending() {
 		return !this.isDeleted && (this.recovered || Boolean(this.persistence?.pending));
 	}
@@ -512,18 +494,14 @@ export class ContractEditor {
 		return this.linkReservations > 0;
 	}
 	holdForLink() {
-		return untrack(() => {
-			this.linkReservations++;
-			let released = false;
-			return () => {
-				untrack(() => {
-					if (released) return;
-					released = true;
-					this.linkReservations--;
-					this.retain();
-				});
-			};
-		});
+		this.linkReservations++;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.linkReservations--;
+			this.retain();
+		};
 	}
 	get inFlight() {
 		return Boolean(this.persistence?.inFlight);
@@ -554,9 +532,11 @@ export class ContractEditor {
 			message: this.error ?? this.persistence?.error ?? this.persistence?.blockedReason ?? undefined
 		};
 	}
+
 	private current(attempt: ReadAttempt) {
 		return this.alive && this.attempt === attempt && !attempt.signal.aborted;
 	}
+
 	private stopReads() {
 		const attempt = this.attempt;
 		this.attempt = undefined;
@@ -567,8 +547,10 @@ export class ContractEditor {
 		this.viewAttempt = undefined;
 		this.validated = false;
 	}
+
 	interrupt() {
 		this.startup = undefined;
+		this.settledStartup = undefined;
 		this.cancelFlush();
 		this.persistence?.pause();
 		this.persistence?.restartTransport();
@@ -578,6 +560,7 @@ export class ContractEditor {
 		this.initializing = false;
 		this.metadata = undefined;
 	}
+
 	initialize(): Promise<boolean> {
 		if (!this.alive || !this.owner.accessAvailable || this.deleting) return Promise.resolve(false);
 		if (this.isDeleted) return Promise.resolve(true);
@@ -605,6 +588,7 @@ export class ContractEditor {
 		this.work = work;
 		return work;
 	}
+
 	private loadView(): Promise<boolean> {
 		const metadata = this.metadata!;
 		this.viewError = null;
@@ -633,7 +617,7 @@ export class ContractEditor {
 			})
 			.catch((error) => {
 				if (this.alive && this.viewAttempt === attempt)
-					this.viewError = convexErrorMessage(
+					this.viewError = apiErrorMessage(
 						error,
 						'We couldn’t load this contract. Your changes are still available.'
 					);
@@ -649,11 +633,12 @@ export class ContractEditor {
 		this.work = work;
 		return work;
 	}
+
 	private async load(attempt: ReadAttempt): Promise<boolean> {
 		try {
-			let first!: (state: Metadata | null) => void;
+			let first!: (state: ContractMetadata | null) => void;
 			let failed!: (error: unknown) => void;
-			const firstState = new Promise<Metadata | null>((resolve, reject) => {
+			const firstState = new Promise<ContractMetadata | null>((resolve, reject) => {
 				first = resolve;
 				failed = reject;
 			});
@@ -699,7 +684,7 @@ export class ContractEditor {
 						this.resume();
 					} catch (error) {
 						this.fail(
-							convexErrorMessage(
+							apiErrorMessage(
 								error,
 								'We couldn’t recover this contract. Your changes are still stored in this browser.'
 							)
@@ -805,7 +790,6 @@ export class ContractEditor {
 					: liveSnapshot.then((snapshot) => ({ snapshot, startup: undefined })),
 				attempt.signal
 			);
-			// Recheck after the await: a newer live state or an outgoing opening wins immediately.
 			const snapshot =
 				acquired.startup &&
 				(!acquired.startup.current() ||
@@ -846,7 +830,7 @@ export class ContractEditor {
 		} catch (error) {
 			if (this.attempt === attempt && this.alive)
 				this.fail(
-					convexErrorMessage(
+					apiErrorMessage(
 						error,
 						'We couldn’t load this contract. Your changes are still available.'
 					)
@@ -857,7 +841,7 @@ export class ContractEditor {
 		}
 	}
 
-	private adoptState(state: Metadata) {
+	private adoptState(state: ContractMetadata) {
 		if (!this.persistence) {
 			this.persistence = this.owner.createPersistence(this, state, this.recovery);
 			this.recovery = null;
@@ -865,13 +849,15 @@ export class ContractEditor {
 		this.persistence.freeze(this.owner.frozen);
 		this.persistence.acceptLive(state);
 	}
-	private validMetadata(state: Metadata) {
+
+	private validMetadata(state: ContractMetadata) {
 		return (
 			state.companyId === this.owner.options.companyId &&
-			state._id === this.id &&
+			state.id === this.id &&
 			(!this.version || state.templateVersionId === this.version)
 		);
 	}
+
 	private fail(message: string) {
 		this.cancelFlush();
 		this.error = message;
@@ -880,6 +866,7 @@ export class ContractEditor {
 		this.work = undefined;
 		this.initializing = false;
 	}
+
 	resume() {
 		if (
 			this.owner.accessAvailable &&
@@ -890,6 +877,7 @@ export class ContractEditor {
 		)
 			this.persistence?.resume();
 	}
+
 	retry() {
 		if (this.retrying) return;
 		this.startup = undefined;
@@ -913,6 +901,7 @@ export class ContractEditor {
 			});
 		});
 	}
+
 	async savePending() {
 		this.flushing++;
 		const signal = this.flushLifetime.signal;
@@ -931,10 +920,12 @@ export class ContractEditor {
 			this.flushing--;
 		}
 	}
+
 	private cancelFlush() {
 		this.flushLifetime.abort();
 		this.flushLifetime = new AbortController();
 	}
+
 	discard() {
 		this.cancelFlush();
 		this.recovered = false;
@@ -944,6 +935,7 @@ export class ContractEditor {
 		if (this.metadata) this.adoptState(this.metadata);
 		this.error = null;
 	}
+
 	deleted() {
 		if (this.removed) return;
 		this.removed = true;
@@ -962,6 +954,7 @@ export class ContractEditor {
 		this.error = null;
 		this.stopReads();
 	}
+
 	private retain() {
 		if (!this.alive) return;
 		if (this.attached.size) return;
@@ -985,6 +978,7 @@ export class ContractEditor {
 			return;
 		}
 	}
+
 	destroy() {
 		this.alive = false;
 		this.cancelRetryHold?.();
@@ -998,433 +992,3 @@ export class ContractEditor {
 		this.persistence?.destroy();
 	}
 }
-
-/** Membership-owned aggregate. Recovery is counted before it is registered with account exit. */
-export class ContractEditors {
-	private metadataReads = new Map<string, { read: ContractMetadataRead; refs: number }>();
-	private startupObserved = false;
-	private startupRetired = false;
-	observeStartupState(id: string, live: LiveMetadata | null) {
-		if (id !== this.options.startupContractId) return;
-		this.startupObserved = true;
-		if (live === null) this.retireStartup(id);
-	}
-	retireStartup(id: string) {
-		if (id === this.options.startupContractId) this.startupRetired = true;
-	}
-	withdrawStartupContent(id: string) {
-		untrack(() => {
-			this.retireStartup(id);
-			this.byId.get(id)?.withdrawStartupContent();
-		});
-	}
-	startupContentCurrent(identity: SavedReadIdentity, state: Metadata | null | undefined) {
-		const read = this.metadataReads.get(identity.contractId)?.read;
-		const registered = this.options.startupContractRead?.(identity.contractId);
-		return Boolean(
-			!this.startupRetired &&
-			!registered?.withdrawn &&
-			(!registered || registered.state?.templateVersionId === identity.templateVersionId) &&
-			this.accessAvailable &&
-			identity.contractId === this.options.startupContractId &&
-			identity.membershipId === this.options.membershipId &&
-			identity.companyId === this.options.companyId &&
-			read?.current &&
-			!read.error &&
-			!read.rejected &&
-			state &&
-			state._id === identity.contractId &&
-			state.companyId === identity.companyId &&
-			state.templateVersionId === identity.templateVersionId
-		);
-	}
-	seedAuthoritative(live: LiveMetadata) {
-		untrack(() => {
-			if (
-				!this.accessAvailable ||
-				live.companyId !== this.options.companyId ||
-				live._id !== this.options.startupContractId ||
-				this.startupObserved ||
-				this.options.startupContractRead?.(live._id) ||
-				this.startupRetired ||
-				this.byId.get(live._id)?.isDeleted
-			)
-				return;
-			let entry = this.metadataReads.get(live._id);
-			if (!entry) {
-				entry = { read: new ContractMetadataRead(live._id, this), refs: 0 };
-				this.metadataReads.set(live._id, entry);
-			}
-			if (
-				entry.read.error ||
-				entry.read.rejected ||
-				(entry.read.data && olderContractState(live, entry.read.data))
-			)
-				return;
-			entry.read.seed(live);
-		});
-	}
-	retainMetadata(id: string) {
-		return untrack(() => {
-			let entry = this.metadataReads.get(id);
-			if (!entry) {
-				entry = { read: new ContractMetadataRead(id, this), refs: 0 };
-				this.metadataReads.set(id, entry);
-			}
-			this.metadataReads.delete(id);
-			this.metadataReads.set(id, entry);
-			entry.refs++;
-			entry.read.start();
-			let released = false;
-			return {
-				read: entry.read,
-				release: () => {
-					untrack(() => {
-						if (released) return;
-						released = true;
-						entry.refs--;
-						this.trimMetadata();
-					});
-				}
-			};
-		});
-	}
-	private trimMetadata() {
-		const unpinned = [...this.metadataReads].filter(([, entry]) => entry.refs === 0);
-		for (const [id, entry] of unpinned.slice(0, Math.max(0, unpinned.length - 4))) {
-			entry.read.destroy();
-			this.metadataReads.delete(id);
-		}
-	}
-	rejectMetadata(id: string) {
-		untrack(() => {
-			this.retireStartup(id);
-			const entry = this.metadataReads.get(id);
-			if (entry) entry.read.reject();
-			else this.options.cache.invalidate(id);
-		});
-	}
-	private byId = new SvelteMap<string, ContractEditor>();
-	entries = $derived([...this.byId.values()]);
-	accessAvailable = $state(false);
-	frozen = $state(false);
-	private queue = new Set<ContractEditor>();
-	private recovering = new Set<ContractEditor>();
-	private unregister: (() => void) | undefined;
-	private alive = true;
-	private generation: number | undefined;
-	private started = false;
-	private available = false;
-	private accountReady = false;
-	constructor(readonly options: Options) {}
-	start() {
-		if (this.started || !this.alive) return;
-		this.started = true;
-		for (const recovery of discoverContractDrafts(this.options.userId, this.options.membershipId))
-			this.queue.add(this.reserve(recovery.id, recovery));
-		const owner = this;
-		this.unregister = this.options.registerEditor({
-			get pending() {
-				return owner.pending;
-			},
-			prepareToLeave: () => this.savePending(),
-			retry: () => this.retry(),
-			suspend: () => {
-				this.accountReady = false;
-				this.updateReadiness();
-			},
-			resume: () => {
-				this.accountReady = true;
-				this.updateReadiness();
-			},
-			freeze: (frozen) => {
-				this.frozen = frozen;
-				for (const entry of this.entries) entry.persistence?.freeze(frozen);
-			},
-			discard: () => {
-				for (const entry of [...this.entries]) entry.discard();
-			},
-			restartTransport: () => {
-				this.interrupt();
-				this.resume();
-			}
-		});
-		this.pump();
-	}
-	configure(available: boolean, frozen: boolean, generation: number) {
-		untrack(() => {
-			const replaced = this.generation !== undefined && this.generation !== generation;
-			this.generation = generation;
-			this.frozen = frozen;
-			this.available = available;
-			if (replaced) this.interrupt();
-			this.updateReadiness();
-			if (replaced && this.accessAvailable) this.resume();
-			for (const entry of this.entries) entry.persistence?.freeze(frozen);
-		});
-	}
-	private reserve(id: string, recovery?: DraftRecovery) {
-		let entry = this.byId.get(id);
-		if (!entry) {
-			entry = new ContractEditor(id, this, recovery);
-			this.byId.set(id, entry);
-		}
-		return entry;
-	}
-	createPersistence(
-		editor: ContractEditor,
-		state: Metadata,
-		recovery: DraftRecovery['draft'] | null
-	): ContractPersistence {
-		const journal = editor.journal;
-		const retained = recovery ?? journal.read();
-		return new ContractPersistence(
-			editor.id as Id<'contracts'>,
-			state,
-			(request) =>
-				this.options.client.mutation(api.contracts.contracts.save, {
-					membershipId: this.options.membershipId,
-					id: request.id as Id<'contracts'>,
-					operationId: request.operationId,
-					expectedStateRevision: request.expectedStateRevision,
-					selections: request.selections as Record<Id<'playbookItems'>, string>
-				}),
-			(draft) => journal.write(draft),
-			retained
-		);
-	}
-	acquire(id: string) {
-		return untrack(() => {
-			const editor = this.reserve(id);
-			const handoff = editor.attachments > 0;
-			const release = editor.attach();
-			this.queue.delete(editor);
-			if (this.accessAvailable && !(handoff && (editor.error || editor.viewError)))
-				void editor.initialize();
-			return { editor, release };
-		});
-	}
-	/** Inspect local intent without starting template or viewer acquisition. */
-	reserveForLink(id: string) {
-		const { editor, release } = untrack(() => {
-			const editor = this.reserve(id);
-			return { editor, release: editor.holdForLink() };
-		});
-		const owner = this;
-		return {
-			editor,
-			release,
-			get needsSave() {
-				return Boolean(
-					!owner.alive ||
-					!owner.accessAvailable ||
-					editor.isDeleted ||
-					editor.deleting ||
-					editor.pending ||
-					editor.inFlight ||
-					editor.heldForFlush ||
-					editor.error ||
-					editor.persistence?.error
-				);
-			},
-			/** Confirmed save state can be newer than the editor's live metadata. */
-			get currentState() {
-				if (this.needsSave || !editor.currentReady || !editor.persistence) return;
-				const { concessions, stateRevision } = editor.persistence.confirmed;
-				return {
-					concessions,
-					stateRevision,
-					workBlock: editor.persistence.workBlock,
-					buyerLink: editor.buyerLink ?? null
-				};
-			}
-		};
-	}
-	get pending() {
-		return this.entries.some((entry) => !entry.isDeleted && (entry.pending || entry.inFlight));
-	}
-	notices = $derived.by((): readonly SaveNotice[] => {
-		return this.entries.flatMap((entry) => {
-			const notice = entry.notice;
-			return notice ? [notice] : [];
-		});
-	});
-	releaseClean(editor: ContractEditor) {
-		if (
-			this.byId.get(editor.id) !== editor ||
-			editor.attachments ||
-			editor.pending ||
-			editor.inFlight ||
-			editor.heldForFlush ||
-			editor.heldForLink ||
-			editor.deleting
-		)
-			return;
-		this.byId.delete(editor.id);
-		this.queue.delete(editor);
-		editor.destroy();
-	}
-	private pump() {
-		if (!this.started || !this.accessAvailable || !this.alive) return;
-		for (const entry of this.queue) {
-			if (this.recovering.size >= 2) break;
-			this.queue.delete(entry);
-			this.recovering.add(entry);
-			void entry.initialize().finally(() => {
-				this.recovering.delete(entry);
-				this.pump();
-			});
-		}
-	}
-	private resume() {
-		if (!this.accessAvailable || !this.alive) return;
-		for (const { read } of this.metadataReads.values()) read.start();
-		for (const entry of this.entries) {
-			if (entry.attachments) void entry.initialize();
-			else if (
-				entry.pending &&
-				!entry.error &&
-				!entry.persistence?.error &&
-				!entry.persistence?.conflict
-			)
-				this.queue.add(entry);
-			entry.resume();
-		}
-		this.pump();
-	}
-	private updateReadiness() {
-		if (!this.alive || !this.available || !this.accountReady) {
-			if (!this.accessAvailable) return;
-			this.accessAvailable = false;
-			this.interrupt();
-		} else {
-			if (this.accessAvailable) return;
-			this.accessAvailable = true;
-			this.resume();
-		}
-	}
-	private interrupt() {
-		for (const { read } of this.metadataReads.values()) read.stop();
-		for (const entry of this.entries) entry.interrupt();
-	}
-	retry(id?: string) {
-		untrack(() => {
-			for (const entry of this.entries) {
-				if (id && entry.id !== id) continue;
-				if (entry.attachments) entry.retry();
-				else if (entry.pending || entry.error) {
-					entry.error = null;
-					this.queue.add(entry);
-				}
-			}
-			this.pump();
-		});
-	}
-	async savePending() {
-		if (!this.accessAvailable || !this.alive) return !this.pending;
-		this.pump();
-		while (this.pending) {
-			if (!this.accessAvailable || !this.alive) return false;
-			const saving = this.entries.filter(
-				(entry) => !entry.isDeleted && (entry.pending || entry.inFlight)
-			);
-			const active = saving.filter((entry) => !this.queue.has(entry));
-			if (!active.length) return false;
-			const results = await Promise.all(active.map((entry) => entry.savePending()));
-			if (!this.alive || results.some((saved, index) => !saved && !active[index].isDeleted))
-				return false;
-			this.pump();
-		}
-		return this.alive;
-	}
-	deleted(id: string) {
-		this.retireStartup(id);
-		this.options.cache.remove(id);
-		const observed = this.metadataReads.get(id);
-		// Deliver authoritative absence to every subscriber before retiring the read.
-		queueMicrotask(() => {
-			if (observed && this.metadataReads.get(id) === observed) {
-				observed.read.destroy();
-				this.metadataReads.delete(id);
-			}
-		});
-	}
-	isRemoving(id: string) {
-		return this.byId.get(id)?.deleting === true;
-	}
-	async remove(id: Id<'contracts'>) {
-		const entry = this.reserve(id);
-		entry.deleting = true;
-		entry.interrupt();
-		const generation = this.generation;
-		try {
-			await this.options.client.mutation(
-				api.contracts.contracts.remove,
-				{
-					membershipId: this.options.membershipId,
-					id
-				},
-				{ optimisticUpdate: optimisticRemove }
-			);
-			if (!this.alive || generation !== this.generation)
-				throw new Error('Your connection changed. Check the contract before trying again.');
-			entry.deleted();
-		} catch (error) {
-			if (this.alive && this.byId.get(id) === entry) {
-				entry.deleting = false;
-				entry.retry();
-			}
-			throw error;
-		} finally {
-			if (this.alive) {
-				entry.deleting = false;
-				this.releaseClean(entry);
-			}
-		}
-	}
-	async rename(id: Id<'contracts'>, name: string) {
-		const generation = this.generation;
-		if (!this.alive || !this.accessAvailable)
-			throw new Error('Your connection changed. Try again.');
-		const observed = this.metadataReads.get(id)?.read;
-		const current = observed?.current ? observed.data : null;
-		if (!observed || !current) throw new Error('This contract is unavailable for editing.');
-		// Keep the settings observer alive if its route closes before the mutation settles.
-		const { release } = this.retainMetadata(id);
-		try {
-			if (current.title === name.trim()) return;
-			await this.options.client.mutation(
-				api.contracts.contracts.rename,
-				{
-					membershipId: this.options.membershipId,
-					id,
-					title: name
-				},
-				{ optimisticUpdate: optimisticRename }
-			);
-			if (!this.alive || !this.accessAvailable || generation !== this.generation)
-				throw new Error('Your connection changed. Check the name before trying again.');
-			// Adopt a committed update already present in the SDK cache.
-			observed.confirmCurrent();
-		} finally {
-			release();
-		}
-	}
-	destroy() {
-		untrack(() => {
-			this.alive = false;
-			this.accessAvailable = false;
-			this.unregister?.();
-			for (const entry of this.entries) entry.destroy();
-			for (const { read } of this.metadataReads.values()) read.destroy();
-			this.metadataReads.clear();
-			this.byId.clear();
-			this.queue.clear();
-			this.recovering.clear();
-		});
-	}
-}
-
-const key = Symbol('contract-editors');
-export const setContractEditors = (editors: ContractEditors) => setContext(key, editors);
-export const getContractEditors = () => getContext<ContractEditors>(key);

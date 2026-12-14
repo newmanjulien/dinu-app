@@ -186,7 +186,7 @@ export async function claim(f: Fixture) {
 export function application(f: Fixture, operationId = 'apply', expectedStateRevision = 0) {
 	return {
 		membershipId: f.owner.membershipId,
-		id: f.id,
+		contractId: f.id,
 		selections: { [f.itemId]: 'preferred' } as Record<Id<'playbookItems'>, string>,
 		expectedStateRevision,
 		operationId: fixtureOperationId(operationId)
@@ -225,7 +225,7 @@ export async function readyExport(
 	).join('');
 	await f.t.mutation(internal.exports.contracts.commit, {
 		membershipId: f.owner.membershipId,
-		id: f.id,
+		contractId: f.id,
 		operationId: fixtureOperationId(operationId),
 		fileId,
 		sha256: hash,
@@ -276,7 +276,7 @@ export function relink(f: Fixture) {
 
 export async function playbookState(f: Fixture) {
 	const state = await f.t.query(api.contracts.contracts.state, {
-		id: f.id
+		contractId: f.id
 	});
 	if (!state) throw new Error('Fixture contract is missing');
 	return state;
@@ -288,7 +288,7 @@ export async function decision(f: Fixture, action: 'approve' | 'decline', operat
 	if (!entry) throw new Error('Fixture concession is missing');
 	return {
 		membershipId: f.owner.membershipId,
-		id: f.id,
+		contractId: f.id,
 		itemId: f.itemId,
 		expectedOptionId: entry.optionId,
 		expectedStateRevision: state.stateRevision,

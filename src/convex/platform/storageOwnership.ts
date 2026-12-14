@@ -1,4 +1,5 @@
-import { ConvexError, v } from 'convex/values';
+import { apiError } from './lib/apiErrors';
+import { v } from 'convex/values';
 import { internalMutation } from '../_generated/server';
 import { internal } from '../_generated/api';
 import { availableCompany, liveProfile } from '../accounts/lib/auth';
@@ -13,7 +14,7 @@ export const register = internalMutation({
 				? await availableCompany(ctx, owner.companyId)
 				: await liveProfile(ctx, owner.profileId);
 		if (!live || !(await ctx.db.system.get('_storage', fileId)))
-			throw new ConvexError('This upload is unavailable.');
+			throw apiError('UNAVAILABLE', 'This upload is unavailable.');
 		const existing = await ctx.db
 			.query('pendingUploads')
 			.withIndex('by_fileId', (q) => q.eq('fileId', fileId))

@@ -1,29 +1,51 @@
+import { contractName } from '$lib/contracts/filename';
 import { downloadWord } from '$lib/document/export/download';
-import { ReadAttempt, waitForRead } from '$lib/data/attempt';
-import { convexSiteUrl } from '$lib/data/convex-site';
+import type { SourceBlock } from '$lib/document/source/source-model';
+import { toAppliedOverlayItems } from '$lib/playbook/document-overlay';
+import type { ConcessionSelection } from '$lib/playbook/model';
 
-const DOWNLOAD_ACQUISITION_TIMEOUT_MS = 60_000;
+type AppliedOverlay = Parameters<typeof toAppliedOverlayItems>[0][number];
+type WordExporter = {
+	composeExport: typeof import('$lib/document/export/content').composeExport;
+	generateWord: typeof import('$lib/document/export/word').generateWord;
+};
+
+const loadWordExporter = async (): Promise<WordExporter> => {
+	const [{ composeExport }, { generateWord }] = await Promise.all([
+		import('$lib/document/export/content'),
+		import('$lib/document/export/word')
+	]);
+	return { composeExport, generateWord };
+};
+
+export type DownloadDocument = {
+	readonly displayIdentity: string;
+	readonly title: string;
+	readonly blocks: readonly SourceBlock[];
+	readonly appliedOverlays: readonly AppliedOverlay[];
+	readonly concessions: ConcessionSelection;
+};
 
 type DownloadState = {
 	readonly allowed: boolean;
 	readonly foreground: boolean;
 	readonly connected: boolean;
-	readonly displayed?: { displayIdentity: string };
+	readonly displayed?: DownloadDocument;
 };
 
-/** The server download belongs to the attached route, independently of its viewer. */
+/** Local Word export belongs to the attached route, independently of its viewer. */
 export class BuyerDownload {
 	error = $state<string | null>(null);
-	private request = $state.raw<ReadAttempt>();
+	private pending = $state.raw<symbol>();
 	private alive = true;
 
 	constructor(
-		private token: string,
-		private state: DownloadState
+		private state: DownloadState,
+		private loadExporter: () => Promise<WordExporter> = loadWordExporter
 	) {}
 
 	get reason() {
-		return this.request
+		return this.pending
 			? 'Preparing Word document…'
 			: !this.state.connected
 				? 'Reconnect to download.'
@@ -32,57 +54,45 @@ export class BuyerDownload {
 					: null;
 	}
 
-	private owns(attempt: ReadAttempt) {
-		return this.alive && this.state.allowed && this.state.foreground && this.request === attempt;
+	private owns(attempt: symbol) {
+		return this.alive && this.state.allowed && this.state.foreground && this.pending === attempt;
 	}
 
 	async start() {
 		if (!this.alive || !this.state.foreground || this.reason) return;
-		const displayIdentity = this.state.displayed?.displayIdentity;
-		if (!displayIdentity) return;
-		const attempt = (this.request = new ReadAttempt(DOWNLOAD_ACQUISITION_TIMEOUT_MS));
+		const displayed = this.state.displayed;
+		if (!displayed) return;
+		const attempt = (this.pending = Symbol('buyer-download'));
 		this.error = null;
 		try {
-			const acquire = async () => {
-				const site = convexSiteUrl();
-				if (!site) throw new Error('Download unavailable');
-				const response = await fetch(new URL('/buyer/download', site).toString(), {
-					method: 'POST',
-					cache: 'no-store',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ token: this.token, displayIdentity }),
-					signal: attempt.signal
-				});
-				if (!response.ok) throw new Error('Download unavailable');
-				const filename = response.headers
-					.get('Content-Disposition')
-					?.match(/filename\*=UTF-8''([^;]+)/iu)?.[1];
-				if (!filename) throw new Error('Download filename unavailable');
-				return { blob: await response.blob(), filename: decodeURIComponent(filename) };
-			};
-			const { blob, filename } = await waitForRead(acquire(), attempt.signal);
+			const { composeExport, generateWord } = await this.loadExporter();
 			if (
-				this.owns(attempt) &&
-				!attempt.signal.aborted &&
-				this.state.connected &&
-				this.state.displayed?.displayIdentity === displayIdentity
+				!this.owns(attempt) ||
+				!this.state.connected ||
+				this.state.displayed?.displayIdentity !== displayed.displayIdentity
 			)
-				downloadWord(blob, filename);
+				return;
+			const title = contractName(displayed.title);
+			const items = toAppliedOverlayItems(displayed.appliedOverlays);
+			const blob = generateWord(
+				composeExport({
+					blocks: displayed.blocks,
+					items,
+					concessions: displayed.concessions
+				}),
+				title
+			);
+			downloadWord(blob, `${title}.docx`);
 		} catch {
-			if (this.owns(attempt))
-				this.error =
-					'We couldn’t download the displayed contract. Check your connection and try again.';
+			if (this.owns(attempt)) this.error = 'We couldn’t download the displayed contract. Try again.';
 		} finally {
-			attempt.complete();
-			if (this.request === attempt) this.request = undefined;
+			if (this.pending === attempt) this.pending = undefined;
 		}
 	}
 
 	reset() {
-		const request = this.request;
-		this.request = undefined;
+		this.pending = undefined;
 		this.error = null;
-		request?.abort();
 	}
 
 	destroy() {

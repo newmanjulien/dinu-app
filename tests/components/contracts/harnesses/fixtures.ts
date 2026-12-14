@@ -10,9 +10,8 @@ import { AccountLifecycle } from '../../../../src/lib/auth/state/account-lifecyc
 import { BuyerLinkController } from '../../../../src/lib/buyer/state/links.svelte';
 import type { SessionEditor } from '../../../../src/lib/workspace/state/viewer-session.svelte';
 import type { ContractConcession } from '../../../../src/lib/contracts/changes';
-import type { ContractDraft } from '../../../../src/lib/contracts/state/draft-recovery.svelte';
-import { discoverContractDrafts } from '../../../../src/lib/contracts/state/draft-recovery.svelte';
-import { ContractEditors } from '../../../../src/lib/contracts/state/editors.svelte';
+import { DraftStore, type ContractDraft } from '../../../../src/lib/contracts/state/draft-store.svelte';
+import { ContractStore } from '../../../../src/lib/contracts/state/contract-store.svelte';
 import type { LiveContractState } from '../../../../src/lib/contracts/saved';
 import { WorkspaceFeedback } from '../../../../src/lib/workspace/state/chrome/workspace-feedback.svelte';
 import type { ContractSaveRequest } from '../../../../src/lib/contracts/state/persistence.svelte';
@@ -42,9 +41,14 @@ vi.mock('convex-svelte', () => ({
 }));
 vi.mock('$lib/contracts/components/SavedDocumentFrame.svelte', () => import('./Viewer.svelte'));
 vi.mock('$lib/onboarding/CompanyNameDialog.svelte', () => import('./NameDialog.svelte'));
-vi.mock('$lib/contracts/snapshot-cache', () => ({
-	getContractSnapshotCache: () => context.cache
-}));
+vi.mock('$lib/contracts/state/contract-store.svelte', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('../../../../src/lib/contracts/state/contract-store.svelte')>();
+	return {
+		...actual,
+		getContractSnapshotCache: () => context.cache
+	};
+});
 
 const contract = (
 	id = 'contract-a',
@@ -53,8 +57,8 @@ const contract = (
 	operation: string | null = null,
 	metadataRevision = stateRevision
 ): LiveContractState => ({
-	_id: id as Id<'contracts'>,
-	_creationTime: 1,
+	id: id as Id<'contracts'>,
+	createdAt: 1,
 	companyId: 'company' as Id<'companies'>,
 	creatorId: 'profile' as Id<'profiles'>,
 	templateVersionId: 'version' as Id<'templateVersions'>,
@@ -88,8 +92,8 @@ const template = (approval = false): TemplateContent => ({
 	items: [
 		{
 			audience: 'rep',
-			_id: 'item-a' as Id<'playbookItems'>,
-			_creationTime: 1,
+			id: 'item-a' as Id<'playbookItems'>,
+			createdAt: 1,
 			companyId: 'company' as Id<'companies'>,
 			contentRevision: 1,
 			instructions: {},
@@ -146,7 +150,7 @@ function draft(id = 'contract-a'): ContractDraft {
 	};
 }
 
-type Options = ConstructorParameters<typeof ContractEditors>[0];
+type Options = ConstructorParameters<typeof ContractStore>[0];
 const owners: { destroy(): void }[] = [];
 const controllers: AccountLifecycle[] = [];
 const mounted: ReturnType<typeof mount>[] = [];
@@ -201,7 +205,7 @@ function fixture({
 	const network = controlledClient((observation) => {
 		queueMicrotask(() => {
 			if (observation.released) return;
-			const id = observation.args.id!;
+			const id = (observation.args.contractId ?? observation.args.id)!;
 			switch (observation.name) {
 				case 'templates/sources:authoringSource':
 					observation.update({
@@ -259,7 +263,7 @@ function fixture({
 		isDeleted: () => false
 	};
 	const feedback: WorkspaceFeedback = new WorkspaceFeedback(() => owner.notices);
-	const owner: ContractEditors = new ContractEditors({
+	const owner: ContractStore = new ContractStore({
 		userId: 'user',
 		membershipId: 'membership' as Id<'memberships'>,
 		companyId: 'company' as Id<'companies'>,
@@ -297,7 +301,7 @@ function fixture({
 		publish(id: string, state: LiveContractState | null) {
 			states.set(id, state);
 			for (const observation of network.live('contracts/contracts:state'))
-				if (observation.args.id === id) observation.update(liveState(id));
+				if (observation.args.contractId === id) observation.update(liveState(id));
 		},
 		setState(id: string, state: LiveContractState | null) {
 			states.set(id, state);
@@ -305,17 +309,18 @@ function fixture({
 		active(id?: string) {
 			return network
 				.live('contracts/contracts:state')
-				.filter((o) => id === undefined || o.args.id === id).length;
+				.filter((o) => id === undefined || o.args.contractId === id).length;
 		},
 		ack(index = 0) {
 			const write = writes[index];
+			const contractId = (write.request as unknown as { contractId: string }).contractId;
 			const state = contract(
-				write.request.id,
-				(states.get(write.request.id)?.stateRevision ?? 1) + 1,
+				contractId,
+				(states.get(contractId)?.stateRevision ?? 1) + 1,
 				concessionsAfter(write.request.selections, approval),
 				write.request.operationId
 			);
-			states.set(write.request.id, state);
+			states.set(contractId, state);
 			write.result.resolve({ status: 'saved', state });
 			return state;
 		}
@@ -332,7 +337,7 @@ function show(f: ReturnType<typeof fixture>) {
 	return target;
 }
 
-function buyerLinkFixture(owner: ContractEditors, current = () => contract()) {
+function buyerLinkFixture(owner: ContractStore, current = () => contract()) {
 	type Client = ConstructorParameters<typeof BuyerLinkController>[0];
 	const latest: FunctionReturnType<typeof api.buyer.links.ensureLatest> = {
 		id: 'link' as Id<'buyerLinks'>,
@@ -408,7 +413,7 @@ afterEach(async () => {
 	for (const component of mounted.splice(0)) await unmount(component);
 	for (const controller of controllers.splice(0)) controller.destroy();
 	for (const owner of owners.splice(0)) owner.destroy();
-	for (const { journal } of discoverContractDrafts('user', 'membership')) journal.write(null);
+	DraftStore.clearUserDrafts('user');
 	document.body.innerHTML = '';
 	vi.useRealTimers();
 });

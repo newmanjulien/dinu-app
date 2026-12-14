@@ -1,5 +1,5 @@
 import { SaxesParser } from 'saxes';
-import { NUMBERING_NAMESPACE } from '../export/numbering';
+import { NUMBERING_NAMESPACE } from '../../../document/export/numbering';
 import {
 	DOCX_MAX_XML_NODES,
 	DOCX_MAX_XML_CHARACTERS

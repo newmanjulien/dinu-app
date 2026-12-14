@@ -1,6 +1,7 @@
+import { apiError } from '../platform/lib/apiErrors';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { ConvexError, v, type Infer } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import {
 	clauseBatchRequest,
 	openOrActiveRequest,
@@ -75,7 +76,7 @@ async function allocateVisitorNumber(
 	return number;
 }
 function changed(): never {
-	throw new ConvexError('Activity changed during delivery.');
+	throw apiError('CONFLICT', 'Activity changed during delivery.');
 }
 
 async function visitFor(ctx: MutationCtx, opening: Doc<'buyerActivityOpenings'>) {
@@ -123,7 +124,7 @@ async function recordOpenOrActive(
 	city?: string
 ) {
 	if (!validOpenOrActive(request) || (browserToken !== undefined && !validBuyerToken(browserToken)))
-		throw new ConvexError('Invalid activity.');
+		throw apiError('VALIDATION', 'Invalid activity.');
 	const resolved = await resolve(ctx, request.token);
 	if (!resolved) return { kind: 'unavailable' as const };
 	const { link, contract } = resolved;
@@ -200,7 +201,7 @@ async function recordClauses(
 	browserToken?: string
 ) {
 	if (!validClauseBatch(request) || (browserToken !== undefined && !validBuyerToken(browserToken)))
-		throw new ConvexError('Invalid activity batch.');
+		throw apiError('VALIDATION', 'Invalid activity batch.');
 	const unavailable = () => ({
 		results: request.events.map(() => ({ kind: 'unavailable' as const }))
 	});
@@ -262,7 +263,7 @@ async function recordClauses(
 	const validIds = new Set(
 		items
 			.filter((item) => item.audience === 'buyer' && item.explanation.trim())
-			.map((item) => String(item._id))
+			.map((item) => String(item.id))
 	);
 	const eligible = newEvents.filter((event) => validIds.has(event.itemId));
 	const accepted = eligible.slice(0, Math.max(0, MAX_OPENING_EVENTS - visit.eventCount));
@@ -354,7 +355,7 @@ export const recordBatch = internalMutation({
 
 /** Reactive activity; clients filter retention using their display clock. */
 export const recent = query({
-	args: { id: v.id('contracts') },
+	args: { contractId: v.id('contracts') },
 	returns: v.array(
 		v.object({
 			id: v.string(),
@@ -374,7 +375,7 @@ export const recent = query({
 		const openings = await ctx.db
 			.query('buyerActivityOpenings')
 			.withIndex('by_contractId_and_visitId_and_expiresAt', (q) =>
-				q.eq('contractId', args.id).eq('visitId', undefined)
+				q.eq('contractId', args.contractId).eq('visitId', undefined)
 			)
 			.order('desc')
 			.take(10);

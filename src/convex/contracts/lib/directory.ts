@@ -136,9 +136,9 @@ export async function readDirectory(
 		...result,
 		page: await Promise.all(
 			result.page.map(async (contract) => ({
-				_id: contract.contractId,
+				id: contract.contractId,
 				templateVersionId: contract.templateVersionId,
-				_creationTime: contract.createdAt,
+				createdAt: contract.createdAt,
 				hubspot: contract.hubspot,
 				workBlock: blockForConnection(connection, contract.hubspot),
 				title: contract.title,

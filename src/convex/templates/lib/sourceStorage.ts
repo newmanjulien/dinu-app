@@ -1,3 +1,4 @@
+import { apiError } from '../../platform/lib/apiErrors';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { ConvexError, getConvexSize, getDocumentSize } from 'convex/values';
 import type { SourceBlock } from '../../../lib/document/source/source-model';
@@ -121,7 +122,7 @@ export async function readTemplateSourceMetadata(
 		templateSource.companyId !== companyId ||
 		templateSource.state === 'deleting'
 	)
-		throw new ConvexError('This template source is unavailable.');
+		throw apiError('UNAVAILABLE', 'This template source is unavailable.');
 	const counts = [
 		templateSource.blockCount,
 		templateSource.chunkCount,
@@ -134,7 +135,7 @@ export async function readTemplateSourceMetadata(
 		templateSource.chunkCount > templateSource.blockCount ||
 		templateSource.chunkReadBytes + 65_536 > 16 * 1024 * 1024
 	)
-		throw new ConvexError('This template source is incomplete.');
+		throw apiError('VALIDATION', 'This template source is incomplete.');
 	return templateSource;
 }
 
@@ -168,7 +169,7 @@ export async function readTemplateSource(
 			!row.blocks.length ||
 			blocks.length + row.blocks.length > templateSource.blockCount
 		)
-			throw new ConvexError('This template source is incomplete.');
+			throw apiError('VALIDATION', 'This template source is incomplete.');
 		blocks.push(...row.blocks);
 		if (options.verifyFingerprint) chunkReadBytes += documentBytes(row);
 	}
@@ -177,11 +178,11 @@ export async function readTemplateSource(
 		blocks.length !== templateSource.blockCount ||
 		(options.verifyFingerprint && chunkReadBytes !== templateSource.chunkReadBytes)
 	)
-		throw new ConvexError('This template source is incomplete.');
+		throw apiError('VALIDATION', 'This template source is incomplete.');
 	if (options.verifyFingerprint) {
 		const integrity = templateSourceIntegrity(blocks);
 		if (integrity.blocksJsonBytes !== templateSource.blocksJsonBytes)
-			throw new ConvexError('This template source is incomplete.');
+			throw apiError('VALIDATION', 'This template source is incomplete.');
 		if (integrity.fingerprint !== templateSource.fingerprint)
 			throw new TemplateSourceFingerprintError();
 	}

@@ -12,6 +12,14 @@ sellers cannot be distinguished from buyers.
 
 All app-owned server cookies are managed centrally in `src/lib/server/cookies.ts`:
 
+- `dinu_layout_v1`: a bounded client-readable UI hint cookie (`role`, `templateReady`,
+  `setupIncomplete`, no `localStorage` mirror) used strictly to prevent Frame-0
+  layout shift on `/contracts` while Clerk/Convex hydrate. It carries zero
+  authentication or authorization authority.
+- `dinu_content_v1`: a bounded (3,000 encoded bytes, up to 3 scope groups / 24
+  records) advisory cookie of opaque source/version cache hints so SSR can omit
+  already-cached immutable prose on reload (`P38`). It carries no buyer tokens,
+  names, or document text and grants no access authority.
 - `dinu_buyer`: a single host-only `HttpOnly` `SameSite=Lax` cookie (`Secure` on
   HTTPS, `Path=/`, 180-day lifetime) storing an opaque 256-bit random token. It
   is minted on SSR when a valid buyer link loads for a buyer audience (not for
@@ -92,8 +100,9 @@ to two rows from the newest ten unexpired visits; an old visit's late clause
 action does not move it into that set.
 
 Each visit and its page openings/children expire logically 30 days after the
-visit starts; later clicks never extend that deadline. Trusted-clock seller
-reads and write admission enforce expiry. Indexed daily cleanup physically
+visit starts; later clicks never extend that deadline. Live seller reads
+(`buyer.activity.recent`, filtered client-side against `expiresAt` with a local
+display clock) and write admission enforce expiry. Indexed daily cleanup physically
 retires expired rows in bounded batches. Contract/company deletion removes all
 activity and limiter owners. Current account-linked openings and receipt
 children are removed during account deletion even when the company survives.

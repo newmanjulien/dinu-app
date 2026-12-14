@@ -1,5 +1,5 @@
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
-import { hasCachedQueryError, waitForQueryEviction } from '$lib/data/convex-read-retry';
+import { hasCachedQueryError, waitForQueryEviction } from '$lib/data/state/eviction';
 
 export interface SnapshotClient {
 	onUpdate<Query extends FunctionReference<'query'>>(

@@ -1,3 +1,19 @@
+<script module lang="ts">
+	// INVARIANT: Visible token `<span>` elements are load-bearing DOM boundaries for native
+	// selection, source provenance mapping, range highlights, and profileMode parity.
+	// Memoize JSON metadata by frozen object identity so repeated renders never re-stringify.
+	const serializedMetadata = new WeakMap<object, string>();
+	function serializeMetadata(value: object | undefined): string | undefined {
+		if (!value) return undefined;
+		let cached = serializedMetadata.get(value);
+		if (cached === undefined) {
+			cached = JSON.stringify(value);
+			serializedMetadata.set(value, cached);
+		}
+		return cached;
+	}
+</script>
+
 <script lang="ts">
 	import { isTextTarget } from '$lib/document/source/source-model';
 	import type { InlineToken } from '$lib/document/pagination/types';
@@ -36,14 +52,12 @@
 			data-source-start-offset={token.source?.start.offset}
 			data-source-end-key={token.source?.end.sourceKey}
 			data-source-end-offset={token.source?.end.offset}
-			data-visual-source={token.visualSource ? JSON.stringify(token.visualSource) : undefined}
+			data-visual-source={serializeMetadata(token.visualSource)}
 			data-visual-source-start-key={source?.start.sourceKey}
 			data-visual-source-start-offset={source?.start.offset}
 			data-visual-source-end-key={source?.end.sourceKey}
 			data-visual-source-end-offset={source?.end.offset}
-			data-discussion-origin={token.discussion
-				? JSON.stringify(token.discussion.origin)
-				: undefined}
+			data-discussion-origin={serializeMetadata(token.discussion?.origin)}
 			data-discussion-offset={token.discussion?.offset}
 			data-discussion-atomic={token.discussion?.atomic ? 'true' : undefined}
 			data-source-kind={token.sourceKind}

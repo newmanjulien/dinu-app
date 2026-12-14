@@ -1,16 +1,16 @@
 import type { Snippet } from 'svelte';
 import type { Action } from 'svelte/action';
 import type { api } from '../../convex/_generated/api';
-import type { useReadPaginatedQuery } from '$lib/data/state/read-paginated-query.svelte';
+import type { usePaginatedQuery } from '$lib/data/state/paginated-query.svelte';
 import type { SavedContractCard } from '$lib/contracts/card';
 import type { BuyerLinkActions } from '$lib/buyer/card-actions';
-import type { SaveStatus } from '$lib/contracts/state/editors.svelte';
+import type { SaveStatus } from '$lib/contracts/state/contract-session.svelte';
 
 /** Route-owned live contributions; no document resources belong to the card renderer. */
 export interface ContractsLive {
 	readonly browsing: boolean;
 	readonly query: string | undefined;
-	readonly browse: ReturnType<typeof useReadPaginatedQuery<typeof api.contracts.contracts.browse>>;
+	readonly browse: ReturnType<typeof usePaginatedQuery<typeof api.contracts.contracts.browse>>;
 	readonly creationButton: Snippet;
 	readonly cardActions: BuyerLinkActions;
 	readonly setupBusy: string | null;

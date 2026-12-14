@@ -24,7 +24,7 @@
 		onResend,
 		onChangeEmail
 	}: Props = $props();
-	const canSubmit = $derived(code.trim().length > 0 && !isSubmitting);
+	const canSubmit = $derived(code.trim().length > 0 && !isSubmitting && !isResending);
 </script>
 
 <AuthStepFrame title="Enter your code">
@@ -65,7 +65,7 @@
 			<button
 				type="button"
 				class="cursor-pointer rounded-button-sm text-ink-muted underline underline-offset-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:text-ink-muted"
-				disabled={isResending}
+				disabled={isResending || isSubmitting}
 				onclick={onResend}
 			>
 				{isResending ? 'Sending…' : 'Resend code'}

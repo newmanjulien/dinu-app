@@ -1,15 +1,15 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { useConvexClient } from 'convex-svelte';
 	import { api } from '../../../convex/_generated/api';
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import type { Infer } from 'convex/values';
 	import type { hubspotLink } from '../../../convex/hubspot/lib/validators';
-	import { useViewer } from '$lib/workspace/state/viewer-session.svelte';
+	import { useViewer, useViewerSession } from '$lib/workspace/state/viewer-session.svelte';
 	import ModalShell from '$lib/ui/ModalShell.svelte';
 	import Button from '$lib/ui/Button.svelte';
 	import HubSpotDealPicker from './HubSpotDealPicker.svelte';
-	import { convexErrorMessage } from '$lib/data/convex-error';
+	import { apiErrorMessage } from '$lib/data/convex-error';
 	import {
 		isHubSpotDealConflict,
 		isHubSpotInstallationRetired
@@ -22,7 +22,12 @@
 	}: { contractId: Id<'contracts'>; link?: Infer<typeof hubspotLink>; onClose: () => void } =
 		$props();
 	const client = useConvexClient(),
-		viewer = useViewer();
+		viewer = useViewer(),
+		session = useViewerSession();
+	let mounted = true;
+	onDestroy(() => {
+		mounted = false;
+	});
 	const expectedGeneration = untrack(() => link?.generation ?? null);
 	const connection = useHubSpotDeals().connection;
 	const currentLink = $derived(
@@ -46,21 +51,30 @@
 		!busy && !deleted && Boolean(request || (selected && selectionEligible))
 	);
 	async function submit() {
-		if (!canSubmit) return;
+		if (!mounted || !canSubmit) return;
+		const generation = session.transportGeneration;
+		const membershipId = viewer().membership.id;
 		if (!request) {
 			const expectedConnectionId = connection.data?.connectionId;
 			if (!selected || !selectionEligible || !expectedConnectionId) return;
 			request = { operationId: crypto.randomUUID(), dealId: selected.id, expectedConnectionId };
 		}
+		const currentRequest = request;
 		busy = true;
 		error = null;
 		try {
 			const result = await client.action(api.hubspot.deals.link, {
-				membershipId: viewer().membership.id,
+				membershipId,
 				contractId,
 				expectedGeneration,
-				...request
+				...currentRequest
 			});
+			if (
+				!mounted ||
+				session.transportGeneration !== generation ||
+				viewer().membership.id !== membershipId
+			)
+				return;
 			if (result.status === 'deleted') {
 				deleted = true;
 				error = 'This contract was deleted. Close this dialog to continue.';
@@ -68,13 +82,22 @@
 			}
 			onClose();
 		} catch (cause) {
-			if (request && (isHubSpotDealConflict(cause) || isHubSpotInstallationRetired(cause))) {
-				if (selected?.id === request.dealId) selected = null;
+			if (
+				!mounted ||
+				session.transportGeneration !== generation ||
+				viewer().membership.id !== membershipId
+			)
+				return;
+			if (
+				request === currentRequest &&
+				(isHubSpotDealConflict(cause) || isHubSpotInstallationRetired(cause))
+			) {
+				if (selected?.id === currentRequest.dealId) selected = null;
 				request = null;
 			}
-			error = convexErrorMessage(cause, 'We couldn’t update this HubSpot link. Try again.');
+			error = apiErrorMessage(cause, 'We couldn’t update this HubSpot link. Try again.');
 		} finally {
-			busy = false;
+			if (mounted) busy = false;
 		}
 	}
 </script>

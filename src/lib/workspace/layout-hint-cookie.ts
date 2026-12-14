@@ -51,12 +51,14 @@ export function writeLayoutHintCookie(identity: StartupIdentity, hint: LayoutHin
 		})
 	);
 	if (encoded.length > MAX_COOKIE_CHARS) return;
-	const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
+	const secure =
+		typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
 	document.cookie = `${LAYOUT_HINT_COOKIE}=${encoded}; Path=/; Max-Age=${MAX_AGE_SECONDS}; SameSite=Lax${secure}`;
 }
 
 export function clearLayoutHintCookie() {
 	if (typeof document === 'undefined') return;
-	const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
+	const secure =
+		typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
 	document.cookie = `${LAYOUT_HINT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }

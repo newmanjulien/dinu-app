@@ -28,7 +28,7 @@
 	import NewContract from './NewContract.svelte';
 	import WorkspaceRouteFrame from '../../workspace/components/chrome/WorkspaceRouteFrame.svelte';
 	import type { SavedRouteFrameState } from '../saved-route-frame';
-	import { getContractEditors } from '$lib/contracts/state/editors.svelte';
+	import { getContractStore } from '$lib/contracts/state/contract-store.svelte';
 	import { useSavedStartup } from '$lib/data/startup/data';
 	import { savedStartupScopeMatches, type SavedStartupAssist } from '$lib/data/startup/saved';
 	const documentNavigation = getDocumentNavigation();
@@ -36,7 +36,7 @@
 	const presentation = useWorkspacePresentation();
 	const runtime = getWorkspaceRuntime();
 	const session = useViewerSession();
-	const editors = getContractEditors();
+	const editors = getContractStore();
 	const savedStartup = useSavedStartup();
 	const pageMetadata = getPageMetadata();
 	const accountViewer = useViewer();
@@ -238,8 +238,8 @@
 			bootstrapConsumed = true;
 			const bootstrap = savedStartup?.read();
 			if (
-				bootstrap?.kind === 'current' &&
-				bootstrap.state?._id === id &&
+				bootstrap?.status === 'current' &&
+				bootstrap.state?.id === id &&
 				session.transportGeneration === bootstrapGeneration &&
 				bootstrap.sessionId === session.preparedSessionId &&
 				bootstrap.userId === session.userId &&

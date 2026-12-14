@@ -5,11 +5,7 @@ import { mutation, query } from '../_generated/server';
 import { memberView } from './lib/views';
 import { liveProfile, readAccount, requireMembership, requireProfile } from './lib/auth';
 import { normalizedName } from '../platform/lib/names';
-import {
-	defaultUiPreferences,
-	preferencesForProfile,
-	storedHelpPreferences
-} from './lib/preferences';
+import { defaultUiPreferences, preferencesForProfile } from './lib/preferences';
 
 export const initialize = mutation({
 	args: {},
@@ -82,9 +78,7 @@ export const setHelpHidden = mutation({
 	handler: async (ctx, { variant, hidden }) => {
 		const profile = await requireProfile(ctx);
 		const preference = await preferencesForProfile(ctx, profile._id);
-		const current = preference
-			? storedHelpPreferences(preference.helpPreferences)
-			: defaultUiPreferences.helpPreferences;
+		const current = preference ? preference.helpPreferences : defaultUiPreferences.helpPreferences;
 		if (current[variant] === hidden) return null;
 		const helpPreferences = { ...current, [variant]: hidden };
 		if (preference) await ctx.db.patch('userPreferences', preference._id, { helpPreferences });

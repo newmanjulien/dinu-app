@@ -1,7 +1,7 @@
 import { AuthoringController } from '../../../src/lib/playbook/state/authoring-controller.svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { TemplateAuthoringSession } from '../../../src/lib/playbook/state/template-authoring-session.svelte';
+import { PlaybookStore } from '../../../src/lib/playbook/state/playbook-store.svelte';
 import { TemplateSource } from '../../../src/lib/playbook/state/template-source.svelte';
 import { documentAnnotations } from '../../../src/lib/playbook/document-overlay';
 import { isRepItem } from '../../../src/lib/playbook/model';
@@ -22,7 +22,7 @@ function fixture(count = 12, sourceReady = true) {
 		network = controlledClient();
 	let lifecycle!: SessionEditor;
 	const templateSource = new TemplateSource(network.client, membershipId);
-	const session = new TemplateAuthoringSession({
+	const session = new PlaybookStore({
 		templateSource,
 		client: network.client,
 		membershipId,
@@ -61,8 +61,8 @@ function fixture(count = 12, sourceReady = true) {
 		source.destroy();
 	});
 	const open = (i: number) =>
-		session.select(data.records[i]._id, documentAnnotations(data.records[i])[0].id);
-	const respond = (i: number) => network.publishDetail(data.records[i]._id, data.detail(i));
+		session.select(data.records[i].id, documentAnnotations(data.records[i])[0].id);
+	const respond = (i: number) => network.publishDetail(data.records[i].id, data.detail(i));
 	const close = () => {
 		expect(session.controller.cancel()).toBe('closed');
 		session.acceptSource();
@@ -91,7 +91,7 @@ it('shares one-shot source reads across audiences and keeps structures until the
 	const source = new TemplateSource(network.client, membershipId);
 	const sessions = (['rep', 'buyer'] as const).map(
 		(audience) =>
-			new TemplateAuthoringSession({
+			new PlaybookStore({
 				client: network.client,
 				membershipId,
 				companyId,
@@ -140,7 +140,7 @@ it('shares one-shot source reads across audiences and keeps structures until the
 it('waits for nearby demand before speculative reads and lets cold foreground demand bypass them', async () => {
 	const f = fixture(20, false);
 	expect(f.network.details()).toHaveLength(0);
-	const nearby = f.data.records.slice(0, 8).map((r) => r._id);
+	const nearby = f.data.records.slice(0, 8).map((r) => r.id);
 	f.session.itemPreload!(nearby);
 	await settle();
 	expect(f.network.details()).toHaveLength(1);
@@ -151,11 +151,11 @@ it('waits for nearby demand before speculative reads and lets cold foreground de
 	f.open(19);
 	await settle();
 	expect(f.network.details()).toHaveLength(2);
-	expect(f.network.details()[1].args.ids).toEqual([f.data.records[19]._id]);
-	expect(f.session.pendingPanel?.itemId).toBe(f.data.records[19]._id);
+	expect(f.network.details()[1].args.ids).toEqual([f.data.records[19].id]);
+	expect(f.session.pendingPanel?.itemId).toBe(f.data.records[19].id);
 	f.respond(19);
 	await settle();
-	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[19]._id);
+	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[19].id);
 	expect(f.session.selectionRequest?.status).toBe('opened');
 	// The background batch remains unanswered and cannot delay the foreground result.
 	expect(f.network.details()).toHaveLength(1);
@@ -168,7 +168,7 @@ it('cancellation and supersession never open a late cold response', async () => 
 	await settle();
 	const cancelled = f.network.details()[0];
 	expect(f.session.cancelSelection()).toBe(true);
-	cancelled.update([{ id: f.data.records[18]._id, content: f.data.detail(18) }]);
+	cancelled.update([{ id: f.data.records[18].id, content: f.data.detail(18) }]);
 	await settle();
 	expect(f.session.controller.entry).toBeNull();
 	f.open(17);
@@ -176,17 +176,17 @@ it('cancellation and supersession never open a late cold response', async () => 
 	const superseded = f.network.details()[0];
 	f.open(19);
 	await settle();
-	superseded.update([{ id: f.data.records[17]._id, content: f.data.detail(17) }]);
+	superseded.update([{ id: f.data.records[17].id, content: f.data.detail(17) }]);
 	await settle();
 	expect(f.session.controller.entry).toBeNull();
 	f.respond(19);
 	await settle();
-	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[19]._id);
+	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[19].id);
 });
 
 it('a formerly warm instruction waits for its current revision rather than presenting stale content', async () => {
 	const f = fixture();
-	f.session.itemPreload!([f.data.records[0]._id]);
+	f.session.itemPreload!([f.data.records[0].id]);
 	await settle();
 	f.respond(0);
 	await settle();
@@ -207,7 +207,7 @@ it('a formerly warm instruction waits for its current revision rather than prese
 	f.respond(0);
 	await settle();
 	expect(f.session.controller.entry).toBeNull();
-	f.network.publishDetail(updated._id, f.data.detail(0, updated));
+	f.network.publishDetail(updated.id, f.data.detail(0, updated));
 	await settle();
 	expect(f.session.pendingPanel).toBeNull();
 	const draft = f.session.controller.draft;
@@ -218,7 +218,7 @@ it('a formerly warm instruction waits for its current revision rather than prese
 
 it('keeps optional failures local, retries explicitly, and reuses warm instructions through A → B → A', async () => {
 	const f = fixture();
-	f.session.itemPreload!(f.data.records.slice(0, 3).map((r) => r._id));
+	f.session.itemPreload!(f.data.records.slice(0, 3).map((r) => r.id));
 	await settle();
 	const failed = f.network.details()[0];
 	failed.error(new Error('Speculative read failed'));
@@ -227,12 +227,12 @@ it('keeps optional failures local, retries explicitly, and reuses warm instructi
 	expect(failed.released).toBe(true);
 	f.open(0);
 	await settle();
-	expect(f.network.details()[0].args.ids).toEqual([f.data.records[0]._id]);
+	expect(f.network.details()[0].args.ids).toEqual([f.data.records[0].id]);
 	f.respond(0);
 	await settle();
-	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[0]._id);
+	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[0].id);
 	f.close();
-	f.session.itemPreload!([f.data.records[1]._id]);
+	f.session.itemPreload!([f.data.records[1].id]);
 	await settle();
 	f.respond(1);
 	await settle();
@@ -241,7 +241,7 @@ it('keeps optional failures local, retries explicitly, and reuses warm instructi
 		expect(f.open(i).status).toBe('accepted');
 		// The warm click must open synchronously, with no tick or extra response.
 		expect(f.session.selectionRequest?.status).toBe('opened');
-		expect(f.session.controller.draft?.persistedId).toBe(f.data.records[i]._id);
+		expect(f.session.controller.draft?.persistedId).toBe(f.data.records[i].id);
 		expect(f.session.pendingPanel).toBeNull();
 		f.close();
 	}
@@ -250,7 +250,7 @@ it('keeps optional failures local, retries explicitly, and reuses warm instructi
 
 it('prioritizes nearby demand, renews the reporter after same-templateSource refresh, and fences retired reports', async () => {
 	const f = fixture(24),
-		nearby = [f.data.records[20]._id, f.data.records[19]._id];
+		nearby = [f.data.records[20].id, f.data.records[19].id];
 	const first = f.session.itemPreload!;
 	first(nearby);
 	await settle();
@@ -271,7 +271,7 @@ it('prioritizes nearby demand, renews the reporter after same-templateSource ref
 	renewed(nearby);
 	await settle();
 	const calls = f.network.onUpdate.mock.calls.length;
-	first([f.data.records[23]._id]);
+	first([f.data.records[23].id]);
 	await settle();
 	expect(f.network.onUpdate).toHaveBeenCalledTimes(calls);
 	expect(f.network.details()[0].args.ids).toEqual(nearby);
@@ -280,18 +280,18 @@ it('prioritizes nearby demand, renews the reporter after same-templateSource ref
 it('retains at most 64 optional records in one bounded batch, including warm editor demotion', async () => {
 	const f = fixture(90);
 	expect(f.network.details()).toHaveLength(0);
-	f.session.itemPreload!(f.data.records.map((r) => r._id));
+	f.session.itemPreload!(f.data.records.map((r) => r.id));
 	await settle();
 	expect(f.network.details()).toHaveLength(1);
-	expect(f.network.details()[0].args.ids).toEqual(f.data.records.slice(0, 64).map((r) => r._id));
+	expect(f.network.details()[0].args.ids).toEqual(f.data.records.slice(0, 64).map((r) => r.id));
 	for (let i = 0; i < 64; i++) f.respond(i);
 	await settle();
 	expect(f.network.details()).toHaveLength(0);
-	const retained = () => f.data.records.filter((r) => f.session.readDetail(r._id));
+	const retained = () => f.data.records.filter((r) => f.session.readDetail(r.id));
 	expect(retained()).toHaveLength(64);
 	f.open(0);
 	f.open(1);
-	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[1]._id);
+	expect(f.session.controller.draft?.persistedId).toBe(f.data.records[1].id);
 	f.close();
 	expect(retained().length).toBeLessThanOrEqual(64);
 	expect(f.network.details()).toHaveLength(0);
@@ -300,7 +300,7 @@ it('retains at most 64 optional records in one bounded batch, including warm edi
 it('enforces the encoded-body budget without repeatedly fetching the body that exceeded it', async () => {
 	const f = fixture(20),
 		large = 'x'.repeat(3 * 1024 * 1024);
-	f.session.itemPreload!(f.data.records.map((r) => r._id));
+	f.session.itemPreload!(f.data.records.map((r) => r.id));
 	await settle();
 	f.network.publishDetails(
 		f.data.records.map((record, i) =>
@@ -308,15 +308,15 @@ it('enforces the encoded-body budget without repeatedly fetching the body that e
 		)
 	);
 	await settle();
-	const retained = f.data.records.map((r) => f.session.readDetail(r._id)).filter((r) => r !== null);
+	const retained = f.data.records.map((r) => f.session.readDetail(r.id)).filter((r) => r !== null);
 	const bytes = retained.reduce(
 		(sum, r) => sum + new TextEncoder().encode(JSON.stringify(r)).byteLength,
 		0
 	);
 	expect(bytes).toBeGreaterThan(3 * 1024 * 1024);
 	expect(bytes).toBeLessThanOrEqual(4 * 1024 * 1024);
-	expect(f.session.readDetail(f.data.records[1]._id)).toBeNull();
-	expect(f.session.readDetail(f.data.records[2]._id)).not.toBeNull();
+	expect(f.session.readDetail(f.data.records[1].id)).toBeNull();
+	expect(f.session.readDetail(f.data.records[2].id)).not.toBeNull();
 	const calls = f.network.onUpdate.mock.calls.length;
 	for (let i = 0; i < 10; i++) f.session.acceptSource();
 	await settle();
@@ -326,7 +326,7 @@ it('enforces the encoded-body budget without repeatedly fetching the body that e
 it('optional arrivals do not notify the foreground projection or reaccept document content', async () => {
 	const f = fixture(),
 		accept = vi.fn();
-	f.session.itemPreload!(f.data.records.slice(0, 5).map((r) => r._id));
+	f.session.itemPreload!(f.data.records.slice(0, 5).map((r) => r.id));
 	const release = observe(
 		() => f.session.hydratedDetails,
 		(details) => {
@@ -354,7 +354,7 @@ it('optional arrivals do not notify the foreground projection or reaccept docume
 
 it('releases speculative work on freeze and detach, and ignores callbacks from released reads', async () => {
 	const f = fixture(),
-		nearby = f.data.records.slice(0, 8).map((r) => r._id);
+		nearby = f.data.records.slice(0, 8).map((r) => r.id);
 	f.session.itemPreload!(nearby);
 	await settle();
 	const old = f.network.details()[0];
@@ -363,7 +363,7 @@ it('releases speculative work on freeze and detach, and ignores callbacks from r
 	expect(f.session.itemPreload).toBeUndefined();
 	old.update(nearby.map((id, i) => ({ id, content: f.data.detail(i) })));
 	await settle();
-	expect(f.session.detail(f.data.records[0]._id)).toBeNull();
+	expect(f.session.detail(f.data.records[0].id)).toBeNull();
 	f.lifecycle.freeze(false);
 	expect(f.network.details()).toHaveLength(0);
 	f.session.itemPreload!(nearby);

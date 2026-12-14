@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import type { Infer } from 'convex/values';
 	import type { discussionMessage } from '../validators';
-	import type { DiscussionSession } from '../state/session.svelte';
+	import type { DiscussionStore } from '../state/discussion-store.svelte';
 	import type { Id } from '../../../convex/_generated/dataModel';
 	import MessageByline from './MessageByline.svelte';
 	import MessageComposer from './MessageComposer.svelte';
@@ -27,7 +27,7 @@
 	}: {
 		message: Infer<typeof discussionMessage>;
 		threadId: Id<'discussionThreads'>;
-		session: DiscussionSession;
+		session: DiscussionStore;
 		deletion: DeleteConfirmationState;
 		onActivate: (trigger: HTMLButtonElement) => void;
 		onEdit: () => void;

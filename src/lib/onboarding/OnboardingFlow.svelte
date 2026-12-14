@@ -9,7 +9,7 @@
 	import { afterStartupPaint, recordStartup } from '../data/startup/perf';
 	import { getErrorMessage } from '../auth/account-errors';
 	import { preloadDestination } from '../auth/account-preload';
-	import { csmAvailabilityScope, useCsmAvailability } from '$lib/csm/state/availability.svelte';
+	import { csmAvailabilityScope, requireCsmAvailability } from '$lib/csm/state/availability.svelte';
 	import { walkthroughVideos } from '$lib/ui/videos';
 	import { warmVideoPoster } from '$lib/ui/video.svelte';
 	import LoadingState from '$lib/ui/LoadingState.svelte';
@@ -24,7 +24,7 @@
 	const account = useAccount();
 	const client = useConvexClient();
 	const session = useViewerSession();
-	const csmAvailability = useCsmAvailability();
+	const csmAvailability = requireCsmAvailability();
 	const destination = $derived(workspaceDestination(page.url.searchParams.get('returnTo')));
 	let step = $state<Step>('choose');
 	let name = $state('');
@@ -89,7 +89,7 @@
 		);
 		if (
 			!scope ||
-			step !== 'create' ||
+			(step !== 'choose' && step !== 'create') ||
 			pending ||
 			session.blocked ||
 			session.closing ||
@@ -97,7 +97,7 @@
 		)
 			return;
 		warmVideoPoster(walkthroughVideos.templateSetup.poster, 'low');
-		return csmAvailability?.attach(client);
+		return csmAvailability.attach(client);
 	});
 
 	function showStep(next: Step) {

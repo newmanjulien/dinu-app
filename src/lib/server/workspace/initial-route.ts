@@ -59,7 +59,7 @@ export async function loadInitialWorkspaceRoute(
 		const owner = workspaceRequest(event);
 		if (!owner) return { pathname, startup: null };
 		const startup: Promise<StartupData | null> = owner.stream((client) =>
-			client.query(api.accounts.accounts.homeBootstrap, {})
+			client.query(api.platform.startup.homeBootstrap, {})
 		);
 		return { pathname, startup };
 	}
@@ -70,12 +70,12 @@ export async function loadInitialWorkspaceRoute(
 		if (!owner) return { pathname, templateBootstrap: null, templateContent: null };
 		const contentAbort = new AbortController();
 		const templateBootstrap: Promise<TemplateStartup | null> = owner.stream((client) =>
-			client.query(api.templates.sources.routeBootstrap, { audience: 'rep' })
+			client.query(api.platform.startup.templateBootstrap, { audience: 'rep' })
 		);
 		// Fire prose/content in parallel with bootstrap; abort immediately if unavailable or rep-mode.
 		const rawContent = owner.optional(
 			(client) =>
-				client.query(api.templates.sources.routeContent, {
+				client.query(api.platform.startup.templateContent, {
 					audience: 'rep',
 					hints: contentRequestHints(event.locals.contentHints ?? [])
 				}),
@@ -106,19 +106,19 @@ export async function loadInitialWorkspaceRoute(
 		const owner = workspaceRequest(event);
 		if (!owner) throw new Error('Account session is unavailable.');
 		const metadata = owner.query((client) =>
-			client.query(api.contracts.contracts.routeBootstrap, { id })
+			client.query(api.platform.startup.savedBootstrap, { contractId: id })
 		);
-		// Fire frozen template content in parallel with routeBootstrap; abort immediately on unavailable/error.
+		// Fire frozen template content in parallel with savedBootstrap; abort immediately on unavailable/error.
 		const rawContent = owner.optional(
 			(client) =>
-				client.query(api.contracts.contracts.routeContent, {
-					id,
+				client.query(api.platform.startup.savedContent, {
+					contractId: id,
 					hints: contentRequestHints(event.locals.contentHints ?? [])
 				}),
 			contentAbort.signal
 		);
 		const current = await metadata;
-		if (current.kind === 'unavailable') {
+		if (current.status === 'unavailable') {
 			contentAbort.abort();
 			return {
 				pathname,

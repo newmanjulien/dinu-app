@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { useInvitationClock } from '../auth/invitation-clock.svelte';
-	import { useReadQuery } from '$lib/data/state/read-query.svelte';
+	import { useLiveQuery } from '$lib/data/state/live-query.svelte';
 	import UsersIcon from 'phosphor-svelte/lib/UsersIcon';
 	import { api } from '../../convex/_generated/api';
 	import type { Id } from '../../convex/_generated/dataModel';
@@ -22,7 +22,7 @@
 	} = $props();
 	const account = useAccount();
 	const session = useViewerSession();
-	const invitations = useReadQuery(api.accounts.invitations.inbox, () =>
+	const invitations = useLiveQuery(api.accounts.invitations.inbox, () =>
 		account()?.membership ? 'skip' : {}
 	);
 	const clock = useInvitationClock(

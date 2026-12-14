@@ -213,6 +213,13 @@ export class DocumentHighlightController {
 				this.#schedule();
 			}
 		});
+		// Overlay/break control nodes are zero-height and do not alter text layout;
+		// contentCommitted() -> #observeContent() refreshes #boundaryElements when selectionDocument attaches.
+		const isOverlayControlNode = (node: Node) =>
+			node instanceof Comment ||
+			(node instanceof HTMLElement &&
+				(node.hasAttribute('data-annotation-layer') ||
+					node.hasAttribute('data-selection-break-owner')));
 		this.#mutations = new MutationObserver((records) => {
 			const geometry = new Set<number>();
 			for (const record of records) {
@@ -220,11 +227,9 @@ export class DocumentHighlightController {
 					record.target instanceof Element ? record.target : record.target.parentElement;
 				const page = element?.closest<HTMLElement>('.document-page');
 				if (
-					element?.closest('[data-annotation-layer]') ||
+					element?.closest('[data-annotation-layer], [data-selection-break-owner]') ||
 					(record.type === 'childList' &&
-						[...record.addedNodes, ...record.removedNodes].every(
-							(node) => node instanceof HTMLElement && node.hasAttribute('data-annotation-layer')
-						))
+						[...record.addedNodes, ...record.removedNodes].every(isOverlayControlNode))
 				)
 					continue;
 				if (!page) continue;
@@ -279,12 +284,16 @@ export class DocumentHighlightController {
 			}
 		}
 		if (next.size === group.ranges.size) {
-			const previous = [...group.ranges.values()];
+			const previous = [...group.ranges.entries()];
 			if (
 				[...next].every((range, i) => {
-					const record = previous[i],
+					const [existing, record] = previous[i],
 						pages = groupRangePages(range, includedPages);
-					return sameRange(range, record) && samePages(pages, record.pages);
+					return (
+						this.#isRangeIntact(existing, record) &&
+						sameRange(range, record) &&
+						samePages(pages, record.pages)
+					);
 				})
 			) {
 				if (ownerChanged) this.#schedule();
@@ -499,6 +508,14 @@ export class DocumentHighlightController {
 		}
 		this.#paintDirty.add(number);
 	}
+	#isRangeIntact(range: Range, record: RangeRecord) {
+		return (
+			!range.collapsed &&
+			sameRange(range, record) &&
+			this.#stage.contains(range.startContainer) &&
+			this.#stage.contains(range.endContainer)
+		);
+	}
 	#refreshPageRanges(pages: ReadonlySet<number>, measured = false) {
 		const affected = new Map<string, Map<Range, Set<number>>>();
 		for (const number of pages) {
@@ -519,14 +536,7 @@ export class DocumentHighlightController {
 			if (!group?.rebindFromSource) continue;
 			for (const range of ranges.keys()) {
 				const record = group.ranges.get(range);
-				if (
-					!record ||
-					(!range.collapsed &&
-						sameRange(range, record) &&
-						this.#stage.contains(range.startContainer) &&
-						this.#stage.contains(range.endContainer))
-				)
-					continue;
+				if (!record || this.#isRangeIntact(range, record)) continue;
 				let entries = invalid.get(name);
 				if (!entries) invalid.set(name, (entries = new Map()));
 				entries.set(range, record);

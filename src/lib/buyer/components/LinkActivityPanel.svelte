@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { FunctionReturnType } from 'convex/server';
-	import { createReadQuery } from '$lib/data/state/read-query.svelte';
+	import { createLiveQuery } from '$lib/data/state/live-query.svelte';
 	import type { ConvexClient } from 'convex/browser';
 	import type { SnapshotClient } from '$lib/data/query-once';
 	import { untrack } from 'svelte';
@@ -24,8 +24,8 @@
 	const subscribe: SnapshotClient['onUpdate'] = (query, args, accept, fail) => {
 		if (!authority.current()) return () => {};
 		let active = true;
-		const subscription = withClient((client) =>
-			client.onUpdate(
+		const subscription = withClient((scoped) =>
+			scoped.onUpdate(
 				query,
 				args,
 				(value) => {
@@ -45,22 +45,15 @@
 			active && authority.current() ? subscription.getCurrentValue() : undefined;
 		return release;
 	};
-	// Preserve the underlying retry/eviction client while fencing delivery before effect cleanup.
-	const scopedClient = new Proxy(
+	const activity = createLiveQuery(
 		untrack(() => client),
-		{
-			get(target, property) {
-				if (property === 'onUpdate') return subscribe;
-				const value = Reflect.get(target, property, target);
-				return typeof value === 'function' ? value.bind(target) : value;
-			}
-		}
-	);
-	const activity = createReadQuery(
-		scopedClient,
 		api.buyer.activity.recent,
-		() => (authority.current() ? { id } : 'skip'),
-		() => generation()
+		() => (authority.current() ? { contractId: id } : 'skip'),
+		{
+			generation: () => generation(),
+			subscribe,
+			isCurrent: () => authority.current()
+		}
 	);
 	const rows = $derived(activity.data?.filter((row) => row.expiresAt > now));
 	const error = $derived(activity.error);

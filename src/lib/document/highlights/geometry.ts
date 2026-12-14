@@ -210,6 +210,7 @@ export function selectionTextHit(page: PageGeometry, clientX: number, clientY: n
 	if (!carets) {
 		carets = [];
 		const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+		const caret = doc.createRange();
 		for (const [i, entry] of container.texts.entries()) {
 			if (entry.presentation) {
 				if (!entry.rects.some((rect) => rect.band === band)) continue;
@@ -237,7 +238,6 @@ export function selectionTextHit(page: PageGeometry, clientX: number, clientY: n
 				offsets.add(part.index + part.segment.length);
 			}
 			for (const offset of offsets) {
-				const caret = doc.createRange();
 				caret.setStart(entry.node, offset);
 				caret.collapse(true);
 				for (const rect of caret.getClientRects())
@@ -352,18 +352,40 @@ export function structuralBoundaryHighlight(
 	return { page: target.page, ...structuralBoundaryRect(target), kind };
 }
 
+/** Audited `.document-page` non-selectable rules: `.select-none`, `[data-selection-line-anchor]`, `del`, or inline `user-select: none`. */
+function isElementSelectable(element: HTMLElement | null, boundary: HTMLElement): boolean {
+	for (
+		let cursor: HTMLElement | null = element;
+		cursor && cursor !== boundary;
+		cursor = cursor.parentElement
+	) {
+		if (
+			cursor.tagName === 'DEL' ||
+			cursor.classList.contains('select-none') ||
+			cursor.hasAttribute('data-selection-line-anchor') ||
+			cursor.style.userSelect === 'none'
+		)
+			return false;
+	}
+	return boundary.style.userSelect !== 'none';
+}
+
 /** All text on a container's line supplies the same band, including unhighlighted runs. */
 export function buildLineMaps(
 	stage: HTMLElement,
 	pageNumbers?: ReadonlySet<number>
 ): PageGeometry[] {
+	const range = document.createRange();
 	return Array.from(stage.querySelectorAll<HTMLElement>('.document-page'))
 		.filter((element) => !pageNumbers || pageNumbers.has(Number(element.dataset.pageNumber)))
 		.map((element) => {
 			const { bounds, scale } = pageSpace(element);
 			const content = element.querySelector('.document-page__content');
 			const containers: TextContainer[] = [];
+			let hasNestedContainers = false;
 			for (const container of element.querySelectorAll<HTMLElement>(TEXT_CONTAINER_SELECTOR)) {
+				if (!hasNestedContainers && container.parentElement?.closest(TEXT_CONTAINER_SELECTOR))
+					hasNestedContainers = true;
 				const style = getComputedStyle(container);
 				const lineHeight = parseFloat(style.lineHeight);
 				const collapsedCell =
@@ -378,20 +400,18 @@ export function buildLineMaps(
 				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 					// Page-local geometry depends on document content and layout.
 					// Outer wrappers govern accessibility and interaction, not text measurements.
-					const anchor = node.parentElement?.closest('[data-selection-line-anchor]');
-					const hidden = node.parentElement?.closest(
-						'[aria-hidden="true"], [data-document-control]'
-					);
+					const parent = node.parentElement;
+					const anchor = parent?.closest('[data-selection-line-anchor]');
+					const hidden = parent?.closest('[aria-hidden="true"], [data-document-control]');
 					if (
 						(hidden && content?.contains(hidden) && !anchor) ||
-						node.parentElement?.closest(
+						parent?.closest(
 							'[data-selection-collapsed], [data-generated="empty-hit-target"]:not([data-selection-line-anchor])'
 						) ||
-						node.parentElement?.closest(TEXT_CONTAINER_SELECTOR) !== container
+						parent?.closest(TEXT_CONTAINER_SELECTOR) !== container
 					)
 						continue;
 					const rects: Omit<TextRect, 'band'>[] = [];
-					const range = document.createRange();
 					range.selectNodeContents(node);
 					for (const rect of range.getClientRects()) {
 						if (!rect.height) continue;
@@ -429,8 +449,8 @@ export function buildLineMaps(
 						node: node as Text,
 						length: (node as Text).length,
 						rects,
-						revision: node.parentElement?.closest<HTMLElement>('[data-revision]')?.dataset.revision,
-						selectable: getComputedStyle(node.parentElement!).userSelect !== 'none',
+						revision: parent?.closest<HTMLElement>('[data-revision]')?.dataset.revision,
+						selectable: !anchor && isElementSelectable(parent, element),
 						presentation: Boolean(anchor)
 					});
 				}
@@ -468,13 +488,18 @@ export function buildLineMaps(
 					}))
 				});
 			}
-			const textIndex = containers
-				.flatMap((container) => container.texts.map((entry) => ({ entry, container })))
-				.sort((a, b) =>
+			const textIndex = containers.flatMap((container) =>
+				container.texts.map((entry) => ({ entry, container }))
+			);
+			// Preserve exact DOM order when nested containers (e.g. `p` inside `td`/`th`) are present;
+			// flat containers are already emitted in exact document order by `querySelectorAll`.
+			if (hasNestedContainers) {
+				textIndex.sort((a, b) =>
 					a.entry.node.compareDocumentPosition(b.entry.node) & Node.DOCUMENT_POSITION_FOLLOWING
 						? -1
 						: 1
 				);
+			}
 			const textPositions = new WeakMap<Text, number>();
 			textIndex.forEach(({ entry }, i) => textPositions.set(entry.node, i));
 			return {
@@ -554,6 +579,7 @@ export function measureRanges(
 	let measuredNodes = 0,
 		rangeMeasurements = 0;
 	const memberships = ranges.map(rangePageInterval);
+	const scratchRange = document.createRange();
 	const includesPage = (interval: [number, number] | undefined, number: number) =>
 		interval !== undefined && number >= interval[0] && number <= interval[1];
 	for (const page of pages) {
@@ -582,11 +608,10 @@ export function measureRanges(
 					continue;
 				}
 				const { bounds, scale } = (space ??= pageSpace(page.element));
-				const range = document.createRange();
-				range.setStart(entry.node, interval[0]);
-				range.setEnd(entry.node, interval[1]);
+				scratchRange.setStart(entry.node, interval[0]);
+				scratchRange.setEnd(entry.node, interval[1]);
 				if (search) rangeMeasurements++;
-				for (const rect of range.getClientRects()) {
+				for (const rect of scratchRange.getClientRects()) {
 					if (!rect.width || !rect.height) continue;
 					const center = (rect.top + rect.height / 2 - bounds.top) / scale;
 					const band = nearestBand(container.bands, center);
@@ -729,13 +754,122 @@ export function resolveRectOverlaps(rects: readonly HighlightRect[]): HighlightR
 	return result;
 }
 
+function formatHighlightRect(
+	interval: MeasuredInterval,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	hoveredAnnotationId: string | null
+): HighlightRect {
+	const owner = interval.owner;
+	return {
+		x,
+		y,
+		width,
+		height,
+		page: interval.page.number,
+		kind: interval.kind,
+		...(owner
+			? {
+					triggerState:
+						owner.dataset.annotationSelected === 'true'
+							? ('selected' as const)
+							: hoveredAnnotationId !== null && owner.dataset.annotationId === hoveredAnnotationId
+								? ('hover' as const)
+								: ('default' as const)
+				}
+			: {})
+	};
+}
+
 function subtractGroup(
 	intervals: MeasuredInterval[],
 	hoveredAnnotationId: string | null
 ): HighlightRect[] {
+	if (!intervals.length) return [];
+	const sorted = intervals.sort(compareIntervalPriority);
+	const firstBand = sorted[0].band;
+	let uniformBand = true;
+	for (let i = 1; i < sorted.length; i++) {
+		const band = sorted[i].band;
+		if (band !== firstBand && (band.y !== firstBand.y || band.height !== firstBand.height)) {
+			uniformBand = false;
+			break;
+		}
+	}
+	// Fast O(M log M) sorted 1D interval sweep for same-band highlights (e.g. search matches).
+	if (uniformBand) {
+		const covered: [number, number][] = [];
+		const rects: HighlightRect[] = [];
+		for (const interval of sorted) {
+			let left = interval.left;
+			const right = interval.right;
+			if (right <= left) continue;
+			// Binary search for the first covered segment ending after `left`.
+			let low = 0;
+			let high = covered.length;
+			while (low < high) {
+				const mid = (low + high) >>> 1;
+				if (covered[mid][1] <= left) low = mid + 1;
+				else high = mid;
+			}
+			const startIdx = low;
+			let cursor = left;
+			let endIdx = startIdx;
+			while (endIdx < covered.length && covered[endIdx][0] < right) {
+				const [cLeft, cRight] = covered[endIdx];
+				if (cLeft > cursor) {
+					rects.push(
+						formatHighlightRect(
+							interval,
+							cursor,
+							interval.band.y,
+							cLeft - cursor,
+							interval.band.height,
+							hoveredAnnotationId
+						)
+					);
+				}
+				if (cRight > cursor) cursor = cRight;
+				if (cursor >= right) break;
+				endIdx++;
+			}
+			if (cursor < right) {
+				rects.push(
+					formatHighlightRect(
+						interval,
+						cursor,
+						interval.band.y,
+						right - cursor,
+						interval.band.height,
+						hoveredAnnotationId
+					)
+				);
+			}
+			// Merge `[left, right]` into `covered` while keeping it disjoint and sorted.
+			let mergeStart = startIdx;
+			let mergeEnd = startIdx;
+			let mergedLeft = left;
+			let mergedRight = right;
+			if (mergeStart > 0 && covered[mergeStart - 1][1] >= mergedLeft) {
+				mergeStart--;
+				mergedLeft = covered[mergeStart][0];
+				mergedRight = Math.max(mergedRight, covered[mergeStart][1]);
+			}
+			while (mergeEnd < covered.length && covered[mergeEnd][0] <= mergedRight) {
+				mergedLeft = Math.min(mergedLeft, covered[mergeEnd][0]);
+				mergedRight = Math.max(mergedRight, covered[mergeEnd][1]);
+				mergeEnd++;
+			}
+			covered.splice(mergeStart, mergeEnd - mergeStart, [mergedLeft, mergedRight]);
+		}
+		return rects;
+	}
+
 	type Piece = { interval: MeasuredInterval; x: number; y: number; width: number; height: number };
 	const result: Piece[] = [];
-	for (const interval of intervals.sort(compareIntervalPriority)) {
+	for (const interval of sorted) {
 		let pieces: Piece[] = [
 			{
 				interval,
@@ -751,24 +885,9 @@ function subtractGroup(
 		}
 		result.push(...pieces);
 	}
-	return result.map(({ interval, ...rect }) => {
-		const owner = interval.owner;
-		return {
-			...rect,
-			page: interval.page.number,
-			kind: interval.kind,
-			...(owner
-				? {
-						triggerState:
-							owner.dataset.annotationSelected === 'true'
-								? ('selected' as const)
-								: hoveredAnnotationId !== null && owner.dataset.annotationId === hoveredAnnotationId
-									? ('hover' as const)
-									: ('default' as const)
-					}
-				: {})
-		};
-	});
+	return result.map(({ interval, x, y, width, height }) =>
+		formatHighlightRect(interval, x, y, width, height, hoveredAnnotationId)
+	);
 }
 
 export function selectedLineBounds(intervals: MeasuredInterval[]): DOMRect | null {

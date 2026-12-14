@@ -1,4 +1,5 @@
-import { ConvexError, v, type Infer } from 'convex/values';
+import { apiError } from '../platform/lib/apiErrors';
+import { v, type Infer } from 'convex/values';
 import { mutation } from '../_generated/server';
 import { contractReadiness } from '../../lib/contracts/changes';
 import { decisionAction } from './lib/changeValidators';
@@ -25,7 +26,7 @@ import { snapshotReader } from '../templates/lib/versionReads';
 export const decide = mutation({
 	args: {
 		membershipId: v.id('memberships'),
-		id: v.id('contracts'),
+		contractId: v.id('contracts'),
 		itemId: v.id('playbookItems'),
 		expectedOptionId: v.string(),
 		expectedStateRevision: v.number(),
@@ -37,11 +38,11 @@ export const decide = mutation({
 		const { access, contract } = await seller(ctx, args);
 		validateOperationId(args.operationId);
 		if (access.membership.role !== 'admin')
-			throw new ConvexError('Only company admins can review concessions.');
+			throw apiError('FORBIDDEN', 'Only company admins can review concessions.');
 
 		const key = actionKey(access, 'decide', args.operationId);
 		const inputs = JSON.stringify([
-			args.id,
+			args.contractId,
 			args.itemId,
 			args.expectedOptionId,
 			args.expectedStateRevision,
@@ -56,17 +57,18 @@ export const decide = mutation({
 
 		await requireContractWork(ctx, contract);
 		if (contract.root.stateRevision !== args.expectedStateRevision)
-			throw new ConvexError('This contract changed. Reload before reviewing.');
+			throw apiError('CONFLICT', 'This contract changed. Reload before reviewing.');
 
 		const index = contract.root.concessions.findIndex(
 			(entry) => entry.itemId === args.itemId && entry.optionId === args.expectedOptionId
 		);
-		if (index < 0) throw new ConvexError('This concession changed. Reload before reviewing.');
+		if (index < 0) throw apiError('CONFLICT', 'This concession changed. Reload before reviewing.');
 
 		const current = contract.root.concessions[index];
 		const nextStatus = args.action === 'approve' ? ('approved' as const) : ('rejected' as const);
 		if (current.status === nextStatus)
-			throw new ConvexError(
+			throw apiError(
+				'CONFLICT',
 				nextStatus === 'approved'
 					? 'This concession is already approved.'
 					: 'This concession was already declined.'
@@ -75,12 +77,12 @@ export const decide = mutation({
 		const reader = await snapshotReader(ctx, contract.root);
 		const itemIds = contract.root.concessions.map((c) => c.itemId);
 		const items = await reader.readItemsByIds(itemIds);
-		const itemsById = new Map(items.map((item) => [item._id, item]));
+		const itemsById = new Map(items.map((item) => [item.id, item]));
 		const item = itemsById.get(args.itemId);
 		if (!item || !isRepItem(item) || item.approvalPolicy.kind !== 'required')
-			throw new ConvexError('This concession does not require approval.');
+			throw apiError('VALIDATION', 'This concession does not require approval.');
 		const option = item.concessions.find((c) => c.id === args.expectedOptionId);
-		if (!option) throw new ConvexError('This Playbook option is unavailable.');
+		if (!option) throw apiError('UNAVAILABLE', 'This Playbook option is unavailable.');
 
 		const now = Date.now();
 		const savedAt = Math.max(now, contract.root.savedAt + 1);
@@ -177,7 +179,7 @@ export const decide = mutation({
 export const request = mutation({
 	args: {
 		membershipId: v.id('memberships'),
-		id: v.id('contracts'),
+		contractId: v.id('contracts'),
 		expectedGeneration: v.number(),
 		operationId: v.string()
 	},
@@ -187,7 +189,7 @@ export const request = mutation({
 		validateOperationId(args.operationId);
 
 		const key = actionKey(access, 'approval-request', args.operationId);
-		const inputs = JSON.stringify([args.id, args.expectedGeneration]);
+		const inputs = JSON.stringify([args.contractId, args.expectedGeneration]);
 		const prior = await receipt(ctx, key, inputs);
 		if (prior) {
 			if (prior.companyId !== access.companyId || prior.contractId !== contract.root._id)
@@ -197,11 +199,15 @@ export const request = mutation({
 
 		await requireContractWork(ctx, contract);
 		if (contract.root.review.generation !== args.expectedGeneration)
-			throw new ConvexError('This contract changed. Review the current concessions and try again.');
+			throw apiError(
+				'CONFLICT',
+				'This contract changed. Review the current concessions and try again.'
+			);
 
 		const { company } = access;
 		if (!company.approvalEmail)
-			throw new ConvexError(
+			throw apiError(
+				'PRECONDITION',
 				'Set an approval email in workspace settings before requesting approval.'
 			);
 		emailAddress(company.approvalEmail);
@@ -229,7 +235,8 @@ export const request = mutation({
 					return currentStatus;
 				}
 				if (currentStatus.status === 'uncertain' && !currentStatus.retryEligible) {
-					throw new ConvexError(
+					throw apiError(
+						'PRECONDITION',
 						currentStatus.error ??
 							'Email delivery could not be confirmed. Wait before requesting approval again.'
 					);
@@ -243,7 +250,7 @@ export const request = mutation({
 
 		const reader = await snapshotReader(ctx, contract.root);
 		const items = await reader.readItemsByIds(contract.root.concessions.map((c) => c.itemId));
-		const itemsById = new Map(items.map((item) => [item._id, item]));
+		const itemsById = new Map(items.map((item) => [item.id, item]));
 
 		let pendingCount = 0;
 		let reviewedCount = 0;
@@ -255,7 +262,8 @@ export const request = mutation({
 			else if (entry.status === 'pending') pendingCount++;
 			else reviewedCount++;
 		}
-		if (pendingCount === 0) throw new ConvexError('There are no concessions waiting for approval.');
+		if (pendingCount === 0)
+			throw apiError('VALIDATION', 'There are no concessions waiting for approval.');
 
 		const approvalEvent = {
 			kind: 'approval' as const,
@@ -294,7 +302,7 @@ export const request = mutation({
 				);
 				return refreshed;
 			}
-			throw new ConvexError('We couldn’t retry the approval email. Refresh and try again.');
+			throw apiError('VALIDATION', 'We couldn’t retry the approval email. Refresh and try again.');
 		}
 
 		const now = Date.now();
@@ -344,7 +352,7 @@ export const request = mutation({
 export const complete = mutation({
 	args: {
 		membershipId: v.id('memberships'),
-		id: v.id('contracts'),
+		contractId: v.id('contracts'),
 		expectedGeneration: v.number(),
 		expectedDecidedAt: v.number(),
 		operationId: v.string()
@@ -354,10 +362,14 @@ export const complete = mutation({
 		const { access, contract } = await seller(ctx, args);
 		validateOperationId(args.operationId);
 		if (access.membership.role !== 'admin')
-			throw new ConvexError('Only company admins can complete reviews.');
+			throw apiError('FORBIDDEN', 'Only company admins can complete reviews.');
 
 		const key = actionKey(access, 'review-completion', args.operationId);
-		const inputs = JSON.stringify([args.id, args.expectedGeneration, args.expectedDecidedAt]);
+		const inputs = JSON.stringify([
+			args.contractId,
+			args.expectedGeneration,
+			args.expectedDecidedAt
+		]);
 		const prior = await receipt(ctx, key, inputs);
 		if (prior) {
 			if (prior.companyId !== access.companyId || prior.contractId !== contract.root._id)
@@ -406,7 +418,7 @@ export const complete = mutation({
 
 		const reader = await snapshotReader(ctx, contract.root);
 		const items = await reader.readItemsByIds(contract.root.concessions.map((c) => c.itemId));
-		const itemsById = new Map(items.map((item) => [item._id, item]));
+		const itemsById = new Map(items.map((item) => [item.id, item]));
 
 		let approvedCount = 0;
 		let rejectedCount = 0;

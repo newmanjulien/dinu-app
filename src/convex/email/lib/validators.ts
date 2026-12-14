@@ -1,10 +1,11 @@
-import { ConvexError, v, type Infer } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { v, type Infer } from 'convex/values';
 import { vWorkId } from '@convex-dev/workpool';
 import { normalizedEmailAddress } from '../../../lib/utils/email-address';
 
 export function emailAddress(input: string) {
 	const email = normalizedEmailAddress(input);
-	if (email === null) throw new ConvexError('Enter a valid email address.');
+	if (email === null) throw apiError('VALIDATION', 'Enter a valid email address.');
 	return email;
 }
 

@@ -1,4 +1,5 @@
-import { ConvexError, v, type Infer } from 'convex/values';
+import { apiError } from '../../platform/lib/apiErrors';
+import { v, type Infer } from 'convex/values';
 
 /**
  * `role` (`rep` | `admin`) is a self-selected workspace UI-simplification mode (keeping the rep UI
@@ -31,5 +32,5 @@ export function permissionsForRole(role: Role, isOwner = false): Permissions {
 }
 export function assertPermission(role: Role, permission: Permission, isOwner = false) {
 	if (!permissionsForRole(role, isOwner)[permission])
-		throw new ConvexError('You do not have permission to perform this action.');
+		throw apiError('FORBIDDEN', 'You do not have permission to perform this action.');
 }

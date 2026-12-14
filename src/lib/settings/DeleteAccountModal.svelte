@@ -1,7 +1,7 @@
 <script lang="ts">
 	import TextInput from '$lib/ui/TextInput.svelte';
 	import SkeletonBlock from '$lib/ui/SkeletonBlock.svelte';
-	import { useReadQuery } from '$lib/data/state/read-query.svelte';
+	import { useLiveQuery } from '$lib/data/state/live-query.svelte';
 	import { onDestroy } from 'svelte';
 	import type { SessionResource } from '@clerk/shared/types';
 	import { useClerkContext } from 'svelte-clerk';
@@ -35,7 +35,7 @@
 	let deleting = $state(false);
 	let lastOpen = false;
 
-	const options = useReadQuery(api.accounts.deletion.options, () => (open ? {} : 'skip'));
+	const options = useLiveQuery(api.accounts.deletion.options, () => (open ? {} : 'skip'));
 	type Attempt = {
 		session: SessionResource;
 		userId: string;

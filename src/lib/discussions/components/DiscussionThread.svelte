@@ -1,6 +1,6 @@
 <script lang="ts">
 	import InlineAction from '$lib/playbook/components/InlineAction.svelte';
-	import type { DiscussionThread, DiscussionSession } from '../state/session.svelte';
+	import type { DiscussionThread, DiscussionStore } from '../state/discussion-store.svelte';
 	import DiscussionMessage from './DiscussionMessage.svelte';
 	import MessageComposer from './MessageComposer.svelte';
 	import { composerBoundary } from '../focus-composer';
@@ -15,7 +15,7 @@
 		deletion
 	}: {
 		thread: DiscussionThread;
-		session: DiscussionSession;
+		session: DiscussionStore;
 		canRead: boolean;
 		onActivate: () => void;
 		replyTrigger?: HTMLButtonElement;

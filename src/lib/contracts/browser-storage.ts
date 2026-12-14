@@ -11,7 +11,7 @@ export function createCacheScope(
 	identity: { userId: string; profileId: Id<'profiles'>; membershipId: Id<'memberships'> } | null
 ): CacheScope {
 	return Object.freeze({
-		namespace: `dinu:v9:${env.PUBLIC_CONVEX_URL ?? ''}:${identity ? `${identity.profileId}:${identity.membershipId}` : 'anonymous'}`,
+		namespace: `dinu:v10:${env.PUBLIC_CONVEX_URL ?? ''}:${identity ? `${identity.profileId}:${identity.membershipId}` : 'anonymous'}`,
 		userId: identity?.userId ?? null,
 		membershipId: identity?.membershipId ?? null
 	});

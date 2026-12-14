@@ -123,10 +123,10 @@ function listen() {
 }
 
 function cacheKind(databaseName: string): PersistentCache['kind'] | undefined {
-	if (databaseName.startsWith(`dinu:v9:${deployment}:`) && databaseName.endsWith(':snapshots'))
+	if (databaseName.startsWith(`dinu:v10:${deployment}:`) && databaseName.endsWith(':snapshots'))
 		return 'contracts';
-	if (databaseName.startsWith(`dinu:workspace-read:v2:${deployment}:`)) return 'workspace';
-	if (databaseName === `dinu:buyer-content:v1:${deployment}`) return 'buyer';
+	if (databaseName.startsWith(`dinu:workspace-read:v3:${deployment}:`)) return 'workspace';
+	if (databaseName === `dinu:buyer-content:v2:${deployment}`) return 'buyer';
 }
 function legacyName(databaseName: string) {
 	// Discover only this deployment's disposable stores; names are never interpreted as identity.

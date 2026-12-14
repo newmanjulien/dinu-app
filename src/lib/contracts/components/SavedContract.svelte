@@ -5,7 +5,7 @@
 	import { ReadAttempt } from '$lib/data/attempt';
 	import { useViewerSession } from '$lib/workspace/state/viewer-session.svelte';
 	import { getWorkspaceRuntime } from '$lib/workspace/state/context.svelte';
-	import { getContractEditors } from '$lib/contracts/state/editors.svelte';
+	import { getContractStore } from '$lib/contracts/state/contract-store.svelte';
 	import { creationPhase } from '$lib/contracts/creation-perf';
 	import { recordColdStart } from '$lib/document/runtime/render-perf';
 	import DocumentSkeleton from '$lib/document/components/skeletons/DocumentSkeleton.svelte';
@@ -30,7 +30,7 @@
 		onFrame: (frame: SavedRouteFrameState) => () => void;
 	} = $props();
 	const mountedId = untrack(() => id);
-	const sessions = getContractEditors();
+	const sessions = getContractStore();
 	const acquired = untrack(() => sessions.acquire(mountedId));
 	const editor = acquired.editor;
 	const account = useViewerSession();

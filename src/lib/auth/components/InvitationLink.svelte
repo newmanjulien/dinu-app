@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { untrack, onDestroy } from 'svelte';
 	import { ReadAttempt, waitForRead } from '../../data/attempt';
+	import { apiErrorMessage } from '../../data/convex-error';
 	import { useAccount, useViewerSession } from '../../workspace/state/viewer-session.svelte';
 	import { currentDestination } from '../../workspace/navigation';
 	import { recordStartup } from '../../data/startup/perf';
@@ -126,7 +127,7 @@
 			joined = true;
 			await goto('/contracts', { replaceState: true });
 		} catch (e) {
-			if (current()) error = e instanceof Error ? e.message : 'Unable to accept this invitation.';
+			if (current()) error = apiErrorMessage(e, 'Unable to accept this invitation.');
 		} finally {
 			if (alive && write === writeEpoch) pending = false;
 		}
