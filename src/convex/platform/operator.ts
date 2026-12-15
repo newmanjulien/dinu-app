@@ -34,6 +34,11 @@ import { currentPendingTemplate } from '../templates/setup';
 import { pendingTemplateMetadata } from '../templates/lib/setupValidators';
 import { setupBooking } from '../csm/lib/bookings';
 import { bookingStatus } from '../csm/lib/bookingValidators';
+import {
+	provisionDemoAccount,
+	provisionDemoArgs,
+	provisionDemoResult
+} from './lib/provision';
 
 /** Trusted, company-scoped inspection; original bytes are never exposed by customer status. */
 export const inspectPendingTemplate = internalQuery({
@@ -400,4 +405,11 @@ export const readSeed = internalQuery({
 	returns: seedProjection.extend({ snapshot: seedProjection }),
 	handler: async (ctx, { companyId }) =>
 		(await activeSeed(ctx, await requireCompany(ctx, companyId))).projection
+});
+
+/** Atomically provision a new demo account, template, playbook, contract, buyer link, and rep comments. */
+export const provisionDemo = internalMutation({
+	args: provisionDemoArgs,
+	returns: provisionDemoResult,
+	handler: (ctx, args) => provisionDemoAccount(ctx, args)
 });

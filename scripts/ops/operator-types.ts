@@ -16,3 +16,5 @@ type Wire<T> = T extends { __tableName: string }
 			: T;
 export type OperatorArgs<Name extends OperatorName> = Wire<FunctionArgs<Operators[Name]>>;
 export type OperatorResult<Name extends OperatorName> = FunctionReturnType<Operators[Name]>;
+export type ProvisionDemoArgs = Wire<FunctionArgs<typeof internal.platform.operator.provisionDemo>>;
+export type ProvisionDemoResult = FunctionReturnType<typeof internal.platform.operator.provisionDemo>;

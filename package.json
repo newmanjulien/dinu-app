@@ -34,6 +34,8 @@
 		"seed:verify": "node scripts/seed/verify-seed-data.mjs",
 		"convex:seed": "npm run seed:verify && node scripts/seed/seed-convex.mjs",
 		"db:audit": "node scripts/ops/audit-convex.mjs",
+		"ops:fetch-contract": "node scripts/ops/fetch-contract.mjs",
+		"ops:provision-demo": "node scripts/ops/provision-demo.mjs",
 		"email:setup": "node scripts/ops/setup-loops.mjs",
 		"format": "prettier --write src scripts",
 		"format:check": "prettier --check src scripts",

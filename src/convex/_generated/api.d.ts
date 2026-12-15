@@ -118,6 +118,7 @@ import type * as platform_lib_httpCors from "../platform/lib/httpCors.js";
 import type * as platform_lib_httpSecurity from "../platform/lib/httpSecurity.js";
 import type * as platform_lib_names from "../platform/lib/names.js";
 import type * as platform_lib_operationReceiptValidators from "../platform/lib/operationReceiptValidators.js";
+import type * as platform_lib_provision from "../platform/lib/provision.js";
 import type * as platform_lib_rateLimits from "../platform/lib/rateLimits.js";
 import type * as platform_lib_scheduledJobs from "../platform/lib/scheduledJobs.js";
 import type * as platform_lib_storage from "../platform/lib/storage.js";
@@ -268,6 +269,7 @@ declare const fullApi: ApiFromModules<{
   "platform/lib/httpSecurity": typeof platform_lib_httpSecurity;
   "platform/lib/names": typeof platform_lib_names;
   "platform/lib/operationReceiptValidators": typeof platform_lib_operationReceiptValidators;
+  "platform/lib/provision": typeof platform_lib_provision;
   "platform/lib/rateLimits": typeof platform_lib_rateLimits;
   "platform/lib/scheduledJobs": typeof platform_lib_scheduledJobs;
   "platform/lib/storage": typeof platform_lib_storage;
