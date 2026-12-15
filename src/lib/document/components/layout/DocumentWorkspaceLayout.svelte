@@ -1,8 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import DocumentPageFrame from './DocumentPageFrame.svelte';
-	import DocumentPaperSkeleton from '../skeletons/DocumentPaperSkeleton.svelte';
-	import DocumentPanelSkeleton from '../skeletons/DocumentPanelSkeleton.svelte';
 	import DocumentPanelRail from './DocumentPanelRail.svelte';
 	import { protectedInteraction } from '$lib/ui/interactions';
 	const protect = protectedInteraction();
@@ -10,8 +8,6 @@
 	let {
 		hasPanel,
 		loading = false,
-		placeholderPages = 1,
-		placeholderGap = 0,
 		interactive = true,
 		followScroll = false,
 		documentHeight,
@@ -25,8 +21,6 @@
 	}: {
 		hasPanel: boolean;
 		loading?: boolean;
-		placeholderPages?: number;
-		placeholderGap?: number;
 		interactive?: boolean;
 		followScroll?: boolean;
 		documentHeight: number;
@@ -73,15 +67,10 @@
 			bind:this={documentStageElement}
 			tabindex={interactive ? -1 : undefined}
 			style:height={documentHeight ? `${documentHeight}px` : undefined}
-		>
-			{#if loading}<div class="flex flex-col" style:gap={`${placeholderGap}px`}>
-					{#each Array(placeholderPages) as _}<DocumentPaperSkeleton announce={false} />{/each}
-				</div>{/if}<div hidden={loading}>{@render documentContent()}</div>
-		</div>
+		>{#if loading}<div role="status" class="sr-only">Loading document</div>{/if}<div hidden={loading}>{@render documentContent()}</div></div>
 	</DocumentPageFrame>
 
-	{#if hasPanel && loading && !panelResolved}<DocumentPanelSkeleton />
-	{:else if hasPanel && panelResolved}
+	{#if hasPanel && panelResolved}
 		<DocumentPanelRail
 			top={panelTop}
 			{followScroll}

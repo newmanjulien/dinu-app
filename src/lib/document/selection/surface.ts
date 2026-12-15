@@ -66,6 +66,7 @@ export function mountSelectionPage(
 
 /** Geometry and interaction adapters must use the same committed page and selection metadata. */
 export function isSelectionPageMounted(element: HTMLElement, snapshot: RenderSnapshot): boolean {
+	if (!snapshot.selectionDocument) return false;
 	const mount = mounts.get(element);
 	return (
 		mount?.document === snapshot.selectionDocument &&
@@ -95,6 +96,8 @@ export class SelectionSurface {
 		readonly snapshot: RenderSnapshot,
 		readonly allowBoundarySelection = true
 	) {
+		if (!snapshot.selectionDocument)
+			throw new Error('Selection surface requires a selection document.');
 		this.document = snapshot.selectionDocument;
 		this.index = this.document.index;
 		for (const page of root.querySelectorAll<HTMLElement>('.document-page')) {

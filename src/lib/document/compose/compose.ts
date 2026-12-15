@@ -74,6 +74,7 @@ export interface CompositionInput {
 	activeConcessions: ConcessionSelection;
 	previewChanges?: DeepReadonly<ContractChange[]>;
 	view: DocumentView;
+	conflictsValidated?: boolean;
 }
 
 /** The full and incremental entry points share all redline/provenance rules. */
@@ -177,7 +178,13 @@ export class DocumentCompositionEngine {
 		}
 	}
 	*#iterate(
-		{ items, activeConcessions, previewChanges = [], view }: CompositionInput,
+		{
+			items,
+			activeConcessions,
+			previewChanges = [],
+			view,
+			conflictsValidated = false
+		}: CompositionInput,
 		request: CompositionRequest
 	): Generator<ResolvedBlock | undefined, void> {
 		yield* this.#initialize();
@@ -214,12 +221,14 @@ export class DocumentCompositionEngine {
 			authoredChanges.push({ change, annotation: { target: change.target } });
 			yield undefined;
 		}
-		const authoredConflicts = yield* iterateChangeConflicts(
-			index,
-			authoredChanges.map(({ change }) => change),
-			{ firstOnly: true }
-		);
-		if (authoredConflicts.size) throw new Error('Conflicting active changes');
+		if (authoredChanges.length > 1 && !conflictsValidated) {
+			const authoredConflicts = yield* iterateChangeConflicts(
+				index,
+				authoredChanges.map(({ change }) => change),
+				{ firstOnly: true }
+			);
+			if (authoredConflicts.size) throw new Error('Conflicting active changes');
+		}
 		const structural = planStructuralChanges(index, blocks, authoredChanges);
 		const changes = structural.changes;
 		// Construct and validate the entire candidate before changing accepted input state.
@@ -318,21 +327,15 @@ export class DocumentCompositionEngine {
 				});
 				yield undefined;
 			}
+		const EMPTY_POSITIONED_ANNOTATIONS: readonly PositionedAnnotation[] = [];
 		const annotationsByContainer = new Map<string, PositionedAnnotation[]>();
 		const annotationsByBoundary = new Map<string, AnnotationMembership[]>();
-		for (const key of index.containers.keys()) {
-			annotationsByContainer.set(key, []);
-			yield undefined;
-		}
 		for (const overlay of overlays)
 			for (const [key, annotations] of overlay.containers) {
-				annotationsByContainer
-					.get(key)!
-					.push(
-						...annotations.map(
-							(annotation) => prioritized.get(annotation.id)! as PositionedAnnotation
-						)
-					);
+				let local = annotationsByContainer.get(key);
+				if (!local) annotationsByContainer.set(key, (local = []));
+				for (const annotation of annotations)
+					local.push(prioritized.get(annotation.id)! as PositionedAnnotation);
 				yield undefined;
 			}
 		for (const overlay of overlays)
@@ -342,11 +345,6 @@ export class DocumentCompositionEngine {
 				annotationsByBoundary.set(key, local);
 				yield undefined;
 			}
-		const annotationVersions = new Map<string, string>();
-		for (const [key, annotations] of annotationsByContainer) {
-			annotationVersions.set(key, JSON.stringify(annotations));
-			yield undefined;
-		}
 		const patches = new Map<string, Patch[]>();
 		for (const patch of changes) {
 			const { change } = patch;
@@ -396,9 +394,11 @@ export class DocumentCompositionEngine {
 				? (() => {
 						const start = pointPosition(index, selection.range.start);
 						const end = pointPosition(index, selection.range.end);
-						return annotationsByContainer
-							.get(index.byKey.get(selection.range.start.sourceKey)!.containerKey)!
-							.filter((o) =>
+						return (
+							annotationsByContainer.get(
+								index.byKey.get(selection.range.start.sourceKey)!.containerKey
+							) ?? EMPTY_POSITIONED_ANNOTATIONS
+						).filter((o) =>
 								start === end
 									? (o.start === start && o.end === end) || (o.start < start && o.end > end)
 									: o.start <= start && o.end >= end
@@ -469,20 +469,25 @@ export class DocumentCompositionEngine {
 			end: number,
 			removed = false
 		): Generator<undefined, ResolvedRun[]> {
-			const localAnnotations = annotationsByContainer.get(container.containerKey)!;
+			const localAnnotations =
+				annotationsByContainer.get(container.containerKey) ?? EMPTY_POSITIONED_ANNOTATIONS;
 			const result: ResolvedRun[] = [];
 			for (const unit of container.units) {
 				yield undefined;
 				const from = Math.max(start, unit.position),
 					to = Math.min(end, unit.position + unit.length);
 				if (from >= to) continue;
-				const cuts = [
-					...new Set([
-						from,
-						to,
-						...localAnnotations.flatMap((o) => [o.start, o.end]).filter((p) => p > from && p < to)
-					])
-				].sort((a, b) => a - b);
+				const cuts = localAnnotations.length
+					? [
+							...new Set([
+								from,
+								to,
+								...localAnnotations
+									.flatMap((o) => [o.start, o.end])
+									.filter((p) => p > from && p < to)
+							])
+						].sort((a, b) => a - b)
+					: [from, to];
 				for (let i = 0; i < cuts.length - 1; i++) {
 					if (i % 128 === 0) yield undefined;
 					const a = cuts[i],
@@ -491,7 +496,9 @@ export class DocumentCompositionEngine {
 						start: { sourceKey: unit.sourceKey, offset: a - unit.position },
 						end: { sourceKey: unit.sourceKey, offset: b - unit.position }
 					};
-					const sourceMemberships = localAnnotations.filter((o) => o.start <= a && o.end >= b);
+					const sourceMemberships = localAnnotations.length
+						? localAnnotations.filter((o) => o.start <= a && o.end >= b)
+						: [];
 					const owner: Annotation = { annotations: sourceMemberships };
 					const base: Omit<ResolvedRun, 'text'> = {
 						source,
@@ -708,16 +715,21 @@ export class DocumentCompositionEngine {
 					targets.add(atom.targetItemKey);
 					if (atom.endTargetItemKey) targets.add(atom.endTargetItemKey);
 				}
-			const version = JSON.stringify([
-				'container-discussion-v2',
-				key,
-				view,
-				annotationVersions.get(key),
-				localChanges,
-				localChanges.map((patch) => patchAnnotation(patch.annotation)),
-				structural.removed.has(container.blockKey),
-				[...targets].map((target) => [target, current.get(target)])
-			]);
+			const localAnnotations = annotationsByContainer.get(key);
+			const removed = structural.removed.has(container.blockKey);
+			const version =
+				!localAnnotations?.length && !localChanges.length && !targets.size && !removed
+					? `container-v2:${view}:${key}`
+					: JSON.stringify([
+							'container-discussion-v2',
+							key,
+							view,
+							localAnnotations ?? EMPTY_POSITIONED_ANNOTATIONS,
+							localChanges,
+							localChanges.map((patch) => patchAnnotation(patch.annotation)),
+							removed,
+							[...targets].map((target) => [target, current.get(target)])
+						]);
 			let artifact = request.getRuns(version);
 			if (artifact) engine.reusedContainers++;
 			else {
@@ -783,9 +795,9 @@ export class DocumentCompositionEngine {
 			}
 			result.push(...(yield* sourceSlice(container, cursor, last.position + last.length)));
 			if (!result.some((run) => run.text)) {
-				const memberships = annotationsByContainer
-					.get(container.containerKey)!
-					.filter((o) => o.start === o.end);
+				const memberships = (
+					annotationsByContainer.get(container.containerKey) ?? EMPTY_POSITIONED_ANNOTATIONS
+				).filter((o) => o.start === o.end);
 				if (memberships.length) return emptyHitTarget(memberships);
 			}
 			return result;

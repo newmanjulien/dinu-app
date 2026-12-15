@@ -1,9 +1,20 @@
 import type { DiscussionAnchor, DiscussionPoint } from './validators';
 import type { ResolvedRun } from '../document/model';
+import { getTokenMeta } from '../document/render-dom';
 import { runOffset, runPoint } from './anchors';
 import { readSelectedDomEnvelope } from '../document/selection/dom-selection';
 
 function tokenRun(token: HTMLElement): ResolvedRun | null {
+	const meta = getTokenMeta(token);
+	if (meta) {
+		return {
+			text: meta.value,
+			source: meta.source,
+			discussion: meta.discussion,
+			sourceKind: meta.sourceKind,
+			generated: meta.generated
+		};
+	}
 	try {
 		const source =
 			token.dataset.sourceStartKey && token.dataset.sourceEndKey
@@ -45,47 +56,275 @@ function concessionKey(origin: { itemId: string; concessionId: string; changeInd
 }
 
 type TokenEntry = { token: HTMLElement; run: ResolvedRun; paragraph: number };
+type RawPageToken = { token: HTMLElement; run: ResolvedRun; blockKey: string };
 export type DiscussionDomIndex = {
 	entries: TokenEntry[];
 	sources: Map<string, number[]>;
 	concessions: Map<string, number[]>;
 };
 
-export function indexDiscussionDom(root: HTMLElement): DiscussionDomIndex {
-	const entries: TokenEntry[] = [],
-		sources = new Map<string, number[]>(),
-		concessions = new Map<string, number[]>();
-	const paragraphKeys = new Map<string, number>();
-	for (const token of root.querySelectorAll<HTMLElement>('[data-document-token]')) {
+function isExcludedGenerated(generated: string | undefined) {
+	return generated === 'number' || generated === 'separator' || generated === 'empty-hit-target';
+}
+
+function scanDiscussionTokens(container: HTMLElement): RawPageToken[] {
+	const raw: RawPageToken[] = [];
+	const content = container.classList.contains('document-page')
+		? (() => {
+				for (let child = container.firstElementChild; child; child = child.nextElementSibling) {
+					if (child instanceof HTMLElement && child.classList.contains('document-page__content'))
+						return child;
+				}
+				return null;
+			})()
+		: null;
+
+	if (content) {
+		for (let block = content.firstElementChild; block; block = block.nextElementSibling) {
+			if (!(block instanceof HTMLElement)) continue;
+			if (block.tagName === 'TABLE' || block.getAttribute('aria-hidden') === 'true') continue;
+			const blockKey = block.dataset.blockKey ?? '';
+			for (let child = block.firstElementChild; child; child = child.nextElementSibling) {
+				if (!(child instanceof HTMLElement)) continue;
+				if (child.tagName === 'DEL' || child.getAttribute('aria-hidden') === 'true') continue;
+				if (child.hasAttribute('data-document-token')) {
+					if (
+						child.dataset.revision === 'removed' ||
+						isExcludedGenerated(child.dataset.generated) ||
+						!child.textContent
+					)
+						continue;
+					const run = tokenRun(child);
+					if (run) raw.push({ token: child, run, blockKey });
+					continue;
+				}
+				if (child.tagName === 'INS') {
+					for (let span = child.firstElementChild; span; span = span.nextElementSibling) {
+						if (!(span instanceof HTMLElement) || !span.hasAttribute('data-document-token'))
+							continue;
+						if (
+							span.getAttribute('aria-hidden') === 'true' ||
+							span.dataset.revision === 'removed' ||
+							isExcludedGenerated(span.dataset.generated) ||
+							!span.textContent
+						)
+							continue;
+						const run = tokenRun(span);
+						if (run) raw.push({ token: span, run, blockKey });
+					}
+				}
+			}
+		}
+		return raw;
+	}
+
+	for (const token of container.querySelectorAll<HTMLElement>('[data-document-token]')) {
 		if (
 			token.closest('[aria-hidden="true"],del,[data-revision="removed"],table') ||
-			['number', 'separator', 'empty-hit-target'].includes(token.dataset.generated ?? '') ||
+			isExcludedGenerated(token.dataset.generated) ||
 			!token.textContent
 		)
 			continue;
 		const run = tokenRun(token);
 		if (!run) continue;
 		const blockKey = token.closest<HTMLElement>('[data-block-key]')?.dataset.blockKey ?? '';
+		raw.push({ token, run, blockKey });
+	}
+	return raw;
+}
+
+function appendRawTokens(
+	index: DiscussionDomIndex,
+	paragraphKeys: Map<string, number>,
+	raw: readonly RawPageToken[]
+) {
+	for (const { token, run, blockKey } of raw) {
 		let paragraph = paragraphKeys.get(blockKey);
 		if (paragraph === undefined) {
 			paragraph = paragraphKeys.size;
 			paragraphKeys.set(blockKey, paragraph);
 		}
-		const index = entries.length;
-		entries.push({ token, run, paragraph });
+		const entryIndex = index.entries.length;
+		index.entries.push({ token, run, paragraph });
 		if (run.discussion) {
 			const key = concessionKey(run.discussion.origin),
-				list = concessions.get(key) ?? [];
-			list.push(index);
-			concessions.set(key, list);
+				list = index.concessions.get(key) ?? [];
+			list.push(entryIndex);
+			index.concessions.set(key, list);
 		} else if (!run.generated && run.source) {
 			const key = run.source.start.sourceKey,
-				list = sources.get(key) ?? [];
-			list.push(index);
-			sources.set(key, list);
+				list = index.sources.get(key) ?? [];
+			list.push(entryIndex);
+			index.sources.set(key, list);
 		}
 	}
-	return { entries, sources, concessions };
+}
+
+export function indexDiscussionDom(root: HTMLElement): DiscussionDomIndex {
+	const index: DiscussionDomIndex = {
+		entries: [],
+		sources: new Map(),
+		concessions: new Map()
+	};
+	appendRawTokens(index, new Map(), scanDiscussionTokens(root));
+	return index;
+}
+
+type DomRevisionLike = {
+	layoutEpoch?: string;
+	pages?: readonly { number: number }[];
+};
+
+function collectMountedPages(root: HTMLElement): { number: number; element: HTMLElement }[] {
+	const pages: { number: number; element: HTMLElement }[] = [];
+	const stack = root.querySelector<HTMLElement>('.page-stack') ?? root;
+	for (let child = stack.firstElementChild; child; child = child.nextElementSibling) {
+		if (child instanceof HTMLElement && child.classList.contains('document-page')) {
+			pages.push({ number: Number(child.dataset.pageNumber), element: child });
+		}
+	}
+	if (!pages.length) {
+		for (const element of root.querySelectorAll<HTMLElement>('.document-page')) {
+			pages.push({ number: Number(element.dataset.pageNumber), element });
+		}
+	}
+	return pages;
+}
+
+/** Incrementally indexes mounted pages so progressive appends only scan newly mounted pages. */
+export class DiscussionDomCache {
+	private root: HTMLElement | undefined;
+	private renderRevision: unknown;
+	private domRevision: unknown;
+	private layoutEpoch: string | undefined;
+	private pageCache = new Map<
+		number,
+		{ element: HTMLElement; pageModel: unknown; tokens: RawPageToken[] }
+	>();
+	private builtPageNumbers: number[] = [];
+	private paragraphKeys = new Map<string, number>();
+	private built: DiscussionDomIndex | undefined;
+
+	read(root: HTMLElement, renderRevision: unknown, domRevision: unknown): DiscussionDomIndex {
+		const revision =
+			domRevision && typeof domRevision === 'object' ? (domRevision as DomRevisionLike) : undefined;
+		const domPages = Array.isArray(revision?.pages) ? revision.pages : undefined;
+		const layoutEpoch = typeof revision?.layoutEpoch === 'string' ? revision.layoutEpoch : undefined;
+		const mounted = collectMountedPages(root);
+
+		if (!mounted.length) {
+			if (
+				!this.built ||
+				this.root !== root ||
+				this.renderRevision !== renderRevision ||
+				this.domRevision !== domRevision
+			) {
+				this.clear();
+				this.root = root;
+				this.renderRevision = renderRevision;
+				this.domRevision = domRevision;
+				this.built = indexDiscussionDom(root);
+			}
+			return this.built;
+		}
+
+		const reset =
+			this.root !== root ||
+			this.renderRevision !== renderRevision ||
+			(layoutEpoch !== undefined && this.layoutEpoch !== layoutEpoch) ||
+			(!domPages && this.domRevision !== domRevision);
+		if (reset) {
+			this.clear();
+			this.root = root;
+			this.renderRevision = renderRevision;
+			this.layoutEpoch = layoutEpoch;
+		}
+		this.domRevision = domRevision;
+
+		const pageModelByNumber = domPages
+			? new Map(domPages.map((page) => [page.number, page]))
+			: undefined;
+		const mountedSet = new Set<number>();
+		let dirtyFrom = mounted.length;
+
+		for (let i = 0; i < mounted.length; i++) {
+			const { number, element } = mounted[i];
+			mountedSet.add(number);
+			const pageModel = pageModelByNumber ? pageModelByNumber.get(number) : domRevision;
+			const cached = this.pageCache.get(number);
+			const unchanged = cached && cached.element === element && cached.pageModel === pageModel;
+			if (!unchanged) {
+				this.pageCache.set(number, {
+					element,
+					pageModel,
+					tokens: scanDiscussionTokens(element)
+				});
+				if (i < dirtyFrom) dirtyFrom = i;
+			} else if (i >= this.builtPageNumbers.length || this.builtPageNumbers[i] !== number) {
+				if (i < dirtyFrom) dirtyFrom = i;
+			}
+		}
+
+		let removed = false;
+		for (const number of this.pageCache.keys()) {
+			if (!mountedSet.has(number)) {
+				this.pageCache.delete(number);
+				removed = true;
+			}
+		}
+
+		if (
+			this.built &&
+			!removed &&
+			mounted.length === this.builtPageNumbers.length &&
+			dirtyFrom === mounted.length
+		) {
+			return this.built;
+		}
+
+		// Strictly append-only: reuse the existing entries and maps and append only the new tail pages.
+		if (
+			this.built &&
+			!removed &&
+			mounted.length > this.builtPageNumbers.length &&
+			dirtyFrom >= this.builtPageNumbers.length
+		) {
+			for (let i = this.builtPageNumbers.length; i < mounted.length; i++) {
+				const number = mounted[i].number;
+				appendRawTokens(this.built, this.paragraphKeys, this.pageCache.get(number)!.tokens);
+				this.builtPageNumbers.push(number);
+			}
+			return this.built;
+		}
+
+		// Structural replacement or page removal: rebuild combined index from cached per-page tokens.
+		const index: DiscussionDomIndex = {
+			entries: [],
+			sources: new Map(),
+			concessions: new Map()
+		};
+		const paragraphKeys = new Map<string, number>();
+		const builtPageNumbers: number[] = [];
+		for (const { number } of mounted) {
+			appendRawTokens(index, paragraphKeys, this.pageCache.get(number)!.tokens);
+			builtPageNumbers.push(number);
+		}
+		this.built = index;
+		this.paragraphKeys = paragraphKeys;
+		this.builtPageNumbers = builtPageNumbers;
+		return index;
+	}
+
+	clear() {
+		this.root = undefined;
+		this.renderRevision = undefined;
+		this.domRevision = undefined;
+		this.layoutEpoch = undefined;
+		this.pageCache.clear();
+		this.builtPageNumbers = [];
+		this.paragraphKeys.clear();
+		this.built = undefined;
+	}
 }
 
 export function captureDiscussionAnchor(

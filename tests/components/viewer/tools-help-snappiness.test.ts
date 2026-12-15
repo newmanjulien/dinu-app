@@ -99,18 +99,24 @@ const connection = (installed: boolean) => ({
 	status: 'connected',
 	quotes: { installed }
 });
-it('starts search and shared policy together, then reveals the ready disabled prefix on both rails in order', async () => {
+it('defers search until page 1 paints, starts shared policy immediately, and reveals the ready disabled prefix on both rails in order', async () => {
 	const search =
 		deferred<typeof import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte')>();
 	context.search = search.promise;
 	const f = fixture();
 	await settle();
-	expect(context.starts).toEqual(expect.arrayContaining(['search', 'policy']));
+	expect(context.starts).toEqual(['policy']);
 	expect(f.network.live('hubspot/connections:status')).toHaveLength(1);
 	expect(names()).toEqual([['Search'], ['Search']]);
 	expect(
 		document.querySelector<HTMLButtonElement>('[aria-label="Search document"]')!.disabled
 	).toBe(true);
+	workspace.viewer.pagesVisible = true;
+	await settle();
+	await dom.frame();
+	await vi.advanceTimersByTimeAsync(0);
+	await settle();
+	expect(context.starts).toEqual(expect.arrayContaining(['search', 'policy']));
 	search.resolve(await import('../../../src/lib/document/components/tools/DocumentSearchTools.svelte'));
 	await settle();
 	expect(names()).toEqual([['Search'], ['Search']]);
@@ -189,6 +195,11 @@ it('resolves a failed upper search module into retry without starving help, then
 	const f = fixture();
 	await settle();
 	f.network.publish('hubspot/connections:status', connection(false));
+	workspace.viewer.pagesVisible = true;
+	await settle();
+	await dom.frame();
+	await vi.advanceTimersByTimeAsync(0);
+	await settle();
 	search.reject(new Error('Search download failed'));
 	await settle();
 	expect(names()).toEqual([

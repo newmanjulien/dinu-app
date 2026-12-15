@@ -27,8 +27,8 @@
 				token={page.params.token!}
 				{activity}
 				initialPageContext={data.resolvedRouteTitle.context}
-				buyerBootstrap={data.buyerBootstrap}
-				buyerContent={data.buyerContent}
+				buyerOpening={data.buyerOpening}
+				buyerDiscussions={data.buyerDiscussions}
 				hasAccountSession={data.hasAccountSession}>{@render children()}</BuyerShell
 			>{/key}</AnonymousProvider
 	>

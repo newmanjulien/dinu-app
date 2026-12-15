@@ -1,23 +1,18 @@
 import type { FunctionReturnType } from 'convex/server';
 import type { api } from '../../convex/_generated/api';
-import type { StartupContent } from '$lib/data/startup/content';
+import type { DiscussionList } from '$lib/discussions/validators';
 import { canonicalJson } from '$lib/utils/canonical-json';
 
 export type BuyerPageContext = Extract<
 	FunctionReturnType<typeof api.buyer.links.pageContext>,
 	{ status: 'current' }
 >;
-export type BuyerStartup = FunctionReturnType<typeof api.buyer.links.routeBootstrap>;
-export type BuyerReadIdentity = NonNullable<
-	FunctionReturnType<typeof api.buyer.links.routeContent>
->['identity'];
-export type BuyerStartupContent = StartupContent<
-	BuyerReadIdentity,
-	NonNullable<FunctionReturnType<typeof api.buyer.links.routeContent>>['content']
->;
+export type BuyerOpening = FunctionReturnType<typeof api.buyer.links.routeOpening>;
+export type BuyerCurrentOpening = Extract<BuyerOpening, { status: 'current' }>;
+export type BuyerReadIdentity = BuyerCurrentOpening['identity'];
 export type BuyerStartupStreams = {
-	bootstrap?: Promise<BuyerStartup | null> | null;
-	content?: Promise<BuyerStartupContent | null> | null;
+	opening?: Promise<BuyerOpening | null> | null;
+	discussions?: Promise<DiscussionList | null> | null;
 };
 
 /** Compare the state projection only, even when a document also carries blocks/explanations. */

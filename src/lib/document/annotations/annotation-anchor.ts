@@ -7,6 +7,7 @@ import {
 } from '$lib/document/source/source-model';
 import { pointPosition, type SourceIndex } from '$lib/document/source/source-index';
 import type { ResolvedRun } from '$lib/document/model';
+import { getTokenMeta } from '$lib/document/render-dom';
 
 export interface AnnotationActivation {
 	owner: HTMLElement;
@@ -31,30 +32,35 @@ type TokenCoordinates = {
 };
 
 function tokenCoordinates(token: HTMLElement): TokenCoordinates | undefined {
-	let visualSource: SourceTarget | undefined;
-	try {
-		if (token.dataset.visualSource)
+	const meta = getTokenMeta(token);
+	let visualSource: SourceTarget | undefined = meta?.visualSource;
+	if (!visualSource && token.dataset.visualSource) {
+		try {
 			visualSource = JSON.parse(token.dataset.visualSource) as SourceTarget;
-	} catch {
-		return;
+		} catch {
+			return;
+		}
 	}
 	visualSource ??= token.dataset.annotationBoundary
 		? { kind: 'boundary', afterBlockKey: token.dataset.annotationBoundary }
 		: undefined;
 	const point =
 		(visualSource && isTextTarget(visualSource) ? visualSource.range.start : undefined) ??
-		(token.dataset.sourceStartKey
-			? {
-					sourceKey: token.dataset.sourceStartKey,
-					offset: Number(token.dataset.sourceStartOffset)
-				}
-			: undefined);
+		(meta?.source?.start ??
+			(token.dataset.sourceStartKey
+				? {
+						sourceKey: token.dataset.sourceStartKey,
+						offset: Number(token.dataset.sourceStartOffset)
+					}
+				: undefined));
 	return point || visualSource
 		? {
 				point,
 				visualSource,
-				generated: token.dataset.generated as ResolvedRun['generated'],
-				generatedOffset: visualSource ? Number(token.dataset.generatedOffset ?? 0) : undefined
+				generated: (meta?.generated ?? token.dataset.generated) as ResolvedRun['generated'],
+				generatedOffset: visualSource
+					? (meta?.generatedOffset ?? Number(token.dataset.generatedOffset ?? 0))
+					: undefined
 			}
 		: undefined;
 }

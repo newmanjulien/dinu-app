@@ -8,7 +8,7 @@ import { preflight, upload } from './templates/setup';
 import { upload as uploadAvatar, preflight as avatarPreflight } from './accounts/avatars';
 import { webhook as calWebhook } from './csm/bookings';
 import { readTextBody } from '../lib/utils/http-body';
-import { readDiscussionRequest } from '../lib/discussions/transport';
+import { readDiscussionRequest } from '../lib/discussions/request-validators';
 import { readActivity } from '../lib/buyer/activity-transport';
 import { validBuyerToken } from '../lib/buyer/tracking';
 import { matchesIngestSecret } from './platform/lib/httpSecurity';

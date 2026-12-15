@@ -44,14 +44,92 @@ function itemAddress(
 	};
 }
 
+function resolveAliasTarget(
+	from: string,
+	to: string,
+	aliases: ReadonlyMap<string, string>,
+	redirected: Map<string, string[]>
+) {
+	const seen = new Set([from]);
+	let target = to;
+	while (aliases.has(target)) {
+		if (seen.has(target)) throw new PlaybookValidationError('Cyclic paragraph merge.');
+		seen.add(target);
+		target = aliases.get(target)!;
+	}
+	const sources = redirected.get(target) ?? [];
+	sources.push(from);
+	redirected.set(target, sources);
+}
+
+function resolveBlockAddress(
+	block: Pick<SourceBlock, 'numbering'>,
+	result: Map<string, Address>,
+	positions: Map<string, number>,
+	redirected: ReadonlyMap<string, string[]>
+) {
+	const item = block.numbering;
+	if (!item) return;
+	const parent = item.parentItemKey ? result.get(item.parentItemKey) : undefined;
+	if (item.parentItemKey && !parent)
+		throw new PlaybookValidationError(`Missing parent address: ${item.itemKey}`);
+	const position = item.start ?? (positions.get(item.sequenceKey) ?? 0) + 1;
+	let token = numberValue(item.style, position, item.alphabeticStyle === 'sequential');
+	if (item.minimumDigits) token = token.padStart(item.minimumDigits, '0');
+	const values = [...(parent?.tokens ?? []), token];
+	const format = (pattern: NumberPattern) => formatNumberPattern(pattern, values);
+	const originalDepth = Math.max(
+		...item.labelPattern.map((part) => ('level' in part ? part.level : 0))
+	);
+	const depthChanged = originalDepth !== values.length;
+	const adapt = (pattern: NumberPattern): NumberPattern => {
+		if (!depthChanged) return pattern;
+		const ancestor = pattern.findLastIndex(
+			(part) => 'level' in part && part.level < originalDepth
+		);
+		return [
+			...(ancestor >= 0 ? (parent?.pattern ?? []) : []),
+			...pattern
+				.slice(ancestor + 1)
+				.map((part) => ('level' in part ? { ...part, level: values.length } : part))
+		];
+	};
+	const labelPattern = adapt(item.labelPattern);
+	const label = format(labelPattern);
+	const adaptedRefPattern = item.referencePattern ? adapt(item.referencePattern) : undefined;
+	const address = adaptedRefPattern
+		? { pattern: adaptedRefPattern, address: format(adaptedRefPattern) }
+		: itemAddress(parent, labelPattern, label);
+	positions.set(item.sequenceKey, position);
+	const resolved: Address = {
+		numbering: {
+			...item,
+			...(parent ? { parentItemKey: parent.numbering.itemKey } : {}),
+			labelPattern,
+			...(adaptedRefPattern ? { referencePattern: adaptedRefPattern } : {})
+		},
+		position,
+		label,
+		tokens: values,
+		...address,
+		...(depthChanged ? { redirectedTo: item.itemKey } : {})
+	};
+	result.set(item.itemKey, resolved);
+	for (const key of redirected.get(item.itemKey) ?? [])
+		result.set(key, { ...resolved, redirectedTo: item.itemKey });
+}
+
 /** Sequences are counted in document order. A child address uses its parent's active address. */
 export function numberAddresses(
-	blocks: readonly Pick<SourceBlock, 'numbering'>[]
+	blocks: readonly Pick<SourceBlock, 'numbering'>[],
+	aliases: ReadonlyMap<string, string> = new Map()
 ): Map<string, Address> {
-	const iterator = iterateNumberAddresses(blocks);
-	let next = iterator.next();
-	while (!next.done) next = iterator.next();
-	return next.value;
+	const result = new Map<string, Address>();
+	const positions = new Map<string, number>();
+	const redirected = new Map<string, string[]>();
+	for (const [from, to] of aliases) resolveAliasTarget(from, to, aliases, redirected);
+	for (const block of blocks) resolveBlockAddress(block, result, positions, redirected);
+	return result;
 }
 
 export function* iterateNumberAddresses(
@@ -62,68 +140,12 @@ export function* iterateNumberAddresses(
 	const positions = new Map<string, number>();
 	const redirected = new Map<string, string[]>();
 	for (const [from, to] of aliases) {
-		const seen = new Set([from]);
-		let target = to;
-		while (aliases.has(target)) {
-			if (seen.has(target)) throw new PlaybookValidationError('Cyclic paragraph merge.');
-			seen.add(target);
-			target = aliases.get(target)!;
-		}
-		const sources = redirected.get(target) ?? [];
-		sources.push(from);
-		redirected.set(target, sources);
+		resolveAliasTarget(from, to, aliases, redirected);
 		yield undefined;
 	}
 	for (const block of blocks) {
-		const item = block.numbering;
 		yield undefined;
-		if (!item) continue;
-		const parent = item.parentItemKey ? result.get(item.parentItemKey) : undefined;
-		if (item.parentItemKey && !parent)
-			throw new PlaybookValidationError(`Missing parent address: ${item.itemKey}`);
-		const position = item.start ?? (positions.get(item.sequenceKey) ?? 0) + 1;
-		let token = numberValue(item.style, position, item.alphabeticStyle === 'sequential');
-		if (item.minimumDigits) token = token.padStart(item.minimumDigits, '0');
-		const values = [...(parent?.tokens ?? []), token];
-		const format = (pattern: NumberPattern) => formatNumberPattern(pattern, values);
-		const originalDepth = Math.max(
-			...item.labelPattern.map((part) => ('level' in part ? part.level : 0))
-		);
-		const depthChanged = originalDepth !== values.length;
-		function adapt(pattern: NumberPattern): NumberPattern {
-			if (!depthChanged) return pattern;
-			const ancestor = pattern.findLastIndex(
-				(part) => 'level' in part && part.level < originalDepth
-			);
-			return [
-				...(ancestor >= 0 ? (parent?.pattern ?? []) : []),
-				...pattern
-					.slice(ancestor + 1)
-					.map((part) => ('level' in part ? { ...part, level: values.length } : part))
-			];
-		}
-		const labelPattern = adapt(item.labelPattern);
-		const label = format(labelPattern);
-		const address = item.referencePattern
-			? { pattern: adapt(item.referencePattern), address: format(adapt(item.referencePattern)) }
-			: itemAddress(parent, labelPattern, label);
-		positions.set(item.sequenceKey, position);
-		const resolved: Address = {
-			numbering: {
-				...item,
-				...(parent ? { parentItemKey: parent.numbering.itemKey } : {}),
-				labelPattern,
-				...(item.referencePattern ? { referencePattern: adapt(item.referencePattern) } : {})
-			},
-			position,
-			label,
-			tokens: values,
-			...address,
-			...(depthChanged ? { redirectedTo: item.itemKey } : {})
-		};
-		result.set(item.itemKey, resolved);
-		for (const key of redirected.get(item.itemKey) ?? [])
-			result.set(key, { ...resolved, redirectedTo: item.itemKey });
+		resolveBlockAddress(block, result, positions, redirected);
 	}
 	return result;
 }

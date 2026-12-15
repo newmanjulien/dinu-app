@@ -1,4 +1,6 @@
 <script lang="ts">
+	import '@fontsource/newsreader/400.css';
+	import '@fontsource/newsreader/500.css';
 	import type { AuthQuote } from './types';
 
 	type Props = {

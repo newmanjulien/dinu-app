@@ -99,12 +99,14 @@ export function validateDocumentSource(blocks: readonly SourceBlock[]) {
 					throw new PlaybookValidationError(`Missing or late numbering parent: ${item.itemKey}`);
 			}
 			const sequence = sequences.get(item.sequenceKey);
+			const labelKey = patternKey(item.labelPattern);
+			const refKey = patternKey(item.referencePattern);
 			if (
 				sequence &&
 				(sequence.parent !== item.parentItemKey ||
 					sequence.style !== item.style ||
-					sequence.pattern !== patternKey(item.labelPattern) ||
-					sequence.reference !== patternKey(item.referencePattern) ||
+					sequence.pattern !== labelKey ||
+					sequence.reference !== refKey ||
 					sequence.minimumDigits !== item.minimumDigits ||
 					sequence.alphabeticStyle !== item.alphabeticStyle)
 			)
@@ -112,8 +114,8 @@ export function validateDocumentSource(blocks: readonly SourceBlock[]) {
 			sequences.set(item.sequenceKey, {
 				parent: item.parentItemKey,
 				style: item.style,
-				pattern: patternKey(item.labelPattern),
-				reference: patternKey(item.referencePattern),
+				pattern: labelKey,
+				reference: refKey,
 				minimumDigits: item.minimumDigits,
 				alphabeticStyle: item.alphabeticStyle
 			});

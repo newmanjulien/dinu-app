@@ -23,6 +23,19 @@ const encoder = new TextEncoder();
 const FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/;
 const sources = new WeakMap<readonly SourceBlock[], ImmutableDocumentSource>();
 
+/** Native WebCrypto SHA-256 off the JS main thread, with @noble/hashes fallback for non-secure contexts. */
+export async function sha256Hex(text: string): Promise<string> {
+	const bytes = encoder.encode(text);
+	const subtle = globalThis.crypto?.subtle;
+	if (subtle) {
+		const digest = new Uint8Array(await subtle.digest('SHA-256', bytes));
+		let hex = '';
+		for (let i = 0; i < digest.length; i++) hex += digest[i].toString(16).padStart(2, '0');
+		return hex;
+	}
+	return bytesToHex(sha256(bytes));
+}
+
 function validCertified(certified?: CertifiedSource): certified is CertifiedSource {
 	return Boolean(
 		certified &&
@@ -102,6 +115,33 @@ export function immutableDocumentSource(
 	const source: ImmutableDocumentSource = Object.freeze({
 		blocks: frozen,
 		identity: bytesToHex(sha256(utf8ToBytes(fullJson))),
+		blockBytes: Object.freeze(blockBytes),
+		jsonBytes:
+			2 + Math.max(0, frozen.length - 1) + blockBytes.reduce((sum, bytes) => sum + bytes, 0)
+	});
+	sources.set(frozen, source);
+	return source;
+}
+
+/** Async variant for IndexedDB/disk verification using native WebCrypto SHA-256 when available. */
+export async function immutableDocumentSourceAsync(
+	blocks: readonly SourceBlock[],
+	certified?: CertifiedSource
+): Promise<ImmutableDocumentSource> {
+	const known = sources.get(blocks);
+	if (known) return known;
+	if (validCertified(certified)) return immutableDocumentSource(blocks, certified);
+	validateStorageArrays(blocks);
+	const frozen = snapshot(blocks);
+	const knownFrozen = sources.get(frozen);
+	if (knownFrozen) return knownFrozen;
+	const serialized = frozen.map((block) => canonicalJson(block));
+	const blockBytes = serialized.map((block) => encoder.encode(block).byteLength);
+	const fullJson = `[${serialized.join(',')}]`;
+	const identity = await sha256Hex(fullJson);
+	const source: ImmutableDocumentSource = Object.freeze({
+		blocks: frozen,
+		identity,
 		blockBytes: Object.freeze(blockBytes),
 		jsonBytes:
 			2 + Math.max(0, frozen.length - 1) + blockBytes.reduce((sum, bytes) => sum + bytes, 0)

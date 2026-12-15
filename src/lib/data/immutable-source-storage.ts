@@ -3,13 +3,16 @@ import { sourceContentKey } from './content-addresses';
 import { jsonUtf8Bytes, storageRecordBytes, STORAGE_BYTE_FORMAT } from '$lib/utils/json-bytes';
 import {
 	materializeContent,
-	sourceFingerprint,
 	type FrozenContentIdentity,
 	type ImmutableContentWire
 } from '$lib/document/source/content-wire';
 import type { SourceBlock } from '$lib/document/source/source-model';
 import { validTemplate } from '$lib/templates/content-validation';
-import { immutableDocumentSource, immutablePlainData } from '$lib/document/source/immutable-source';
+import {
+	immutableDocumentSource,
+	immutableDocumentSourceAsync,
+	immutablePlainData
+} from '$lib/document/source/immutable-source';
 
 type Source = { kind: 'source'; fingerprint: string; blocks: SourceBlock[] };
 type Definition<T extends { blocks: SourceBlock[] }> = {
@@ -126,7 +129,11 @@ export class ImmutableSourceStorage<T extends { blocks: SourceBlock[] }> {
 		this.engine.remove(id, current);
 	}
 
-	async readSource(id: string, signal?: AbortSignal): Promise<SourceBlock[] | undefined> {
+	async readSource(
+		id: string,
+		signal?: AbortSignal,
+		options?: { skipTemplateValidation?: boolean }
+	): Promise<SourceBlock[] | undefined> {
 		if (!fingerprint(id)) return;
 		const key = sourceContentKey(id);
 		const value = await this.engine.get(
@@ -137,17 +144,17 @@ export class ImmutableSourceStorage<T extends { blocks: SourceBlock[] }> {
 				value.kind === 'source' &&
 				value.fingerprint === id &&
 				Array.isArray(value.blocks) &&
-				validTemplate(
-					{ blocks: value.blocks, blockCount: value.blocks.length, items: [], itemCount: 0 },
-					''
-				),
+				(options?.skipTemplateValidation ||
+					validTemplate(
+						{ blocks: value.blocks, blockCount: value.blocks.length, items: [], itemCount: 0 },
+						''
+					)),
 			signal
 		);
 		if (!value || value.kind !== 'source') return;
-		const source = immutableDocumentSource(value.blocks);
-		const actual = await sourceFingerprint(source.blocks);
+		const source = await immutableDocumentSourceAsync(value.blocks);
 		signal?.throwIfAborted();
-		if (actual !== id) {
+		if (source.identity !== id) {
 			this.engine.reject(key);
 			return;
 		}
@@ -166,7 +173,9 @@ export class ImmutableSourceStorage<T extends { blocks: SourceBlock[] }> {
 			signal
 		);
 		if (!value || value.kind !== 'version') return;
-		const blocks = await this.readSource(value.wire.identity.templateSourceFingerprint, signal);
+		const blocks = await this.readSource(value.wire.identity.templateSourceFingerprint, signal, {
+			skipTemplateValidation: true
+		});
 		signal?.throwIfAborted();
 		if (!blocks) {
 			this.engine.reject(id);

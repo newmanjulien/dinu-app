@@ -6,7 +6,12 @@ import {
 import { PlaybookValidationError } from '../../playbook/validation-error';
 import type { SourceBlock, InlineSource, SourcePoint } from './source-model';
 import { numberSourceKey } from './source-model';
-import { iterateNumberAddresses, referenceText, type Address } from '../numbering/numbering';
+import {
+	iterateNumberAddresses,
+	numberAddresses,
+	referenceText,
+	type Address
+} from '../numbering/numbering';
 
 export interface SourceUnit {
 	readonly sourceKey: string;
@@ -50,18 +55,7 @@ export interface StructuralBoundary {
 export function isEmptyParagraphUnits(units: readonly Pick<SourceUnit, 'displayText'>[]): boolean {
 	return units.every((unit) => /^[\t ]*$/u.test(unit.displayText));
 }
-/** Copies display/coordinate data; generated display changes never change source coordinates. */
-export function buildSourceIndex(blocks: readonly SourceBlock[]): SourceIndex {
-	const iterator = iterateSourceIndex(blocks);
-	let next = iterator.next();
-	while (!next.done) next = iterator.next();
-	return next.value;
-}
-
-export function* iterateSourceIndex(
-	blocks: readonly SourceBlock[]
-): Generator<undefined, SourceIndex> {
-	const addresses = yield* iterateNumberAddresses(blocks);
+function createSourceIndexBuilder(addresses: ReadonlyMap<string, Address>) {
 	const units: SourceUnit[] = [];
 	const byKey = new Map<string, SourceUnit>();
 	const containers = new Map<string, SourceContainer>();
@@ -73,61 +67,8 @@ export function* iterateSourceIndex(
 	let position = 0;
 	let region = 0;
 	let previousOrder = -1;
-	function* container(block: SourceBlock, containerKey: string, content: readonly InlineSource[]) {
-		const local: SourceUnit[] = [];
-		function add(sourceKey: string, kind: SourceUnit['kind'], length: number, displayText: string) {
-			if (!sourceKey.trim() || sourceKey !== sourceKey.trim() || byKey.has(sourceKey))
-				throw new PlaybookValidationError(`Invalid or duplicate source: ${sourceKey}`);
-			const unit = Object.freeze({
-				sourceKey,
-				kind,
-				length,
-				displayText,
-				blockKey: block.blockKey,
-				containerKey,
-				position
-			});
-			units.push(unit);
-			local.push(unit);
-			byKey.set(sourceKey, unit);
-			position += length;
-		}
-		if (block.kind !== 'table' && block.numbering)
-			add(
-				numberSourceKey(block.numbering.itemKey),
-				'number',
-				1,
-				addresses.get(block.numbering.itemKey)?.label ?? ''
-			);
-		for (const atom of content) {
-			yield undefined;
-			if (atom.sourceKey.startsWith('number:') || atom.sourceKey.startsWith('gap:'))
-				throw new PlaybookValidationError(`Reserved source namespace: ${atom.sourceKey}`);
-			add(
-				atom.sourceKey,
-				atom.kind,
-				atom.kind === 'text' ? atom.text.length : 1,
-				atom.kind === 'text' ? atom.text : referenceText(atom, addresses)
-			);
-		}
-		if (!local.length)
-			throw new PlaybookValidationError(
-				`Container needs a persisted empty text anchor: ${containerKey}`
-			);
-		if (containers.has(containerKey))
-			throw new PlaybookValidationError(`Duplicate container: ${containerKey}`);
-		containers.set(
-			containerKey,
-			Object.freeze({
-				blockKey: block.blockKey,
-				containerKey,
-				region,
-				units: Object.freeze(local)
-			})
-		);
-		position++; // Structural boundaries are distinct even for two empty containers.
-	}
-	for (const block of blocks) {
+
+	function addBlock(block: SourceBlock) {
 		if (
 			!block.blockKey.trim() ||
 			block.blockKey.startsWith('gap:') ||
@@ -146,29 +87,107 @@ export function* iterateSourceIndex(
 		if (block.kind === 'table') {
 			// Static tables have no selectable source, but separate flow even when empty.
 			region++;
-		} else {
-			yield* container(block, block.blockKey, block.content);
-			if (isEmptyParagraphUnits(containers.get(block.blockKey)!.units))
-				emptyParagraphs.add(block.blockKey);
+			return;
 		}
+		const local: SourceUnit[] = [];
+		const addUnit = (
+			sourceKey: string,
+			kind: SourceUnit['kind'],
+			length: number,
+			displayText: string
+		) => {
+			if (!sourceKey.trim() || sourceKey !== sourceKey.trim() || byKey.has(sourceKey))
+				throw new PlaybookValidationError(`Invalid or duplicate source: ${sourceKey}`);
+			const unit = Object.freeze({
+				sourceKey,
+				kind,
+				length,
+				displayText,
+				blockKey: block.blockKey,
+				containerKey: block.blockKey,
+				position
+			});
+			units.push(unit);
+			local.push(unit);
+			byKey.set(sourceKey, unit);
+			position += length;
+		};
+		if (block.numbering)
+			addUnit(
+				numberSourceKey(block.numbering.itemKey),
+				'number',
+				1,
+				addresses.get(block.numbering.itemKey)?.label ?? ''
+			);
+		for (const atom of block.content) {
+			if (atom.sourceKey.startsWith('number:') || atom.sourceKey.startsWith('gap:'))
+				throw new PlaybookValidationError(`Reserved source namespace: ${atom.sourceKey}`);
+			addUnit(
+				atom.sourceKey,
+				atom.kind,
+				atom.kind === 'text' ? atom.text.length : 1,
+				atom.kind === 'text' ? atom.text : referenceText(atom, addresses)
+			);
+		}
+		if (!local.length)
+			throw new PlaybookValidationError(
+				`Container needs a persisted empty text anchor: ${block.blockKey}`
+			);
+		if (containers.has(block.blockKey))
+			throw new PlaybookValidationError(`Duplicate container: ${block.blockKey}`);
+		const frozenLocal = Object.freeze(local);
+		containers.set(
+			block.blockKey,
+			Object.freeze({
+				blockKey: block.blockKey,
+				containerKey: block.blockKey,
+				region,
+				units: frozenLocal
+			})
+		);
+		position++; // Structural boundaries are distinct even for two empty containers.
+		if (isEmptyParagraphUnits(frozenLocal)) emptyParagraphs.add(block.blockKey);
+	}
+
+	function finish(): SourceIndex {
+		// Structural boundaries are metadata, not zero-length source text. In particular they never
+		// enter `units`, `byKey`, or `containers`, so text algorithms cannot mistake one for content.
+		const structuralBoundaries = computeStructuralBoundaries(orderedBlocks, (key) =>
+			emptyParagraphs.has(key)
+		);
+		return {
+			units: Object.freeze(units),
+			byKey,
+			containers,
+			blocks: blockMap,
+			orderedBlocks: Object.freeze(orderedBlocks),
+			blockOrdinals,
+			numberingItems,
+			addresses,
+			structuralBoundaries
+		};
+	}
+
+	return { addBlock, finish };
+}
+
+/** Copies display/coordinate data; generated display changes never change source coordinates. */
+export function buildSourceIndex(blocks: readonly SourceBlock[]): SourceIndex {
+	const builder = createSourceIndexBuilder(numberAddresses(blocks));
+	for (const block of blocks) builder.addBlock(block);
+	return builder.finish();
+}
+
+export function* iterateSourceIndex(
+	blocks: readonly SourceBlock[]
+): Generator<undefined, SourceIndex> {
+	const addresses = yield* iterateNumberAddresses(blocks);
+	const builder = createSourceIndexBuilder(addresses);
+	for (const block of blocks) {
+		builder.addBlock(block);
 		yield undefined;
 	}
-	// Structural boundaries are metadata, not zero-length source text. In particular they never
-	// enter `units`, `byKey`, or `containers`, so text algorithms cannot mistake one for content.
-	const structuralBoundaries = computeStructuralBoundaries(orderedBlocks, (key) =>
-		emptyParagraphs.has(key)
-	);
-	return {
-		units: Object.freeze(units),
-		byKey,
-		containers,
-		blocks: blockMap,
-		orderedBlocks: Object.freeze(orderedBlocks),
-		blockOrdinals,
-		numberingItems,
-		addresses,
-		structuralBoundaries
-	};
+	return builder.finish();
 }
 export function resolvePoint(index: SourceIndex, point: SourcePoint): SourceUnit;
 export function resolvePoint(index: ValidationSourceFacts, point: SourcePoint): ValidationUnit;

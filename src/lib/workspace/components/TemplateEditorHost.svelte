@@ -4,7 +4,6 @@
 	import { page } from '$app/state';
 	import LoadingState from '$lib/ui/LoadingState.svelte';
 	import DocumentBottomBar from '$lib/document/components/layout/DocumentBottomBar.svelte';
-	import DocumentSkeleton from '$lib/document/components/skeletons/DocumentSkeleton.svelte';
 	import SegmentedToggle, {
 		type SegmentedToggleOption
 	} from '$lib/document/components/tools/SegmentedToggle.svelte';
@@ -231,7 +230,7 @@
 				</LoadingState>
 			{:else}
 				<WorkspacePresentationReporter outcome="pending" />
-				<DocumentSkeleton template label="Loading template editor" />
+				<div role="status" class="sr-only">Loading template editor</div>
 			{/if}
 		</WorkspaceRouteFrame>
 	</div>

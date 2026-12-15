@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { DiscussionStore } from '$lib/discussions/state/discussion-store.svelte';
+	import { useConvexClient } from 'convex-svelte';
+	import { DiscussionStore } from '$lib/discussions/state/discussion-store.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { LayoutProfiler } from '$lib/document/pagination/profiler';
 	import LayoutProfileSurface from '$lib/document/components/layout/LayoutProfileSurface.svelte';
@@ -27,8 +28,6 @@
 	import BoxDismissal from '$lib/playbook/components/BoxDismissal.svelte';
 	import { getBuyerSession } from '../state/buyer-session.svelte';
 	import type { BuyerDocumentContent, BuyerDocumentStore } from '../state/document-store.svelte';
-	import BuyerDiscussions from './BuyerDiscussions.svelte';
-	import Button from '$lib/ui/Button.svelte';
 
 	type Content = BuyerDocumentContent;
 	let { contract }: { contract: BuyerDocumentStore } = $props();
@@ -38,7 +37,10 @@
 	const active = $derived(contract.allowed && contract.foreground && !contract.error);
 	const prepare = $derived(contract.allowed);
 	const failure = $derived(contract.error);
-	const activity = getBuyerSession()?.activity;
+	const publicClient = useConvexClient();
+	const buyerSession = getBuyerSession();
+	const activity = buyerSession?.activity;
+	const seller = buyerSession?.seller;
 	const profiles = setDocumentLayoutProfiles(
 		new DocumentLayoutProfiles(untrack(() => contract.scheduler))
 	);
@@ -132,6 +134,34 @@
 
 	const bindTools = (tools: DocumentToolControls) => contract.bindTools(generation, tools);
 	let discussions = $state.raw<DiscussionStore>();
+	const contentRevision = $derived(content.contentRevision);
+	$effect(() => {
+		void content.templateVersionId;
+		const current = untrack(
+			() =>
+				new DiscussionStore(
+					publicClient,
+					{ kind: 'buyer', token: contract.token },
+					() => contentRevision,
+					{
+						policy: () => seller?.discussionPolicy ?? { readOnly: false, generation: 0 },
+						buyerName: () => contract.buyerName,
+						sessionToken: (signal) => seller?.sessionToken(signal) ?? Promise.resolve(null),
+						seed: () => contract.discussionsSeed
+					}
+				)
+		);
+		discussions = current;
+		return () => {
+			current.destroy();
+			if (discussions === current) discussions = undefined;
+		};
+	});
+	$effect(() => {
+		const current = discussions;
+		const enabled = active && prepare;
+		untrack(() => current?.setActive(enabled));
+	});
 	let selectedId = $state<string | null>(null);
 	let selectedAnnotationId = $state<string | null>(null);
 	const selected = $derived(explanations.find((i) => i.itemId === selectedId));
@@ -165,26 +195,6 @@
 </script>
 
 <LayoutProfileSurface bind:surface={profiles.surface} />
-<svelte:boundary
-	onerror={() => {
-		console.error('Buyer discussions failed', { stage: 'session' });
-		untrack(() => (discussions = undefined));
-	}}
->
-	<BuyerDiscussions
-		{content}
-		token={contract.token}
-		{active}
-		{prepare}
-		onSession={(session) => (discussions = session)}
-	/>
-	{#snippet failed(_error, reset)}
-		<div role="alert" class="flex items-center justify-center gap-3 px-4 py-2 text-xs text-danger">
-			<span>Discussions are unavailable.</span>
-			<Button variant="secondary" onclick={reset}>Retry discussions</Button>
-		</div>
-	{/snippet}
-</svelte:boundary>
 <BoxDismissal
 	{owner}
 	active={active && Boolean(selected)}

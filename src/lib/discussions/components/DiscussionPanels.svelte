@@ -8,7 +8,11 @@
 	import DocumentPanelBody from '$lib/document/components/layout/DocumentPanelBody.svelte';
 	import Hint from '$lib/ui/Hint.svelte';
 	import InlineAction from '$lib/playbook/components/InlineAction.svelte';
-	import { captureDiscussionAnchor, discussionDomRange, indexDiscussionDom } from '../dom-anchor';
+	import {
+		captureDiscussionAnchor,
+		DiscussionDomCache,
+		discussionDomRange
+	} from '../dom-anchor';
 	import { packAnnotationRail } from '../annotation-rail-layout';
 	import DiscussionRootCard from './DiscussionRootCard.svelte';
 	import DiscussionThread from './DiscussionThread.svelte';
@@ -121,7 +125,7 @@
 			key: thread.id,
 			id: thread.id,
 			anchor: thread.anchor,
-			available: session.authorized
+			available: session.authorized || session.seeded
 		})),
 		...(visibleComposerCard
 			? [
@@ -134,37 +138,16 @@
 				]
 			: [])
 	]);
-	let domCache:
-		| {
-				root: HTMLElement;
-				render: unknown;
-				pages: unknown;
-				index: ReturnType<typeof indexDiscussionDom>;
-		  }
-		| undefined;
+	const domCache = new DiscussionDomCache();
 	$effect(() => {
 		void documentRoot;
 		void renderRevision;
-		void domRevision;
 		void active;
-		domCache = undefined;
 		toolbar = null;
 	});
 	function index() {
 		if (!documentRoot) return;
-		if (
-			!domCache ||
-			domCache.root !== documentRoot ||
-			domCache.render !== renderRevision ||
-			domCache.pages !== domRevision
-		)
-			domCache = {
-				root: documentRoot,
-				render: renderRevision,
-				pages: domRevision,
-				index: indexDiscussionDom(documentRoot)
-			};
-		return domCache.index;
+		return domCache.read(documentRoot, renderRevision, domRevision);
 	}
 
 	$effect(() => {
@@ -456,6 +439,8 @@
 		if (id === 'composer') focusComposer();
 		if (!session.readOnly && !session.viewer) void session.loadViewer();
 	}
+	let resizeObserver: ResizeObserver | undefined;
+	const observedCards = new Set<HTMLElement>();
 	onMount(() => {
 		let selectionFrame: number | undefined;
 		const updateSelection = () => {
@@ -488,8 +473,10 @@
 		};
 
 		const observer = new ResizeObserver(schedule);
+		resizeObserver = observer;
 		if (rail) observer.observe(rail);
 		if (layout) observer.observe(layout);
+		for (const card of observedCards) observer.observe(card);
 		document.addEventListener('selectionchange', updateSelection);
 		document.addEventListener('pointerdown', pointerDown);
 		window.addEventListener('pointerup', pointerUp);
@@ -501,6 +488,7 @@
 		schedule();
 		return () => {
 			observer.disconnect();
+			if (resizeObserver === observer) resizeObserver = undefined;
 			document.removeEventListener('selectionchange', updateSelection);
 			document.removeEventListener('pointerdown', pointerDown);
 			window.removeEventListener('pointerup', pointerUp);
@@ -511,16 +499,22 @@
 		};
 	});
 	function observeCard(node: HTMLElement) {
-		const observer = new ResizeObserver(schedule);
-		observer.observe(node);
+		observedCards.add(node);
+		resizeObserver?.observe(node);
 		schedule();
-		return { destroy: () => observer.disconnect() };
+		return {
+			destroy: () => {
+				observedCards.delete(node);
+				resizeObserver?.unobserve(node);
+			}
+		};
 	}
 
 	onDestroy(() => {
 		alive = false;
 		selectionGeometryListeners.clear();
-		domCache = undefined;
+		observedCards.clear();
+		domCache.clear();
 		if (frame !== undefined) cancelAnimationFrame(frame);
 	});
 </script>

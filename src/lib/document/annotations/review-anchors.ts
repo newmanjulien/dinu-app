@@ -1,6 +1,7 @@
 import type { ReviewTag } from '$lib/contracts/approval';
 import { targetPosition } from '$lib/document/ranges';
 import { pointPosition } from '$lib/document/source/source-index';
+import { getTokenMeta } from '$lib/document/render-dom';
 import {
 	isTextTarget,
 	type SourceRange,
@@ -169,14 +170,15 @@ export class ReviewAnchorProjector {
 					element.querySelectorAll<HTMLElement>('[data-document-token]')
 				).flatMap((span) => {
 					try {
-						const visualSource: SourceTarget | undefined = span.dataset.visualSource
-							? JSON.parse(span.dataset.visualSource)
-							: undefined;
+						const meta = getTokenMeta(span);
+						const visualSource: SourceTarget | undefined =
+							meta?.visualSource ??
+							(span.dataset.visualSource ? JSON.parse(span.dataset.visualSource) : undefined);
 						const range: SourceRange | undefined = visualSource
 							? isTextTarget(visualSource)
 								? visualSource.range
 								: undefined
-							: {
+							: (meta?.source ?? {
 									start: {
 										sourceKey: span.dataset.sourceStartKey!,
 										offset: Number(span.dataset.sourceStartOffset)
@@ -185,7 +187,7 @@ export class ReviewAnchorProjector {
 										sourceKey: span.dataset.sourceEndKey!,
 										offset: Number(span.dataset.sourceEndOffset)
 									}
-								};
+								});
 						if (!range) return [];
 						return [
 							{
@@ -193,7 +195,7 @@ export class ReviewAnchorProjector {
 								start: pointPosition(index, range.start),
 								end: pointPosition(index, range.end),
 								blockKey: index.byKey.get(range.start.sourceKey)!.blockKey,
-								generated: Boolean(span.dataset.visualSource)
+								generated: Boolean(visualSource)
 							}
 						];
 					} catch {

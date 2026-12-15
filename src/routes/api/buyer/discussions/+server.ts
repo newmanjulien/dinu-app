@@ -1,4 +1,4 @@
-import { readDiscussionWriteRequest } from '$lib/discussions/transport';
+import { readDiscussionWriteRequest } from '$lib/discussions/request-validators';
 import { forwardBuyerDiscussion } from '$lib/server/buyer/discussions';
 import type { RequestHandler } from './$types';
 

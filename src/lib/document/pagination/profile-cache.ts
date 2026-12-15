@@ -6,7 +6,7 @@ export class LayoutProfileCache {
 	#active = new Map<string, BlockLayoutProfile>();
 	#profiles = new Map<string, BlockLayoutProfile>();
 
-	constructor(readonly capacity = 256) {
+	constructor(readonly capacity = 2048) {
 		if (!Number.isSafeInteger(capacity) || capacity < 1)
 			throw new RangeError('Layout profile cache capacity must be a positive integer.');
 	}

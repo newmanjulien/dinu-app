@@ -219,7 +219,7 @@ it.each(['saved', 'rep', 'buyer'] as const)(
 		first.forEach((page, i) => expect(pages()[i]).toBe(page));
 		expect(controller()).toBe(earlyController);
 		expect(document.getSelection()?.getRangeAt(0).startContainer).toBe(nativeStart);
-		expect(f.selectionBuild).toHaveBeenCalledTimes(1);
+		expect(f.selectionBuild).toHaveBeenCalledTimes(kind === 'buyer' ? 0 : 1);
 		expect(f.commits.mock.calls.length).toBeGreaterThan(earlyCommits);
 		const snapshot = f.renderer.snapshot,
 			nodes = pages(),
@@ -247,7 +247,8 @@ it.each([1, 12])(
 		expect(pages().length).toBeLessThan(3);
 		expect(pages()).toHaveLength(f.renderer.pending!.pages.length);
 		expect(f.renderer.snapshot).toBeNull();
-		expect(controller()).toBeUndefined();
+		expect(f.selectionBuild).not.toHaveBeenCalled();
+		expect(controller()).toBeDefined();
 		f.release();
 		await until(() => f.workspace.viewer.interactionEnabled);
 		expect(f.selectionBuild).toHaveBeenCalledTimes(1);

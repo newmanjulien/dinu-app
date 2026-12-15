@@ -22,6 +22,7 @@
 	import { setInteractionOwner } from '$lib/ui/interactions';
 	import { setAnnotationLabel } from '$lib/document/annotations/annotation-label';
 	import { DiscussionStore } from '$lib/discussions/state/discussion-store.svelte';
+	import type { DiscussionList } from '$lib/discussions/validators';
 	import DocumentViewer from '$lib/document/components/viewer/DocumentViewer.svelte';
 	import DocumentPanelCard from '$lib/document/components/layout/DocumentPanelCard.svelte';
 	import DocumentPanelBody from '$lib/document/components/layout/DocumentPanelBody.svelte';
@@ -32,6 +33,7 @@
 	let {
 		editor,
 		buyerLink,
+		initialDiscussions,
 		active = true,
 		paused = false,
 		interactionAdmitted = true,
@@ -40,6 +42,7 @@
 	}: {
 		editor: ContractSession;
 		buyerLink: ContractBuyerLink;
+		initialDiscussions?: DiscussionList;
 		active?: boolean;
 		paused?: boolean;
 		interactionAdmitted?: boolean;
@@ -170,7 +173,8 @@
 				generation: session.transportGeneration
 			}),
 			buyerName: () => editor.buyerName,
-			missingSellerName: () => !viewer().profile.name.trim()
+			missingSellerName: () => !viewer().profile.name.trim(),
+			seed: () => initialDiscussions
 		}
 	);
 	$effect(() => {

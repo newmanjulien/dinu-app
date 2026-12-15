@@ -49,13 +49,13 @@
 	function openSearch(trigger?: HTMLButtonElement) {
 		panel?.show('search', trigger);
 	}
-	function toggleSearch(trigger: HTMLButtonElement) {
+	function toggleSearch(trigger?: HTMLButtonElement) {
 		if (!searchEnabled) return;
 		if (searchOpen) {
 			closePanel();
 			return;
 		}
-		openSearch(trigger);
+		openSearch(trigger ?? panel?.visibleButton('search'));
 	}
 
 	function handleKeydown(event: KeyboardEvent) {

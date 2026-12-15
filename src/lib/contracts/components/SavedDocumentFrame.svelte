@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
+	import { useConvexClient } from 'convex-svelte';
+	import { api } from '../../../convex/_generated/api';
 	import type { Id } from '../../../convex/_generated/dataModel';
+	import type { DiscussionList } from '$lib/discussions/validators';
 	import type { ContractSession } from '$lib/contracts/state/contract-session.svelte';
 	import type { OperationStatus } from '$lib/workspace/chrome/operation-status';
 	import {
@@ -21,7 +24,6 @@
 	import WorkspacePresentationReporter from '$lib/workspace/components/WorkspacePresentationReporter.svelte';
 	import InteractionInputScope from '$lib/ui/InteractionInputScope.svelte';
 	import DocumentViewerSlot from '$lib/document/components/viewer/DocumentViewerSlot.svelte';
-	import DocumentSkeleton from '$lib/document/components/skeletons/DocumentSkeleton.svelte';
 	import BuyerLinkBar from '$lib/buyer/components/BuyerLinkBar.svelte';
 	import Button from '$lib/ui/Button.svelte';
 	import WorkspaceDocumentFeedback from '../../workspace/components/chrome/WorkspaceDocumentFeedback.svelte';
@@ -51,6 +53,7 @@
 	} = $props();
 
 	const runtime = getWorkspaceRuntime();
+	const client = useConvexClient();
 	const session = useViewerSession();
 	const section = getDocumentSection();
 	const resources = getDocumentResources();
@@ -67,6 +70,7 @@
 	const interactionOwner = setInteractionOwner(resource?.owner ?? Symbol('saved-document'));
 	const { source, viewer } = workspace;
 	onDestroy(() => {
+		releaseWarmDiscussions();
 		attachment?.release();
 	});
 
@@ -150,7 +154,50 @@
 	let commentsOpened = $state(false);
 	let commentsLoading: Promise<void> | undefined;
 	let commentsFailed = $state(false);
+	let warmedDiscussions = $state.raw<DiscussionList>();
+	let stopWarmDiscussions: (() => void) | undefined;
+	let warmDiscussionsTimer: ReturnType<typeof setTimeout> | undefined;
+	function releaseWarmDiscussions() {
+		clearTimeout(warmDiscussionsTimer);
+		warmDiscussionsTimer = undefined;
+		stopWarmDiscussions?.();
+		stopWarmDiscussions = undefined;
+	}
+	function warmCommentsDiscussions() {
+		if (
+			stopWarmDiscussions ||
+			warmedDiscussions !== undefined ||
+			commentsOpened ||
+			runtime.paused ||
+			!editor.buyerLink
+		)
+			return;
+		try {
+			const sub = client.onUpdate(
+				api.discussions.discussions.list,
+				{ access: { kind: 'seller', id: editor.id as Id<'contracts'> } },
+				(snapshot) => {
+					warmedDiscussions = snapshot;
+					releaseWarmDiscussions();
+				},
+				() => {
+					releaseWarmDiscussions();
+				}
+			);
+			stopWarmDiscussions = sub;
+			const cached = sub.getCurrentValue?.();
+			if (cached !== undefined) {
+				warmedDiscussions = cached;
+				releaseWarmDiscussions();
+				return;
+			}
+			warmDiscussionsTimer = setTimeout(releaseWarmDiscussions, 10_000);
+		} catch {
+			/* Optional warmup only. */
+		}
+	}
 	function loadCommentsView() {
+		warmCommentsDiscussions();
 		if (CommentsView || commentsLoading) return;
 		commentsFailed = false;
 		commentsLoading = import('./ContractCommentsView.svelte')
@@ -165,13 +212,20 @@
 			});
 	}
 	$effect(() => {
-		if (!editor.buyerLink) {
-			commentsOpened = false;
+		if (!editor.buyerLink || runtime.paused) {
+			releaseWarmDiscussions();
+			warmedDiscussions = undefined;
+			if (!editor.buyerLink) commentsOpened = false;
 			return;
 		}
 		if (commentsActive) {
 			commentsOpened = true;
 			loadCommentsView();
+		}
+	});
+	$effect(() => {
+		if (commentsOpened && CommentsView && stopWarmDiscussions) {
+			void tick().then(releaseWarmDiscussions);
 		}
 	});
 
@@ -318,6 +372,7 @@
 				<CommentsView
 					{editor}
 					buyerLink={editor.buyerLink}
+					initialDiscussions={warmedDiscussions}
 					active={commentsActive && !runtime.paused}
 					paused={runtime.paused}
 					{interactionAdmitted}
@@ -339,7 +394,7 @@
 						<Button variant="secondary" class="mt-4" onclick={loadCommentsView}>Try again</Button>
 					</div>
 				{:else}
-					<DocumentSkeleton label="Loading comments" />
+					<div role="status" class="sr-only">Loading comments</div>
 				{/if}
 			{/if}
 		{:else}

@@ -7,7 +7,7 @@
 
 <script lang="ts">
 	import { countStartupWork, recordColdStart } from '$lib/document/runtime/render-perf';
-	import { flushSync, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import '$lib/document/components/document.css';
 	import { LAYOUT_EPOCH, PAGE_FORMAT } from '$lib/document/pagination/page-format';
 	import type { PageFragment } from '$lib/document/pagination/types';
@@ -17,7 +17,6 @@
 		GeometryDetail,
 		LayoutProfiles
 	} from '$lib/document/pagination/profile';
-	import { validateBlockLayoutProfile } from '$lib/document/pagination/profile';
 	import {
 		StaleLayoutProfileError,
 		type LayoutProfileMetrics,
@@ -28,12 +27,11 @@
 		readTableColumns,
 		readTableProfile
 	} from '$lib/document/pagination/profile-dom';
-	import BlockFragment from '../render/BlockFragment.svelte';
+	import { renderBlockFragment } from '$lib/document/render-dom';
 	import { DOCUMENT_STYLE } from '$lib/document/format';
 
 	let { surface = $bindable() }: { surface?: LayoutProfileSurface } = $props();
 	let element: HTMLDivElement;
-	let fragments = $state.raw<readonly PageFragment[]>([]);
 
 	onMount(() => {
 		countStartupWork('profileSurfaceMount');
@@ -94,9 +92,15 @@
 			function write(next: readonly PageFragment[] = []) {
 				const startedAt = metrics ? performance.now() : 0;
 				try {
-					flushSync(() => {
-						fragments = next;
-					});
+					if (!next.length) {
+						element.replaceChildren();
+						return;
+					}
+					const doc = element.ownerDocument;
+					const batch = doc.createDocumentFragment();
+					for (const fragment of next)
+						batch.appendChild(renderBlockFragment(doc, fragment, { profileMode: true }));
+					element.replaceChildren(batch);
 				} finally {
 					if (metrics) metrics.profileDomUpdateMs += performance.now() - startedAt;
 				}
@@ -150,17 +154,10 @@
 					} else {
 						const current = currentElement(index);
 						try {
-							const value = read(block, () => {
+							const value = read(block, () =>
 								// A future unsupported paragraph must fail/fall back at its own demand.
-								const profile = readParagraph(
-									current,
-									whole,
-									detail,
-									index === 0 ? 'exact' : 'defer'
-								);
-								if (profile && !profile.lines) validateBlockLayoutProfile(profile);
-								return profile;
-							});
+								readParagraph(current, whole, detail, index === 0 ? 'exact' : 'defer')
+							);
 							if (value) measured.set(block, value);
 						} catch (cause) {
 							check();
@@ -213,8 +210,4 @@
 	bind:this={element}
 	style={DOCUMENT_STYLE}
 	style:--document-content-width={`${PAGE_FORMAT.contentWidth}px`}
->
-	{#each fragments as fragment}
-		<BlockFragment {fragment} profileMode />
-	{/each}
-</div>
+></div>

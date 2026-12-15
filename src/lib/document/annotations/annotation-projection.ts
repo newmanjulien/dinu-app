@@ -17,6 +17,7 @@ import type { ResolvedRun } from '../model';
 import type { PaginatedPage } from '../pagination/types';
 import type { AnnotationProjectionDocument } from '../runtime/types';
 import type { SelectionDocument } from '../selection/model';
+import { getTokenMeta } from '../render-dom';
 import { revealInDocumentViewport } from '../document-viewport';
 
 export type AnnotationDomRevision = {
@@ -37,6 +38,13 @@ type PageTokens = {
 	tokens: Map<string, Token[]>;
 	generated: Token[];
 };
+type OwnerBounds = {
+	measured: boolean;
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+};
 type Owner = {
 	element: HTMLElement;
 	anchor: Element;
@@ -44,6 +52,14 @@ type Owner = {
 	release: () => void;
 	group: string;
 	annotation: AnnotationMembership;
+	lastBounds?: OwnerBounds;
+};
+type TokenSlice = {
+	token: HTMLElement;
+	text: Text | null;
+	start: number;
+	end: number;
+	textLength: number;
 };
 
 /** Annotation membership is projected onto already prepared source/provenance. It never
@@ -55,6 +71,7 @@ export class DocumentAnnotationProjection {
 	private tokens = new Map<string, Token[]>();
 	private generated: Token[] = [];
 	private owners = new Map<string, Owner>();
+	private ownersByPage = new Map<number, Set<Owner>>();
 	private projected = new Map<string, { annotation: DocumentAnnotation; owners: string[] }>();
 	private containers = new WeakMap<Element, number>();
 	private nextContainer = 0;
@@ -95,8 +112,11 @@ export class DocumentAnnotationProjection {
 				passive: true,
 				signal: this.listeners.signal
 			});
-		this.releaseGeometry = highlights.subscribeGeometry((change) => {
-			if (change === 'measure' || change === 'invalidate') this.positionOwners();
+		this.releaseGeometry = highlights.subscribeGeometry((change, pages) => {
+			if (change === 'measure' || change === 'invalidate') {
+				if (pages) this.positionOwnersForPages(pages);
+				else this.positionOwners();
+			}
 			if (change === 'measure') this.completePreparation();
 		});
 		this.releaseRebind = highlights.subscribeAnnotationRebind((pages) => {
@@ -163,27 +183,29 @@ export class DocumentAnnotationProjection {
 					}
 				}
 				const pagesToProject = reusable ? dirtyPages : includedPages;
-				const byContainer = new Map<Element, { token: HTMLElement; range: Range }[]>();
-				for (const { token, range } of this.ranges(
+				const byContainer = new Map<Element, TokenSlice[]>();
+				for (const slice of this.tokenSlices(
 					annotation.target,
 					snapshot.source.sourceIndex,
 					pagesToProject
 				)) {
-					const container = token.closest('p, h1, h2, h3, td, th');
+					const container = slice.token.closest('p, h1, h2, h3, td, th');
 					if (!container) continue;
-					const ranges = byContainer.get(container) ?? [];
-					ranges.push({ token, range });
-					byContainer.set(container, ranges);
+					const slices = byContainer.get(container) ?? [];
+					slices.push(slice);
+					byContainer.set(container, slices);
 				}
 				for (const [container, coverage] of byContainer) {
-					coverage.sort((a, b) =>
-						a.token === b.token
-							? a.range.startOffset - b.range.startOffset
-							: a.token.compareDocumentPosition(b.token) & Node.DOCUMENT_POSITION_FOLLOWING
-								? -1
-								: 1
-					);
-					const ranges = coverage.map(({ range }) => range);
+					if (coverage.length > 1) {
+						coverage.sort((a, b) =>
+							a.token === b.token
+								? a.start - b.start
+								: a.token.compareDocumentPosition(b.token) & Node.DOCUMENT_POSITION_FOLLOWING
+									? -1
+									: 1
+						);
+					}
+					const ranges = this.coalesceRanges(coverage);
 					const page = container.closest<HTMLElement>('.document-page');
 					if (!page) continue;
 					const pageNumber = Number(page.dataset.pageNumber);
@@ -196,6 +218,7 @@ export class DocumentAnnotationProjection {
 					if (!owner || !owner.element.isConnected) {
 						if (owner) {
 							if (this.pendingPreparation?.owner === owner) this.pendingPreparation = null;
+							this.unindexOwnerPage(owner);
 							owner.release();
 							this.highlights.clearGroup(owner.group);
 						}
@@ -228,9 +251,14 @@ export class DocumentAnnotationProjection {
 							annotation: membership
 						};
 						this.owners.set(key, owner);
+						this.indexOwnerPage(owner);
 					}
 					owner.annotation = membership;
-					owner.page = pageNumber;
+					if (owner.page !== pageNumber) {
+						this.unindexOwnerPage(owner);
+						owner.page = pageNumber;
+						this.indexOwnerPage(owner);
+					}
 					const element = owner.element;
 					const state = this.updateState(owner, selected, capable, enabled);
 					if (state.changed) changed.add(owner.group);
@@ -242,7 +270,7 @@ export class DocumentAnnotationProjection {
 					const current = owner;
 					this.registry.updateOccurrence(element, {
 						ranges,
-						segments: coverage.map(({ token, range }) => this.segment(token, range)),
+						segments: coverage.map((slice) => this.segment(slice)),
 						prepare: () => this.prepare(current, false)
 					});
 					this.highlights.setGroup(
@@ -263,6 +291,7 @@ export class DocumentAnnotationProjection {
 		for (const [key, owner] of this.owners)
 			if (!next.has(key)) {
 				if (this.pendingPreparation?.owner === owner) this.pendingPreparation = null;
+				this.unindexOwnerPage(owner);
 				owner.release();
 				owner.element.remove();
 				this.highlights.clearGroup(owner.group);
@@ -414,11 +443,14 @@ export class DocumentAnnotationProjection {
 					(snapshot.view === 'effective' && token.dataset.generated === 'empty-hit-target')
 				)
 					continue;
-				let visual: SourceTarget | undefined;
-				try {
-					if (token.dataset.visualSource) visual = JSON.parse(token.dataset.visualSource);
-				} catch {
-					continue;
+				const meta = getTokenMeta(token);
+				let visual: SourceTarget | undefined = meta?.visualSource;
+				if (!visual && token.dataset.visualSource) {
+					try {
+						visual = JSON.parse(token.dataset.visualSource);
+					} catch {
+						continue;
+					}
 				}
 				if (visual) {
 					try {
@@ -464,15 +496,68 @@ export class DocumentAnnotationProjection {
 		if (previous.generated.length)
 			this.generated = this.generated.filter((token) => token.page !== number);
 	}
-	private *ranges(target: SourceTarget, index: SourceIndex, pages: ReadonlySet<number>) {
+	private indexOwnerPage(owner: Owner) {
+		let set = this.ownersByPage.get(owner.page);
+		if (!set) this.ownersByPage.set(owner.page, (set = new Set()));
+		set.add(owner);
+	}
+	private unindexOwnerPage(owner: Owner) {
+		const set = this.ownersByPage.get(owner.page);
+		if (!set) return;
+		set.delete(owner);
+		if (!set.size) this.ownersByPage.delete(owner.page);
+	}
+	private coalesceRanges(coverage: readonly TokenSlice[]): Range[] {
+		const ranges: Range[] = [];
+		let activeRange: Range | null = null;
+		let prev: TokenSlice | null = null;
+		for (const slice of coverage) {
+			if (!slice.text) {
+				const range = document.createRange();
+				range.selectNodeContents(slice.token);
+				ranges.push(range);
+				activeRange = null;
+				prev = null;
+				continue;
+			}
+			const contiguous =
+				activeRange !== null &&
+				prev !== null &&
+				prev.text !== null &&
+				prev.end === prev.textLength &&
+				slice.start === 0 &&
+				prev.token.nextSibling === slice.token;
+			if (contiguous && activeRange) {
+				activeRange.setEnd(slice.text, slice.end);
+			} else {
+				const range = document.createRange();
+				range.setStart(slice.text, slice.start);
+				range.setEnd(slice.text, slice.end);
+				ranges.push(range);
+				activeRange = range;
+			}
+			prev = slice;
+		}
+		return ranges;
+	}
+	private *tokenSlices(
+		target: SourceTarget,
+		index: SourceIndex,
+		pages: ReadonlySet<number>
+	): Generator<TokenSlice> {
 		if (target.kind === 'boundary') {
 			for (const token of this.generated)
 				if (pages.has(token.page) && token.visual && sameSourceTarget(target, token.visual)) {
 					const text = token.element.firstChild;
-					if (!text?.textContent?.length) continue;
-					const range = document.createRange();
-					range.selectNodeContents(token.element);
-					yield { token: token.element, range };
+					const length = text?.textContent?.length ?? 0;
+					if (!length) continue;
+					yield {
+						token: token.element,
+						text: text?.nodeType === Node.TEXT_NODE ? (text as Text) : null,
+						start: 0,
+						end: length,
+						textLength: length
+					};
 				}
 			return;
 		}
@@ -505,28 +590,33 @@ export class DocumentAnnotationProjection {
 			const from = Math.max(start, token.from),
 				to = Math.min(end, token.to);
 			if (!token.visual && from >= to) continue;
-			const range = document.createRange();
+			const textLength = text.textContent.length;
 			const direct = !token.visual && token.element.dataset.sourceKind === 'text';
-			range.setStart(text, direct ? from - token.from : 0);
-			range.setEnd(text, direct ? to - token.from : text.textContent.length);
-			yield { token: token.element, range };
+			yield {
+				token: token.element,
+				text: text as Text,
+				start: direct ? from - token.from : 0,
+				end: direct ? to - token.from : textLength,
+				textLength
+			};
 		}
 	}
-	private segment(token: HTMLElement, range: Range): AnnotationSegment {
-		if (token.dataset.visualSource) {
-			const visualSource = JSON.parse(token.dataset.visualSource) as SourceTarget;
-			const offset = Number(token.dataset.generatedOffset ?? 0);
+	private segment(slice: TokenSlice): AnnotationSegment {
+		const { token, text, start, end } = slice;
+		const meta = getTokenMeta(token);
+		const visualSource =
+			meta?.visualSource ??
+			(token.dataset.visualSource
+				? (JSON.parse(token.dataset.visualSource) as SourceTarget)
+				: undefined);
+		if (visualSource) {
+			const offset = meta?.generatedOffset ?? Number(token.dataset.generatedOffset ?? 0);
 			return {
 				source: visualSource.kind === 'text' ? visualSource.range : undefined,
 				visualSource,
-				generated: token.dataset.generated as ResolvedRun['generated'],
-				generatedStart:
-					offset + (range.startContainer.nodeType === Node.TEXT_NODE ? range.startOffset : 0),
-				generatedEnd:
-					offset +
-					(range.endContainer.nodeType === Node.TEXT_NODE
-						? range.endOffset
-						: (token.textContent?.length ?? 0))
+				generated: (meta?.generated ?? token.dataset.generated) as ResolvedRun['generated'],
+				generatedStart: offset + (text ? start : 0),
+				generatedEnd: offset + (text ? end : (token.textContent?.length ?? 0))
 			};
 		}
 		const direct = token.dataset.sourceKind === 'text';
@@ -534,12 +624,12 @@ export class DocumentAnnotationProjection {
 			source: {
 				start: {
 					sourceKey: token.dataset.sourceStartKey!,
-					offset: Number(token.dataset.sourceStartOffset) + (direct ? range.startOffset : 0)
+					offset: Number(token.dataset.sourceStartOffset) + (direct ? start : 0)
 				},
 				end: {
 					sourceKey: token.dataset.sourceEndKey!,
 					offset: direct
-						? Number(token.dataset.sourceStartOffset) + range.endOffset
+						? Number(token.dataset.sourceStartOffset) + end
 						: Number(token.dataset.sourceEndOffset)
 				}
 			}
@@ -581,26 +671,53 @@ export class DocumentAnnotationProjection {
 		this.pendingPreparation = null;
 		if (pending.reveal && pending.intent === this.intentVersion) revealInDocumentViewport(element);
 	}
+	private positionOwnersForPages(pages: ReadonlySet<number>) {
+		for (const page of pages) {
+			const owners = this.ownersByPage.get(page);
+			if (owners) this.positionOwners(owners);
+		}
+	}
 	private positionOwners(owners: Iterable<Owner> = this.owners.values()) {
 		for (const owner of owners) {
 			const rects = this.highlights.annotationBounds(owner.group);
-			owner.element.dataset.annotationMeasured = String(Boolean(rects.length));
-			if (!rects.length) {
-				Object.assign(owner.element.style, {
-					left: '0px',
-					top: '0px',
-					width: '1px',
-					height: '1px'
-				});
-				continue;
+			const measured = Boolean(rects.length);
+			let left = 0,
+				top = 0,
+				width = 1,
+				height = 1;
+			if (measured) {
+				let minLeft = Infinity,
+					minTop = Infinity,
+					maxRight = -Infinity,
+					maxBottom = -Infinity;
+				for (const rect of rects) {
+					if (rect.x < minLeft) minLeft = rect.x;
+					if (rect.y < minTop) minTop = rect.y;
+					if (rect.x + rect.width > maxRight) maxRight = rect.x + rect.width;
+					if (rect.y + rect.height > maxBottom) maxBottom = rect.y + rect.height;
+				}
+				left = minLeft;
+				top = minTop;
+				width = maxRight - minLeft;
+				height = maxBottom - minTop;
 			}
-			const left = Math.min(...rects.map((rect) => rect.x)),
-				top = Math.min(...rects.map((rect) => rect.y));
+			const prev = owner.lastBounds;
+			if (
+				prev &&
+				prev.measured === measured &&
+				prev.left === left &&
+				prev.top === top &&
+				prev.width === width &&
+				prev.height === height
+			)
+				continue;
+			owner.lastBounds = { measured, left, top, width, height };
+			owner.element.dataset.annotationMeasured = String(measured);
 			Object.assign(owner.element.style, {
 				left: `${left}px`,
 				top: `${top}px`,
-				width: `${Math.max(...rects.map((rect) => rect.x + rect.width)) - left}px`,
-				height: `${Math.max(...rects.map((rect) => rect.y + rect.height)) - top}px`
+				width: `${width}px`,
+				height: `${height}px`
 			});
 		}
 	}
@@ -617,6 +734,7 @@ export class DocumentAnnotationProjection {
 		}
 		for (const layer of this.layers.values()) layer.remove();
 		this.owners.clear();
+		this.ownersByPage.clear();
 		this.projected.clear();
 		this.layers.clear();
 		this.pageTokens.clear();

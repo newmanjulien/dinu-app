@@ -8,7 +8,6 @@
 	import { getContractStore } from '$lib/contracts/state/contract-store.svelte';
 	import { creationPhase } from '$lib/contracts/creation-perf';
 	import { recordColdStart } from '$lib/document/runtime/render-perf';
-	import DocumentSkeleton from '$lib/document/components/skeletons/DocumentSkeleton.svelte';
 	import Button from '$lib/ui/Button.svelte';
 	import SavedDocumentFrame from './SavedDocumentFrame.svelte';
 	import type { SavedRouteFrameState } from '../saved-route-frame';
@@ -196,4 +195,4 @@
 		active={interactionAdmitted && !runtime.paused}
 		outcome="pending"
 		revision={opening?.token}
-	/><DocumentSkeleton reserveReviewGutter label="Loading contract" />{/if}
+	/><div role="status" class="sr-only">Loading contract</div>{/if}

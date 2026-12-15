@@ -16,8 +16,7 @@
 	background: var(--color-highlight-selection);
 }
 
-.document-stage[data-clause-hover]:not([data-source-selection-enabled]),
-.document-stage[data-clause-hover]:not([data-source-selection-enabled]) * {
+.document-stage[data-clause-hover]:not([data-source-selection-enabled]) {
 	cursor: pointer;
 }
 

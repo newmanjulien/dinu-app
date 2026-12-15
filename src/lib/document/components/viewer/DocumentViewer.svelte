@@ -43,7 +43,7 @@
 		boundaryTargetBreakGroups,
 		legacyTextNavigationGroups
 	} from '$lib/document/selection/model';
-	import { DocumentSelectionController } from '$lib/document/selection/document-selection';
+	import type { DocumentSelectionController } from '$lib/document/selection/document-selection';
 	import { targetPosition, unitsInRange } from '$lib/document/ranges';
 	import { PlaybookValidationError } from '$lib/playbook/validation-error';
 	import {
@@ -53,10 +53,7 @@
 		type RenderFailure
 	} from '$lib/document/runtime/types';
 	import { afterPaint, type Priority } from '$lib/document/runtime/scheduler';
-	import {
-		getDocumentResources,
-		type ViewerBindings
-	} from '$lib/document/runtime/resources.svelte';
+	import type { ViewerBindings } from '$lib/document/runtime/resources.svelte';
 	import {
 		createDocumentLoadingViewerId,
 		createPanelOpenSample,
@@ -68,7 +65,6 @@
 		recordPanelReadiness,
 		type PanelOpenPerfSample
 	} from '$lib/document/runtime/render-perf';
-	import { prewarmSavedConcessions } from '$lib/document/runtime/prewarm';
 	import {
 		sourcePointBounds,
 		sourceRangeToDomRanges,
@@ -234,7 +230,8 @@
 	const effectiveSummary = $derived(renderer.view === 'effective' && Boolean(annotationItems));
 	const positioningTarget = $derived.by(() => {
 		if (!effectiveSummary) return panelTarget;
-		const item = displayedAnnotations.find((item) =>
+		const annotations = snapshot ? displayedAnnotations : highlightAnnotations;
+		const item = annotations.find((item) =>
 			item.annotations.some((annotation) => annotation.id === selectedAnnotationId)
 		);
 		return (
@@ -255,12 +252,12 @@
 	const structuralBoundaryAnnotations = $derived.by(() => {
 		const byKey = new Map<string, AnnotationMembership[]>();
 		const index = pageElementsSnapshot?.source.sourceIndex;
-		if (!index) return byKey;
+		const context = pageElementsSnapshot?.selectionDocument;
+		if (!index || !context) return byKey;
 		for (const item of displayedAnnotations)
 			for (const annotation of item.annotations) {
 				let keys: string[];
 				try {
-					const context = pageElementsSnapshot!.selectionDocument;
 					keys = (
 						annotation.target.kind === 'boundary'
 							? boundaryTargetBreakGroups(context, annotation.target)
@@ -364,7 +361,7 @@
 		}
 	});
 	$effect(() => {
-		const commit = pageElementsSnapshot,
+		const commit = highlightDocument,
 			projection = annotationProjection,
 			ready = canOpenPlaybookItems,
 			rects = highlightRects;
@@ -383,7 +380,7 @@
 			return;
 		let cancelled = false;
 		void tick().then(() => {
-			if (cancelled || pageElementsSnapshot !== commit || !canOpenPlaybookItems) return;
+			if (cancelled || highlightDocument !== commit || !canOpenPlaybookItems) return;
 			const firstPages = new Set(
 				mountedPages.slice(0, initialRevealPages).map((page) => page.number)
 			);
@@ -456,40 +453,23 @@
 		const stage = viewer.documentStageElement;
 		if (!active || !highlightsAdmitted || !stage || !viewer.pagesVisible || !hasHighlightDocument)
 			return;
-		const abort = new AbortController();
-		let controller: DocumentHighlightController | undefined;
-		let unsubscribe: (() => void) | undefined;
-		void afterPaint(abort.signal)
-			.then(() => {
-				if (abort.signal.aborted) return;
-				controller = new DocumentHighlightController(stage, {
-					measurementBatchSize: pageElementsSnapshot?.id === targetGeneration ? Infinity : 1
-				});
-				highlights = controller;
-				unsubscribe = controller.subscribe((rects) => {
-					highlightRects = rects;
-				});
-			})
-			.catch(() => {});
+		const controller = new DocumentHighlightController(stage);
+		highlights = controller;
+		const unsubscribe = controller.subscribe((rects) => {
+			highlightRects = rects;
+		});
 		return () => {
-			abort.abort();
-			unsubscribe?.();
-			controller?.destroy();
+			unsubscribe();
+			controller.destroy();
 			highlights = undefined;
 			highlightRects = new Map();
 			authoringRanges.clear();
 		};
 	});
 	$effect(() => {
-		const controller = highlights;
-		if (!controller) return;
-		// Completion gives the existing controller more throughput without a large frame of work.
-		controller.setSnapshotComplete(pageElementsSnapshot?.id === targetGeneration);
-	});
-	$effect(() => {
 		const stage = viewer.documentStageElement,
 			controller = highlights;
-		if (!active || !stage || !controller || !pageElementsSnapshot) return;
+		if (!active || !stage || !controller || !hasHighlightDocument) return;
 		const interactions = new DocumentGestureInteractions(stage, controller, handleDocumentIntent);
 		documentGestures = interactions;
 		return () => {
@@ -510,16 +490,19 @@
 			!current ||
 			!stage ||
 			!commit ||
+			!commit.selectionDocument ||
 			commit !== snapshot ||
 			!controller
 		)
 			return;
 		let cancelled = false;
 		let selection: DocumentSelectionController | undefined;
-		void tick().then(() => {
-			if (!cancelled)
-				selection = new DocumentSelectionController(stage, commit, controller, boundaries);
-		});
+		void Promise.all([tick(), import('$lib/document/selection/document-selection')])
+			.then(([, { DocumentSelectionController }]) => {
+				if (!cancelled)
+					selection = new DocumentSelectionController(stage, commit, controller, boundaries);
+			})
+			.catch(() => {});
 		return () => {
 			cancelled = true;
 			selection?.destroy();
@@ -541,9 +524,15 @@
 				: revision.pages.map((page) => page.number);
 		for (const page of previous?.pages.slice(revision.pages.length) ?? [])
 			changed.push(page.number);
+		const boundaries = !revision.selectionDocument
+			? 'none'
+			: previous?.selectionDocument !== revision.selectionDocument ||
+				  previous?.layoutEpoch !== revision.layoutEpoch
+				? 'all'
+				: 'changed';
 		notifiedController = controller;
 		notifiedRevision = revision;
-		controller.contentCommitted(revision.layoutEpoch, changed);
+		controller.contentCommitted(revision.layoutEpoch, changed, { boundaries });
 	}
 	$effect(() => {
 		const controller = highlights,
@@ -573,20 +562,23 @@
 			controller = highlights,
 			annotations = displayedAnnotations,
 			commit = pageElementsSnapshot,
+			projected = highlightDocument,
 			navigation = navigationCapable,
 			projection = annotationProjection;
-		const mounted = mountedPages;
 		if (
 			!active ||
 			!report ||
 			!controller ||
 			!commit ||
+			!projected ||
+			projected.id !== commit.id ||
 			commit.source.sourceIndex !== source.compiled?.index
 		) {
 			preloadScope?.release();
 			preloadScope = undefined;
 			return;
 		}
+		const projectedPages = projected.pages;
 		let cancelled = false;
 		const publish = (scope: NonNullable<typeof preloadScope>) => {
 			const ids = [
@@ -627,7 +619,7 @@
 				annotationProjection !== projection
 			)
 				return;
-			const mountedSet = new Set(mounted.map((page) => page.number));
+			const mountedSet = new Set(projectedPages.map((page) => page.number));
 			let scope = sameBase ? preloadScope : undefined;
 			let targetPages: Set<number>;
 			if (scope) {
@@ -773,11 +765,13 @@
 		const ranges = selectedRanges.flatMap((target) => {
 			const index = commit.source.sourceIndex;
 			if (!isTextTarget(target)) {
-				boundarySelections.push(
-					...boundaryTargetBreakGroups(commit.selectionDocument, target).flatMap((group) =>
-						breakGroupKeys(group).map((key) => ({ key }))
-					)
-				);
+				if (commit.selectionDocument) {
+					boundarySelections.push(
+						...boundaryTargetBreakGroups(commit.selectionDocument, target).flatMap((group) =>
+							breakGroupKeys(group).map((key) => ({ key }))
+						)
+					);
+				}
 				return [];
 			}
 			const sourceRange = target.range;
@@ -828,11 +822,13 @@
 					selectionDocument: commit.selectionDocument
 				});
 			} else resolvedRanges = candidate.ranges;
-			legacyNavigation.push(
-				...legacyTextNavigationGroups(commit.selectionDocument, target).flatMap((group) =>
-					breakGroupKeys(group).map((key) => ({ key }))
-				)
-			);
+			if (commit.selectionDocument) {
+				legacyNavigation.push(
+					...legacyTextNavigationGroups(commit.selectionDocument, target).flatMap((group) =>
+						breakGroupKeys(group).map((key) => ({ key }))
+					)
+				);
+			}
 			return resolvedRanges;
 		});
 		controller.setGroup('authoring', 'authoring-selection', ranges);
@@ -904,7 +900,14 @@
 		const unsubscribe = renderer.beforeCommit(() => {
 			const generation = ++commitVersion;
 			// Editing owns the viewport while a panel is open, including before effects tear down.
-			if (hasPanel || source.renderSource?.sourceIndex !== sourceIndex) return;
+			// Initial cold loads and top-of-document reads have no prior anchor to preserve.
+			if (
+				hasPanel ||
+				!snapshot ||
+				scroller.scrollTop <= 0 ||
+				source.renderSource?.sourceIndex !== sourceIndex
+			)
+				return;
 			const { top: viewportTop, bottom: viewportBottom } = getDocumentViewportMetrics(stage);
 			let token: HTMLElement | undefined;
 			// Search only visible pages; the page margin may contain no source-bearing text.
@@ -988,8 +991,14 @@
 		}
 	});
 	const hasActiveConflicts = $derived(requestedModel.conflicts.length > 0);
+	const needsSelectionDocument = $derived(
+		sourceSelectionEnabled ||
+			renderer.view !== 'effective' ||
+			(annotationItems ?? source.annotations).some((item) =>
+				item.annotations.some((annotation) => annotation.target.kind === 'boundary')
+			)
+	);
 	const sharedProfiles = getDocumentLayoutProfiles();
-	const resources = getDocumentResources();
 	let surface = $state.raw<ProfileSurface>();
 	const profiler = $derived(
 		sharedProfiles ? sharedProfiles.profiler : surface ? new LayoutProfiler(surface) : undefined
@@ -1010,7 +1019,8 @@
 				source: source.renderSource,
 				concessions: selectedConcessions,
 				profiler,
-				previewChanges
+				previewChanges,
+				includeSelectionDocument: needsSelectionDocument
 			}) &&
 			!renderer.pending &&
 			!renderer.error &&
@@ -1075,19 +1085,27 @@
 	const highlightAnnotations = $derived(
 		!annotationsVisible
 			? []
-			: annotationItems
-				? readableAnnotations(annotationItems, highlightDocument)
-				: source.annotations
+			: !annotationItems
+				? source.annotations
+				: highlightDocument === snapshot
+					? displayedAnnotations
+					: readableAnnotations(annotationItems, highlightDocument)
 	);
 	const incomplete = $derived(
 		!activationComplete &&
 			(!pageElementsSnapshot || pageElementsSnapshot.id !== targetGeneration || !current)
 	);
+	const revealedInteractive = $derived(
+		Boolean(viewer.pagesVisible && highlightDocument && !renderer.error && !hasActiveConflicts)
+	);
 	const navigationCapable = $derived(
-		active && viewer.layoutPrepared && allowPlaybookNavigation && !picking
+		active && (viewer.layoutPrepared || revealedInteractive) && allowPlaybookNavigation && !picking
 	);
 	const canOpenPlaybookItems = $derived(
-		interacting && viewer.layoutPrepared && current && navigationCapable && playbookNavigationReady
+		interacting &&
+			(viewer.layoutPrepared ? current : revealedInteractive) &&
+			navigationCapable &&
+			playbookNavigationReady
 	);
 	$effect(() => recordPanelReadiness(canOpenPlaybookItems));
 	const documentBackgroundDismissalEnabled = $derived(hasPanel && Boolean(onDocumentBackground));
@@ -1148,14 +1166,6 @@
 	function pageStackHeight(count: number) {
 		return count * PAGE_FORMAT.height + Math.max(0, count - 1) * PAGE_FORMAT.gap;
 	}
-	const placeholderPages = $derived(
-		Math.max(
-			1,
-			renderer.pending?.paginationComplete
-				? Math.min(initialRevealPages, pages.length)
-				: initialRevealPages
-		)
-	);
 	const displayHeight = $derived(
 		pageStackHeight(mountedPages.length) + (incomplete && renderer.error ? 64 : 0)
 	);
@@ -1165,7 +1175,7 @@
 		target = panelTarget
 	) {
 		const root = viewer.documentStageElement,
-			index = snapshot?.source.sourceIndex;
+			index = (snapshot ?? highlightDocument)?.source.sourceIndex;
 		if (!root || !index) return;
 		// If selection identity is temporarily absent, recover its matching trigger from the target.
 		const fallbackTrigger = target
@@ -1235,7 +1245,7 @@
 	function panelPositionRequest(generation: number) {
 		const target = positioningTarget,
 			stage = viewer.documentStageElement,
-			commit = pageElementsSnapshot,
+			commit = completeHighlightDocument ?? highlightDocument,
 			index = source.renderSource?.sourceIndex,
 			layout = layoutElement,
 			epoch = profiler?.epoch;
@@ -1246,11 +1256,10 @@
 			!stage ||
 			!layout ||
 			!commit ||
-			commit !== snapshot ||
 			commit.source.sourceIndex !== index ||
 			commit.layoutEpoch !== epoch ||
-			mountedPages.length !== commit.pages.length ||
-			mountedPages.some((page, i) => page !== commit.pages[i])
+			mountedPages.length < commit.pages.length ||
+			commit.pages.some((page, i) => mountedPages[i] !== page)
 		)
 			return;
 		return {
@@ -1269,6 +1278,7 @@
 	function panelPositionRequestIsCurrent(
 		request: NonNullable<ReturnType<typeof panelPositionRequest>>
 	) {
+		const activeCommit = completeHighlightDocument ?? highlightDocument;
 		return (
 			request.generation === panelRequestGeneration &&
 			active &&
@@ -1278,10 +1288,9 @@
 			request.stage.isConnected &&
 			source.renderSource?.sourceIndex === request.index &&
 			profiler?.epoch === request.layoutEpoch &&
-			snapshot === request.commit &&
-			pageElementsSnapshot === request.commit &&
-			mountedPages.length === request.commit.pages.length &&
-			mountedPages.every((page, i) => page === request.commit.pages[i]) &&
+			activeCommit === request.commit &&
+			mountedPages.length >= request.commit.pages.length &&
+			request.commit.pages.every((page, i) => mountedPages[i] === page) &&
 			layoutElement === request.layout &&
 			request.layout.isConnected &&
 			selectionRequest?.token === request.selectionToken &&
@@ -1591,7 +1600,9 @@
 				priority,
 				progressive: !activationComplete,
 				initialReveal: initialRevealGeometry,
-				profiler
+				profiler,
+				includeSelectionDocument: needsSelectionDocument,
+				conflictsValidated: previewChanges.length === 0
 			});
 		}
 	}
@@ -1607,6 +1618,7 @@
 			model = source.renderSource,
 			preview = previewChanges,
 			blocked = hasActiveConflicts,
+			includeSelection = needsSelectionDocument,
 			error = requestedModel.error,
 			stopped = failure;
 		untrack(() => {
@@ -1631,7 +1643,8 @@
 					source: model,
 					concessions: selection,
 					profiler: layoutProfiler,
-					previewChanges: preview
+					previewChanges: preview,
+					includeSelectionDocument: includeSelection
 				})
 			) {
 				renderer.cancelPending();
@@ -1644,7 +1657,9 @@
 				priority,
 				progressive: !activationComplete,
 				initialReveal: initialRevealGeometry,
-				profiler: layoutProfiler
+				profiler: layoutProfiler,
+				includeSelectionDocument: includeSelection,
+				conflictsValidated: preview.length === 0
 			});
 		});
 	});
@@ -1688,16 +1703,27 @@
 					item.annotations.some((annotation) => annotation.id === selectedAnnotationId)
 				)?.itemId
 			: undefined;
-		return untrack(() =>
-			prewarmSavedConcessions(
-				commit,
-				layoutProfiler,
-				artifacts,
-				focusedItemId,
-				renderer.paginationHistory,
-				source.contentOverlays
-			)
-		);
+		const history = renderer.paginationHistory;
+		const overlays = source.contentOverlays;
+		let cancelled = false;
+		let stop: (() => void) | undefined;
+		void import('$lib/document/runtime/prewarm')
+			.then(({ prewarmSavedConcessions }) => {
+				if (cancelled) return;
+				stop = prewarmSavedConcessions(
+					commit,
+					layoutProfiler,
+					artifacts,
+					focusedItemId,
+					history,
+					overlays
+				);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+			stop?.();
+		};
 	});
 	function publishMountedDomRevision(generation: number, layoutEpoch: string | undefined) {
 		if (!layoutEpoch) return;
@@ -1721,11 +1747,20 @@
 		if (highlights) notifyMountedContent(highlights, revision);
 		viewer.mountedDomRevision = revision;
 	}
+	const targetLayoutEpoch = $derived(
+		(current || activationComplete ? snapshot : null)?.layoutEpoch ?? renderer.pending?.layoutEpoch
+	);
+	let mountTargetPages: readonly PaginatedPage[] = [];
+	let mountCommit: typeof snapshot = null;
+	let wakeMountLoop: (() => void) | undefined;
 	$effect(() => {
-		const available = pages,
-			generation = targetGeneration,
-			commit = current || activationComplete ? snapshot : null,
-			epoch = commit?.layoutEpoch ?? renderer.pending?.layoutEpoch,
+		mountTargetPages = pages;
+		mountCommit = current || activationComplete ? snapshot : null;
+		wakeMountLoop?.();
+	});
+	$effect(() => {
+		const generation = targetGeneration,
+			epoch = targetLayoutEpoch,
 			enabled = prepare,
 			layoutProfiler = profiler,
 			warm = activationComplete || (current && untrack(() => mountedGeneration !== generation)),
@@ -1746,72 +1781,120 @@
 			return;
 		}
 		const abort = new AbortController();
+		const waitForUpdate = () =>
+			new Promise<void>((resolve) => {
+				if (abort.signal.aborted) {
+					resolve();
+					return;
+				}
+				const onAbort = () => {
+					if (wakeMountLoop === wake) wakeMountLoop = undefined;
+					resolve();
+				};
+				const wake = () => {
+					if (wakeMountLoop === wake) wakeMountLoop = undefined;
+					abort.signal.removeEventListener('abort', onAbort);
+					resolve();
+				};
+				wakeMountLoop = wake;
+				abort.signal.addEventListener('abort', onAbort, { once: true });
+			});
 		untrack(async () => {
-			if (warm) {
-				if (
-					mountedGeneration !== generation ||
-					mountedPages.length !== available.length ||
-					mountedPages.some((page, i) => page !== available[i])
-				) {
-					const startedAt = performance.now();
-					mountedPages = available;
+			mountTargetPages = pages;
+			mountCommit = current || activationComplete ? snapshot : null;
+			while (!abort.signal.aborted) {
+				const available = mountTargetPages;
+				if (warm) {
+					if (
+						mountedGeneration !== generation ||
+						mountedPages.length !== available.length ||
+						mountedPages.some((page, i) => page !== available[i])
+					) {
+						const startedAt = performance.now();
+						mountedPages = available;
+						mountedGeneration = generation;
+						await tick();
+						if (!abort.signal.aborted) flushedGeneration = generation;
+						if (!abort.signal.aborted) publishMountedDomRevision(generation, epoch);
+						if (!abort.signal.aborted)
+							recordPageMount(generation, startedAt, mountedPages.length, true);
+					}
+				} else {
+					if (mountedPages.some((page, i) => page !== available[i])) {
+						mountedPages = [];
+						pageElementsSnapshot = null;
+						viewer.mountedDomRevision = null;
+						mountedGeneration = generation;
+						flushedGeneration = 0;
+					}
 					mountedGeneration = generation;
-					await tick();
-					if (!abort.signal.aborted) flushedGeneration = generation;
-					if (!abort.signal.aborted) publishMountedDomRevision(generation, epoch);
-					if (!abort.signal.aborted)
-						recordPageMount(generation, startedAt, mountedPages.length, true);
+					while (!abort.signal.aborted && mountedPages.length < mountTargetPages.length) {
+						const currentAvailable = mountTargetPages;
+						if (mountedPages.some((page, i) => page !== currentAvailable[i])) break;
+						await layoutProfiler.scheduler.run(
+							priority,
+							async () => {
+								if (abort.signal.aborted) return;
+								const latest = mountTargetPages;
+								if (mountedPages.length >= latest.length) return;
+								const startedAt = performance.now();
+								const pageCount = mountedPages.length + 1;
+								mountedPages = latest.slice(0, pageCount);
+								await tick();
+								if (!abort.signal.aborted) flushedGeneration = generation;
+								if (!abort.signal.aborted) publishMountedDomRevision(generation, epoch);
+								if (!abort.signal.aborted) recordPageMount(generation, startedAt, pageCount);
+							},
+							abort.signal,
+							() => {
+								const revealed = firstPagesCandidate;
+								return Boolean(
+									revealed?.generation === generation && revealed.layoutEpoch === epoch
+								);
+							},
+							'append'
+						);
+					}
 				}
-			} else {
-				if (mountedPages.some((page, i) => page !== available[i])) {
-					mountedPages = [];
-					pageElementsSnapshot = null;
-					viewer.mountedDomRevision = null;
-					mountedGeneration = generation;
-					flushedGeneration = 0;
-				}
-				mountedGeneration = generation;
-				while (mountedPages.length < available.length) {
-					await layoutProfiler.scheduler.run(
-						priority,
-						async () => {
-							if (abort.signal.aborted) return;
-							const startedAt = performance.now();
-							const pageCount = mountedPages.length + 1;
-							mountedPages = available.slice(0, pageCount);
-							await tick();
-							if (!abort.signal.aborted) flushedGeneration = generation;
-							if (!abort.signal.aborted) publishMountedDomRevision(generation, epoch);
-							if (!abort.signal.aborted) recordPageMount(generation, startedAt, pageCount);
-						},
-						abort.signal,
-						() => {
-							const revealed = firstPagesCandidate;
-							return Boolean(revealed?.generation === generation && revealed.layoutEpoch === epoch);
-						},
-						'append'
-					);
-				}
-			}
-			await tick();
-			if (!abort.signal.aborted) flushedGeneration = generation;
-			if (!abort.signal.aborted) publishMountedDomRevision(generation, epoch);
-			if (!abort.signal.aborted && commit && mountedPages.length === commit.pages.length) {
-				pageElementsSnapshot = commit;
-				// Selection metadata can update mounted page content. Publish its revision after that DOM settles.
+				if (abort.signal.aborted) return;
 				await tick();
 				if (abort.signal.aborted) return;
-				publishMountedDomRevision(generation, commit.layoutEpoch);
-				if (completePagesGeneration !== commit.id) {
-					completePagesGeneration = commit.id;
-					recordDocumentLoadingMilestone('complete-pages-dom-ready', {
-						viewer: loadingViewer,
-						generation: commit.id,
-						pages: mountedPages.length,
-						active: active ? 1 : 0
-					});
+				flushedGeneration = generation;
+				publishMountedDomRevision(generation, epoch);
+				const settledCommit = mountCommit;
+				if (
+					settledCommit &&
+					mountedPages.length === settledCommit.pages.length &&
+					mountedPages.every((page, i) => page === settledCommit.pages[i])
+				) {
+					if (pageElementsSnapshot !== settledCommit) {
+						pageElementsSnapshot = settledCommit;
+						// Selection metadata can update mounted page content. Publish its revision after that DOM settles.
+						await tick();
+						if (abort.signal.aborted) return;
+						publishMountedDomRevision(generation, settledCommit.layoutEpoch);
+						if (completePagesGeneration !== settledCommit.id) {
+							completePagesGeneration = settledCommit.id;
+							recordDocumentLoadingMilestone('complete-pages-dom-ready', {
+								viewer: loadingViewer,
+								generation: settledCommit.id,
+								pages: mountedPages.length,
+								active: active ? 1 : 0
+							});
+						}
+						recordColdStart(
+							active ? 'active-page-elements-ready' : 'background-page-elements-ready'
+						);
+					}
+					if (warm) return;
 				}
-				recordColdStart(active ? 'active-page-elements-ready' : 'background-page-elements-ready');
+				if (
+					mountedPages.length === mountTargetPages.length &&
+					mountCommit === settledCommit &&
+					(!settledCommit || pageElementsSnapshot === settledCommit)
+				) {
+					await waitForUpdate();
+				}
 			}
 		}).catch((cause) => {
 			// Cleanup owns cancellation; other failures must leave a recoverable presentation.
@@ -1819,7 +1902,10 @@
 			renderer.fail({ message: 'We couldn’t mount the document pages.', cause }, true);
 			onFailure?.();
 		});
-		return () => abort.abort();
+		return () => {
+			abort.abort();
+			wakeMountLoop = undefined;
+		};
 	});
 	const initialBatchMounted = $derived(
 		Boolean(mountedPages.length) &&
@@ -2162,7 +2248,7 @@
 							<DocumentPage
 								{page}
 								selectionDocument={pageElementsSnapshot?.selectionDocument}
-								interactive={active && viewer.interactionEnabled && (interactive || allowPlaybookNavigation)}
+								interactive={active && (viewer.interactionEnabled || revealedInteractive) && (interactive || allowPlaybookNavigation)}
 								highlights={highlightRects.get(page.number) ?? EMPTY_HIGHLIGHTS}
 								{selectedAnnotationId}
 								{navigationCapable}
@@ -2205,11 +2291,9 @@
 		<DocumentWorkspaceLayout
 			{hasPanel}
 			{loading}
-			{placeholderPages}
-			placeholderGap={PAGE_FORMAT.gap}
 			interactive={!loading && active && (interactive || allowPlaybookNavigation)}
 			followScroll={effectiveFollowScroll}
-			documentHeight={loading ? pageStackHeight(placeholderPages) : displayHeight}
+			documentHeight={loading ? 0 : displayHeight}
 			{panelTop}
 			{panelPositionChange}
 			bind:layoutElement

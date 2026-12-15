@@ -54,6 +54,7 @@ export type DiscussionStoreOptions = {
 	buyerName?: () => string | null;
 	missingSellerName?: () => boolean;
 	sessionToken?: (signal: AbortSignal) => Promise<string | null>;
+	seed?: () => DiscussionList | undefined;
 };
 
 export type DeleteMessageResult =
@@ -81,6 +82,8 @@ export class DiscussionStore {
 	readonly policy: () => { readOnly: boolean; generation?: number };
 	readonly buyerName: () => string | null;
 	readonly missingSellerName: () => boolean;
+	private readonly seed?: () => DiscussionList | undefined;
+	private seedRetired = $state(false);
 	private readonly sessionToken?: (signal: AbortSignal) => Promise<string | null>;
 	private readonly live: LiveQuery<typeof api.discussions.discussions.list>;
 	private readonly readAccess: DiscussionAccess;
@@ -91,7 +94,7 @@ export class DiscussionStore {
 	private confirmed = $state.raw(emptyConfirmedDiscussionState());
 	private confirmedExpireTimer?: ReturnType<typeof setTimeout>;
 	private readonly reconciledThreads = $derived(
-		this.authorized ? reconcileDiscussionThreads(this.baseThreads, this.confirmed) : []
+		this.authorized ? reconcileDiscussionThreads(this.baseThreads, this.confirmed) : this.baseThreads
 	);
 	private viewerBootstrapped = false;
 	private viewerLoad?: {
@@ -115,22 +118,25 @@ export class DiscussionStore {
 		this.policy = options.policy ?? (() => ({ readOnly: false }));
 		this.buyerName = options.buyerName ?? (() => null);
 		this.missingSellerName = options.missingSellerName ?? (() => false);
+		this.seed = options.seed;
 		this.sessionToken = options.sessionToken;
 		this.readAccess = access.kind === 'seller' ? { kind: 'seller', id: access.id } : access;
 		this.live = new LiveQuery(client, api.discussions.discussions.list, {
 			withdrawOnTimeout: true,
 			isCurrent: () => this.alive && this.active,
 			onValue: (snapshot) => {
+				this.seedRetired = true;
 				this.snapshot = snapshot;
 				this.loading = false;
 				this.feedRetrying = false;
 				this.feedError = null;
 				this.authorized = true;
-				this.bootstrapViewer();
+				if (snapshot.threads.length > 0) this.bootstrapViewer();
 				this.pruneConfirmedWrites();
 			},
 			onFailure: () => {
 				// D01: Withdraw thread visibility, composer, and pending writes immediately before the 350 ms hold.
+				this.seedRetired = true;
 				this.snapshot = undefined;
 				this.authorized = false;
 				this.resetAfterDeauthorize();
@@ -163,7 +169,7 @@ export class DiscussionStore {
 							this.deletingMessageId = null;
 							if (this.selectedThread === 'composer') this.selectedThread = null;
 						}
-					} else if (authorized) {
+					} else if (authorized && this.baseThreads.length > 0) {
 						this.bootstrapViewer();
 					}
 					lastReadOnly = readOnly;
@@ -192,8 +198,18 @@ export class DiscussionStore {
 		}
 	}
 
+	private get activeSeed() {
+		return this.active && !this.authorized && !this.seedRetired && !this.feedError
+			? this.seed?.()
+			: undefined;
+	}
+	get seeded() {
+		return this.activeSeed !== undefined;
+	}
 	private get baseThreads() {
-		return this.authorized ? (this.snapshot?.threads ?? []) : [];
+		return this.authorized
+			? (this.snapshot?.threads ?? [])
+			: (this.activeSeed?.threads ?? []);
 	}
 	private get feedViewer() {
 		return this.authorized ? (this.snapshot?.viewer ?? null) : null;
@@ -221,7 +237,7 @@ export class DiscussionStore {
 		return this.composerState.editingMessage(this.readOnly);
 	}
 	get hasVisibleRail() {
-		return Boolean((this.loading && !this.authorized) || this.threads.length || this.composer);
+		return Boolean(this.threads.length || this.composer);
 	}
 	get error() {
 		return (!this.readOnly && this.viewerError) || this.feedError || null;
@@ -301,6 +317,7 @@ export class DiscussionStore {
 	}
 
 	private startFeed(isRetry = false) {
+		if (isRetry) this.seedRetired = true;
 		this.snapshot = undefined;
 		this.authorized = false;
 		this.loading = true;
@@ -336,7 +353,7 @@ export class DiscussionStore {
 			return;
 		}
 		this.startFeed(false);
-		if (this.authorized) this.bootstrapViewer();
+		if (this.authorized && this.baseThreads.length > 0) this.bootstrapViewer();
 	}
 
 	private resetAfterDeauthorize() {

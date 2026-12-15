@@ -20,12 +20,11 @@ import { BuyerContentStorage } from '../content-storage';
 import { validTemplate } from '$lib/templates/content-validation';
 import {
 	sameBuyerDisplayState,
-	sameBuyerReadIdentity,
-	type BuyerReadIdentity,
-	type BuyerStartup,
-	type BuyerStartupContent,
+	type BuyerCurrentOpening,
+	type BuyerOpening,
 	type BuyerStartupStreams
 } from '../startup';
+import type { DiscussionList } from '$lib/discussions/validators';
 import { LiveQuery } from '$lib/data/state/live-query.svelte';
 import { afterPaint, DocumentScheduler, type Priority } from '$lib/document/runtime/scheduler';
 import type { PresentationOutcome } from '$lib/workspace/state/presentation.svelte';
@@ -101,6 +100,12 @@ export class BuyerDocumentStore {
 	>();
 	private readonly sourceReceipts = new Map<string, WeakRef<SourceBlock[]>>();
 	private disk?: BuyerContentStorage;
+	private pendingDiskPersist?: {
+		templateVersionId: Id<'templateVersions'>;
+		content: BuyerTemplateContent;
+		wire: ImmutableContentWire<BuyerTemplateContent>;
+		generation: number;
+	};
 	private rejectedDiskVersion?: Id<'templateVersions'>;
 	private releaseContent?: () => void;
 	private rejectedTemplates = new WeakSet<BuyerTemplateContent>();
@@ -113,12 +118,12 @@ export class BuyerDocumentStore {
 	private liveLinkObserved = $state(false);
 	private startupRetired = $state(false);
 	private readonly startupAbort = new AbortController();
+	discussionsSeed = $state.raw<DiscussionList>();
 	private readonly initialGeneration: number;
-	private readonly startupBootstrap: Promise<BuyerStartup | null>;
-	private readonly startupContent: Promise<BuyerStartupContent | null>;
-	private startupMetadata?: Promise<BuyerReadIdentity | null>;
-	private startupIdentity?: BuyerReadIdentity;
-	private settledStartupContent?: BuyerStartupContent;
+	private readonly startupOpening: Promise<BuyerOpening | null>;
+	private readonly startupDiscussions: Promise<DiscussionList | null>;
+	private startupRead?: Promise<BuyerCurrentOpening | null>;
+	private settledStartupOpening?: BuyerCurrentOpening;
 	private latestStateSeq = 0;
 	private foregroundTarget?: () => boolean;
 	private lifetime?: AbortController;
@@ -137,11 +142,18 @@ export class BuyerDocumentStore {
 		startup?: BuyerStartupStreams
 	) {
 		this.initialGeneration = this.generation;
-		this.startupBootstrap = Promise.resolve(startup?.bootstrap ?? null);
-		this.startupContent = Promise.resolve(startup?.content ?? null);
-		void this.startupContent.then(
+		this.startupOpening = Promise.resolve(startup?.opening ?? null);
+		this.startupDiscussions = Promise.resolve(startup?.discussions ?? null);
+		void this.startupOpening.then(
 			(result) => {
-				if (result && !this.startupRetired && !this.destroyed) this.settledStartupContent = result;
+				if (result?.status === 'current' && !this.startupRetired && !this.destroyed)
+					this.settledStartupOpening = result;
+			},
+			() => {}
+		);
+		void this.startupDiscussions.then(
+			(result) => {
+				if (result && !this.destroyed && !this.linkRejected) this.discussionsSeed = result;
 			},
 			() => {}
 		);
@@ -159,13 +171,14 @@ export class BuyerDocumentStore {
 	private markStartupRetired() {
 		this.startupRetired = true;
 		this.liveTemplateVersions.clear();
-		this.startupIdentity = undefined;
-		this.settledStartupContent = undefined;
+		this.settledStartupOpening = undefined;
 		this.startupAbort.abort();
 	}
 	/** A replaced/retried opening can retain live state, but cannot reattach its initial streams. */
 	retireStartup() {
 		this.markStartupRetired();
+		this.discussionsSeed = undefined;
+		this.pendingDiskPersist = undefined;
 		if (!this.liveLinkObserved) {
 			this.linkState = undefined;
 			this.setAccess(false);
@@ -183,33 +196,35 @@ export class BuyerDocumentStore {
 		if (this.mounted || this.destroyed) return;
 		this.mounted = true;
 		this.observeLink();
-		this.startupMetadata = this.readStartup();
+		this.startupRead = this.readStartup();
 		if (this.allowed) this.prefetchInitialTemplate();
 		if (this.allowed && this.foreground) this.start();
 	}
-	private async readStartup(): Promise<BuyerReadIdentity | null> {
+	private async readStartup(): Promise<BuyerCurrentOpening | null> {
 		if (!this.startupCurrent()) return null;
 		const attempt = new ReadAttempt(15_000, this.startupAbort.signal);
 		try {
-			const bootstrap = await waitForRead(this.startupBootstrap, attempt.signal);
-			if (!bootstrap || !this.startupCurrent()) return null;
-			if (bootstrap.status === 'unavailable') {
-				this.linkState = bootstrap;
+			const opening = await waitForRead(this.startupOpening, attempt.signal);
+			if (!opening || !this.startupCurrent()) return null;
+			if (opening.status === 'unavailable') {
+				this.linkState = opening;
 				this.markStartupRetired();
+				this.discussionsSeed = undefined;
 				this.setAccess(false);
 				return null;
 			}
-			const identity = bootstrap.identity;
+			const identity = opening.identity;
 			if (
 				identity.token !== this.token ||
-				identity.templateVersionId !== identity.displayState.templateVersionId
+				identity.templateVersionId !== identity.displayState.templateVersionId ||
+				!sameFrozenContentIdentity(identity, opening.content.identity)
 			)
 				return null;
-			this.startupIdentity = identity;
+			this.settledStartupOpening = opening;
 			this.linkState = identity.displayState;
 			this.setAccess(true);
 			for (const listener of [...this.stateListeners]) listener.accept(identity.displayState);
-			return identity;
+			return opening;
 		} catch {
 			return null;
 		} finally {
@@ -221,34 +236,30 @@ export class BuyerDocumentStore {
 		signal: AbortSignal
 	) {
 		if (
-			!this.startupMetadata ||
+			!this.startupRead ||
 			!this.startupCurrent() ||
 			this.liveTemplateVersions.has(templateVersionId)
 		)
 			return null;
 		try {
-			const identity = await waitForRead(this.startupMetadata, signal, this.startupAbort.signal);
-			if (!identity || identity.templateVersionId !== templateVersionId) return null;
-			const result = await waitForRead(this.startupContent, signal, this.startupAbort.signal);
+			const opening = await waitForRead(this.startupRead, signal, this.startupAbort.signal);
 			const state = this.viewState;
 			if (
-				!result ||
+				!opening ||
 				!this.startupCurrent() ||
 				this.liveTemplateVersions.has(templateVersionId) ||
-				this.startupIdentity !== identity ||
-				identity.token !== this.token ||
-				!sameBuyerReadIdentity(identity, result.identity) ||
+				opening.identity.token !== this.token ||
+				opening.identity.templateVersionId !== templateVersionId ||
 				state?.status !== 'current' ||
 				state.templateVersionId !== templateVersionId ||
-				!sameFrozenContentIdentity(identity, result.content.identity)
+				!sameFrozenContentIdentity(opening.identity, opening.content.identity)
 			)
 				return null;
-			const value = await this.acceptTemplateWire(result.content, signal, undefined, true);
+			const value = await this.acceptTemplateWire(opening.content, signal, undefined, true);
 			if (
 				!value ||
 				!this.startupCurrent() ||
 				this.liveTemplateVersions.has(templateVersionId) ||
-				this.startupIdentity !== identity ||
 				this.viewState?.status !== 'current' ||
 				this.viewState.templateVersionId !== templateVersionId
 			)
@@ -336,13 +347,33 @@ export class BuyerDocumentStore {
 				this.linkRejected = false;
 				this.retryingLink = false;
 				this.setAccess(state.status === 'current');
-				if (state.status === 'current')
+				if (state.status === 'current') {
+					const pending = this.pendingDiskPersist;
+					this.pendingDiskPersist = undefined;
+					if (
+						pending &&
+						pending.generation === this.generation &&
+						pending.templateVersionId === state.templateVersionId &&
+						this.rejectedDiskVersion !== pending.templateVersionId
+					) {
+						const storage = (this.disk ??= new BuyerContentStorage());
+						storage.demand();
+						const persistGeneration = pending.generation;
+						storage.put(pending.templateVersionId, pending.content, pending.wire, () =>
+							!this.destroyed && this.allowed && this.generation === persistGeneration
+						);
+					}
 					for (const listener of [...this.stateListeners]) listener.accept(state);
+				} else {
+					this.pendingDiskPersist = undefined;
+				}
 			},
 			onFailure: (_error, rejected) => {
 				if (rejected) {
 					this.liveLinkObserved = true;
 					this.markStartupRetired();
+					this.discussionsSeed = undefined;
+					this.pendingDiskPersist = undefined;
 					this.linkState = undefined;
 					this.linkRejected = true;
 					this.setAccess(false);
@@ -463,7 +494,7 @@ export class BuyerDocumentStore {
 		};
 		// Settled SSR buyer content avoids a duplicate WS `templateContent` prose transfer; live
 		// `currentState` subscription remains the continuous revocation gate. Pending SSR still races WS.
-		const settledStartup = this.settledStartupContent;
+		const settledStartup = this.settledStartupOpening;
 		const canAcceptSettledStartup = Boolean(
 			settledStartup &&
 			settledStartup.identity.token === this.token &&
@@ -485,7 +516,7 @@ export class BuyerDocumentStore {
 				);
 				if (settledValue && current()) {
 					usedSettledStartup = true;
-					this.settledStartupContent = undefined;
+					this.settledStartupOpening = undefined;
 					return settledValue;
 				}
 			}
@@ -523,10 +554,23 @@ export class BuyerDocumentStore {
 				if (!fromDisk && this.initialPresentationEligible)
 					this.liveTemplateVersions.add(templateVersionId);
 				const accepted = acceptTemplate(value);
-				if (!fromDisk && (!usedSettledStartup || this.liveLinkObserved)) {
-					if (this.rejectedDiskVersion === templateVersionId) this.rejectedDiskVersion = undefined;
+				if (!fromDisk) {
 					const wire = this.templateWires.get(accepted);
-					if (wire) storage.put(templateVersionId, accepted, wire, current);
+					if (wire) {
+						if (!usedSettledStartup || this.liveLinkObserved) {
+							if (this.rejectedDiskVersion === templateVersionId)
+								this.rejectedDiskVersion = undefined;
+							storage.put(templateVersionId, accepted, wire, current);
+						} else {
+							// Defer disk write until live currentState confirms the link is not revoked.
+							this.pendingDiskPersist = {
+								templateVersionId,
+								content: accepted,
+								wire,
+								generation
+							};
+						}
+					}
 				}
 				return accepted;
 			})
@@ -534,6 +578,8 @@ export class BuyerDocumentStore {
 				liveSettled = true;
 				if (current()) {
 					this.rejectedDiskVersion = templateVersionId;
+					if (this.pendingDiskPersist?.templateVersionId === templateVersionId)
+						this.pendingDiskPersist = undefined;
 					if (this.initialPresentationEligible) this.liveTemplateVersions.add(templateVersionId);
 					if (readContent) this.rejectedTemplates.add(readContent);
 					this.templates.forgetVersion(templateVersionId);
@@ -597,6 +643,8 @@ export class BuyerDocumentStore {
 		if (this.allowed === allowed) return;
 		this.allowed = allowed;
 		if (!allowed) {
+			this.discussionsSeed = undefined;
+			this.pendingDiskPersist = undefined;
 			this.disk?.retire();
 			this.disk = undefined;
 			this.release();
@@ -893,6 +941,7 @@ export class BuyerDocumentStore {
 		this.linkQuery = undefined;
 		this.stateListeners.clear();
 		this.allowed = false;
+		this.pendingDiskPersist = undefined;
 		this.disk?.close();
 		this.disk = undefined;
 		this.release();

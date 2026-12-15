@@ -18,7 +18,7 @@ export interface DocumentRenderSource {
 }
 export interface RenderSnapshot {
 	readonly view: import('$lib/document/model').DocumentView;
-	readonly selectionDocument: import('../selection/model').SelectionDocument;
+	readonly selectionDocument?: import('../selection/model').SelectionDocument;
 	readonly id: number;
 	readonly layoutEpoch: string;
 	readonly changedPages: readonly number[];

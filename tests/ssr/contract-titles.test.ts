@@ -21,11 +21,13 @@ beforeEach(() => {
 		expect(init?.cache).toBe('no-store');
 		expect(init?.signal).toBeInstanceOf(AbortSignal);
 		const value =
-			path === 'buyer/links:routeBootstrap'
+			path === 'buyer/links:routeOpening'
 				? { status: 'unavailable' }
-				: path === 'platform/startup:savedContent'
-					? null
-					: await routeRead(path, args[0], credential);
+				: path === 'discussions/discussions:list'
+					? { viewer: null, threads: [] }
+					: path === 'platform/startup:savedContent'
+						? null
+						: await routeRead(path, args[0], credential);
 		return new Response(JSON.stringify({ status: 'success', value }));
 	});
 });
@@ -267,7 +269,10 @@ it.each([
 			credential: credential.kind === 'account' ? credential.token : null
 		});
 		expect(
-			transportReads.find((read) => read.path === 'buyer/links:routeBootstrap')?.credential
+			transportReads.find((read) => read.path === 'buyer/links:routeOpening')?.credential
+		).toBeNull();
+		expect(
+			transportReads.find((read) => read.path === 'discussions/discussions:list')?.credential
 		).toBeNull();
 		expect(JSON.stringify(data)).not.toContain('seller-credential');
 	}

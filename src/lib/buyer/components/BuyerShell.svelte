@@ -33,16 +33,16 @@
 		token,
 		activity,
 		initialPageContext,
-		buyerBootstrap = null,
-		buyerContent = null,
+		buyerOpening = null,
+		buyerDiscussions = null,
 		children,
 		hasAccountSession = false
 	}: {
 		token: string;
 		activity?: BuyerActivity;
 		initialPageContext?: BuyerPageContext;
-		buyerBootstrap?: BuyerStartupStreams['bootstrap'];
-		buyerContent?: BuyerStartupStreams['content'];
+		buyerOpening?: BuyerStartupStreams['opening'];
+		buyerDiscussions?: BuyerStartupStreams['discussions'];
 		children: Snippet;
 		hasAccountSession?: boolean;
 	} = $props();
@@ -51,21 +51,21 @@
 	const header = setHeaderContent();
 	const initialToken = untrack(() => token);
 	const initialContext = untrack(() => initialPageContext);
-	const initialBootstrap = untrack(() => buyerBootstrap);
-	const initialContent = untrack(() => buyerContent);
+	const initialOpening = untrack(() => buyerOpening);
+	const initialDiscussions = untrack(() => buyerDiscussions);
 	const initialActivity = untrack(() => activity);
 	const client = useConvexClient();
 	const contract = new BuyerDocumentStore(initialToken, client, {
-		bootstrap: initialBootstrap,
-		content: initialContent
+		opening: initialOpening,
+		discussions: initialDiscussions
 	});
 	const seller = new BuyerSeller(initialToken, initialContext);
 	setBuyerSession({ activity: initialActivity, document: contract, seller });
 	$effect(() => {
 		if (
 			token !== initialToken ||
-			buyerBootstrap !== initialBootstrap ||
-			buyerContent !== initialContent
+			buyerOpening !== initialOpening ||
+			buyerDiscussions !== initialDiscussions
 		)
 			untrack(() => contract.retireStartup());
 	});

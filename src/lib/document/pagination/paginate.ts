@@ -65,52 +65,63 @@ export function* iteratePreparedDocument(
 	}
 	const followingHeights = new Map<number, number>();
 	/** Keep headings and collapsed blanks with the first actual body line or table row. */
-	function* followingHeight(index: number): Generator<PaginationStep, number> {
+	function* followingHeight(index: number, available: number): Generator<PaginationStep, number> {
 		const prefix: { index: number; height: number }[] = [];
+		let prefixHeight = 0;
 		let height = 0;
+		let exactResolved = false;
 		for (; ; index++) {
 			const cached = followingHeights.get(index);
 			if (cached !== undefined) {
 				height = cached;
+				exactResolved = true;
 				break;
 			}
 			const next = yield* blockAt(index);
-			if (!next) break;
-			const profile = yield* profileFor(
-				next,
-				index,
-				next.fragment.type === 'paragraph' ? 'exact' : 'bounds'
-			);
-			if (profile.kind === 'paragraph') {
-				if (!profile.lines) throw new Error('Heading lookahead requires exact observed lines.');
-				if (next.fragment.type === 'paragraph' && next.fragment.keepWithNext) {
-					prefix.push({
-						index,
-						height: paragraphFragmentHeight(
-							{ ...profile, lines: profile.lines },
-							0,
-							profile.lines.length
-						)
-					});
+			if (!next) {
+				exactResolved = true;
+				break;
+			}
+			if (next.fragment.type === 'paragraph') {
+				const bounds = yield* profileFor(next, index, 'bounds');
+				if (bounds.kind !== 'paragraph') throw new Error('Expected paragraph profile.');
+				const wholeHeight = bounds.marginBlockStart + bounds.contentHeight + bounds.marginBlockEnd;
+				if (next.fragment.keepWithNext) {
+					prefix.push({ index, height: wholeHeight });
+					prefixHeight += wholeHeight;
 					continue;
 				}
+				// If the whole following paragraph fits alongside the heading(s), first-line height
+				// also fits without running per-word exact line measurement.
+				if (bounds.contentHeight > 0 && fitsPage(prefixHeight + wholeHeight, available)) {
+					height = wholeHeight;
+					break;
+				}
+				const profile = yield* profileFor(next, index, 'exact');
+				if (profile.kind !== 'paragraph' || !profile.lines)
+					throw new Error('Heading lookahead requires exact observed lines.');
 				if (!profile.lines.length) {
-					prefix.push({
-						index,
-						height: paragraphFragmentHeight({ ...profile, lines: profile.lines }, 0, 0)
-					});
+					const collapsedHeight = paragraphFragmentHeight({ ...profile, lines: profile.lines }, 0, 0);
+					prefix.push({ index, height: collapsedHeight });
+					prefixHeight += collapsedHeight;
 					continue;
 				}
 				height = paragraphFirstLineHeight({ ...profile, lines: profile.lines });
+				followingHeights.set(index, height);
+				exactResolved = true;
+				break;
 			} else {
+				const profile = yield* profileFor(next, index, 'bounds');
+				if (profile.kind !== 'table') throw new Error('Expected table profile.');
 				height = tableFragmentHeight(profile, 0, Math.min(1, profile.bodyRowHeights.length));
+				followingHeights.set(index, height);
+				exactResolved = true;
+				break;
 			}
-			followingHeights.set(index, height);
-			break;
 		}
 		for (let offset = prefix.length - 1; offset >= 0; offset--) {
 			height += prefix[offset].height;
-			followingHeights.set(prefix[offset].index, height);
+			if (exactResolved) followingHeights.set(prefix[offset].index, height);
 		}
 		return height;
 	}
@@ -208,7 +219,7 @@ export function* iteratePreparedDocument(
 		} else if (whole.type === 'paragraph' && profile.kind === 'paragraph') {
 			const outerHeight = profile.marginBlockStart + profile.contentHeight + profile.marginBlockEnd;
 			if (!offset && whole.keepWithNext) {
-				const required = outerHeight + (yield* followingHeight(index + 1));
+				const required = outerHeight + (yield* followingHeight(index + 1, remaining - outerHeight));
 				// Placement is a preference. Impossible groups/chains use ordinary line splitting.
 				if (
 					!fits(required) &&

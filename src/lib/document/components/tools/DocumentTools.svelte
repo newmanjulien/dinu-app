@@ -8,6 +8,7 @@
 		type ToolStates
 	} from './document-tools';
 	import { loadComponent } from '$lib/data/state/component-loader.svelte';
+	import { afterPaint } from '$lib/document/runtime/scheduler';
 	import HelpModal from '$lib/help/HelpModal.svelte';
 	import type { HelpSession } from '$lib/help/session.svelte';
 	import {
@@ -64,18 +65,75 @@
 	function openHelp() {
 		if (helpEnabled) help.openManually();
 	}
-	const search = loadComponent(loadDocumentSearch, () => active);
+	const searchReady = $derived(Boolean(documentAvailable && document?.viewer.displayedSnapshot));
+	let searchDemanded = $state(false);
+	let searchIdleReady = $state(false);
+	let pendingSearchTrigger = $state<HTMLButtonElement | 'keyboard' | null>(null);
+	$effect(() => {
+		if (!active) {
+			pendingSearchTrigger = null;
+			return;
+		}
+		if (!documentAvailable || searchDemanded || searchIdleReady) return;
+		const abort = new AbortController();
+		void afterPaint(abort.signal)
+			.then(() => {
+				if (!abort.signal.aborted && active && documentAvailable) searchIdleReady = true;
+			})
+			.catch(() => {});
+		return () => abort.abort();
+	});
+	$effect(() => {
+		if (!active || searchDemanded || searchIdleReady) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === 'f'
+			) {
+				if (!searchReady || search.failed) return;
+				event.preventDefault();
+				searchDemanded = true;
+				pendingSearchTrigger = 'keyboard';
+			}
+		};
+		window.addEventListener('keydown', onKeyDown, true);
+		return () => window.removeEventListener('keydown', onKeyDown, true);
+	});
+	const search = loadComponent(
+		loadDocumentSearch,
+		() => active && (searchDemanded || searchIdleReady)
+	);
 	const Search = $derived(search.component);
 	let controls = $state.raw<SearchToolControls>();
 	let desktop = $state<HTMLElement>();
 	let mobile = $state<HTMLElement>();
 	$effect(() => controls?.setRails(desktop, mobile));
+	$effect(() => {
+		if (!controls || !controls.searchEnabled || !pendingSearchTrigger) return;
+		const trigger = pendingSearchTrigger;
+		pendingSearchTrigger = null;
+		controls.onSearchToggle(trigger === 'keyboard' ? undefined : trigger);
+	});
+	function toggleSearch(button?: HTMLButtonElement) {
+		if (controls) {
+			controls.onSearchToggle(button);
+			return;
+		}
+		if (!searchReady || search.failed) return;
+		searchDemanded = true;
+		pendingSearchTrigger = button ?? 'keyboard';
+	}
+	const searchEnabled = $derived(
+		controls ? controls.searchEnabled : Boolean(searchReady && !search.failed)
+	);
 	const states = $derived<ToolStates>({
 		search: {
 			applicability: 'present',
 			// A visible disabled Search button does not hold back independent tools.
 			display: search.failed ? 'failed' : 'ready',
-			enabled: controls?.searchEnabled ?? false,
+			enabled: searchEnabled,
 			retry: search.retry
 		},
 		download: downloadState ?? {
@@ -97,10 +155,10 @@
 			get searchOpen() {
 				return controls?.searchOpen ?? false;
 			},
-			searchEnabled: controls?.searchEnabled ?? false,
+			searchEnabled,
 			helpEnabled,
 			states,
-			onSearchToggle: (button) => controls?.onSearchToggle(button),
+			onSearchToggle: toggleSearch,
 			onOpenHelp: openHelp,
 			closePanel: (restore) => controls?.closePanel(restore),
 			setRails: (first, second) => {
@@ -131,8 +189,8 @@
 		searchOpen={controls?.searchOpen ?? false}
 		bind:desktopElement={desktop}
 		bind:mobileElement={mobile}
-		searchEnabled={controls?.searchEnabled ?? false}
-		onSearchToggle={(button) => controls?.onSearchToggle(button)}
+		{searchEnabled}
+		onSearchToggle={toggleSearch}
 		{helpEnabled}
 		helpLabel={help.title}
 		{onDownload}

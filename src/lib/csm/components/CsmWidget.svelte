@@ -1,4 +1,6 @@
 <script lang="ts">
+	import '@fontsource/newsreader/400.css';
+	import '@fontsource/newsreader/500.css';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';

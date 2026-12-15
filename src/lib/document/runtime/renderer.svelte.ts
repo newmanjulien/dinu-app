@@ -16,6 +16,7 @@ import {
 } from '../pagination/incremental';
 import { iterateReconciledPages } from '../pagination/reconcile';
 import { type LayoutProfiler, StaleLayoutProfileError } from '../pagination/profiler';
+import { PROFILE_LOOKAHEAD_BLOCKS } from '../pagination/profile-batch';
 import { type PreparedBlock } from '../pagination/prepare';
 import {
 	initialRevealPageCount,
@@ -52,6 +53,10 @@ interface RenderCurrentInput {
 	progressive?: boolean;
 	/** Read once for this generation's first closed page, before any paint wait. */
 	initialReveal?: () => InitialRevealGeometry;
+	/** Build SelectionDocument (authoring selection & structural boundary controls). Defaults to view !== 'effective'. */
+	includeSelectionDocument?: boolean;
+	/** Caller already verified no active concession conflicts (with no preview changes). */
+	conflictsValidated?: boolean;
 }
 interface RenderRequest extends RenderCurrentInput {
 	previewChanges: DeepReadonly<ContractChange[]>;
@@ -134,12 +139,14 @@ export class DocumentRenderController {
 		source,
 		concessions,
 		profiler,
-		previewChanges = EMPTY_PREVIEW_CHANGES
+		previewChanges = EMPTY_PREVIEW_CHANGES,
+		includeSelectionDocument = this.view !== 'effective'
 	}: RenderCurrentInput) {
 		return (
 			profiler.epoch !== undefined &&
 			this.snapshot?.layoutEpoch === profiler.epoch &&
 			this.snapshot?.source === source &&
+			(!includeSelectionDocument || Boolean(this.snapshot?.selectionDocument)) &&
 			sameSelection(this.snapshot.concessions, concessions) &&
 			samePreviewChanges(this.snapshot.previewChanges, previewChanges)
 		);
@@ -283,6 +290,8 @@ export class DocumentRenderController {
 			queued.source === input.source &&
 			queued.profiler === input.profiler &&
 			Boolean(queued.progressive) === Boolean(input.progressive) &&
+			(queued.includeSelectionDocument ?? this.view !== 'effective') ===
+				(input.includeSelectionDocument ?? this.view !== 'effective') &&
 			sameSelection(queued.concessions, input.concessions) &&
 			samePreviewChanges(queued.previewChanges, input.previewChanges ?? EMPTY_PREVIEW_CHANGES)
 		)
@@ -505,7 +514,8 @@ export class DocumentRenderController {
 				items: request.source.items,
 				activeConcessions: request.concessions,
 				previewChanges: request.previewChanges,
-				view: this.view
+				view: this.view,
+				conflictsValidated: request.conflictsValidated
 			},
 			working
 		);
@@ -531,15 +541,15 @@ export class DocumentRenderController {
 				preparationSliceMs
 			);
 		};
-		// Fulfill only the demanded index. Pagination can return this demand from a
-		// profile visitor, but composition/preparation starts after its DOM clears.
-		const prepareUntil = (blockIndex: number, stopAt: number) => {
+		// Fulfill the demanded index and prepare a bounded lookahead prefix within the slice
+		// so LayoutProfiler can batch multiple paragraph bounds into a single DOM layout pass.
+		const prepareUntil = (maxBlockIndex: number, stopAt: number) => {
 			let composeMs = 0,
 				prepareMs = 0;
 			try {
 				do {
 					checkCurrent();
-					if (done || prepared.length > blockIndex) return;
+					if (done || prepared.length > maxBlockIndex) return;
 					if (preparing) {
 						const phaseStart = perf ? performance.now() : 0;
 						let next;
@@ -571,7 +581,7 @@ export class DocumentRenderController {
 							preparing = preparation.iterate(next.value, spacing);
 						}
 					}
-				} while (performance.now() < stopAt);
+				} while (!done && prepared.length <= maxBlockIndex && performance.now() < stopAt);
 			} finally {
 				if (perf) {
 					perf.composeMs += composeMs;
@@ -659,7 +669,7 @@ export class DocumentRenderController {
 							try {
 								do {
 									if (preparationTarget !== undefined) {
-										prepareUntil(preparationTarget, stopAt);
+										prepareUntil(preparationTarget + PROFILE_LOOKAHEAD_BLOCKS - 1, stopAt);
 										if (done || prepared.length > preparationTarget) preparationTarget = undefined;
 									} else if (reconciliation) {
 										const reconcileStart = perf ? performance.now() : 0;
@@ -799,37 +809,41 @@ export class DocumentRenderController {
 				owner: Symbol('render-geometry'),
 				history
 			};
-			const selection = iterateSelectionDocument(
-				request.generation,
-				request.source.sourceIndex,
-				prepared,
-				pages
-			);
-			let selectionResult = selection.next();
-			try {
-				while (!selectionResult.done)
-					await request.profiler.scheduler.run(
-						priority,
-						() => {
-							checkCurrent();
-							const started = performance.now();
-							do {
-								selectionResult = selection.next();
-							} while (!selectionResult.done && performance.now() - started < 4);
-						},
-						request.abort.signal,
-						undefined,
-						'preparation',
-						perf
-					);
-			} finally {
-				selection.return(undefined as never);
+			let selectionDocument: import('../selection/model').SelectionDocument | undefined;
+			if (request.includeSelectionDocument ?? this.view !== 'effective') {
+				const selection = iterateSelectionDocument(
+					request.generation,
+					request.source.sourceIndex,
+					prepared,
+					pages
+				);
+				let selectionResult = selection.next();
+				try {
+					while (!selectionResult.done)
+						await request.profiler.scheduler.run(
+							priority,
+							() => {
+								checkCurrent();
+								const started = performance.now();
+								do {
+									selectionResult = selection.next();
+								} while (!selectionResult.done && performance.now() - started < 4);
+							},
+							request.abort.signal,
+							undefined,
+							'preparation',
+							perf
+						);
+				} finally {
+					selection.return(undefined as never);
+				}
+				selectionDocument = selectionResult.value!;
 			}
 			checkCurrent();
 			const snapshot = Object.freeze({
 				id: request.generation,
 				view: this.view,
-				selectionDocument: selectionResult.value!,
+				selectionDocument,
 				source: request.source,
 				concessions: request.concessions,
 				previewChanges: request.previewChanges,

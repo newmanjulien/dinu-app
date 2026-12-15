@@ -31,7 +31,7 @@ export type SearchToolControls = {
 	owner: symbol | undefined;
 	readonly searchOpen: boolean;
 	searchEnabled: boolean;
-	onSearchToggle: (trigger: HTMLButtonElement) => void;
+	onSearchToggle: (trigger?: HTMLButtonElement) => void;
 	closePanel: (restoreFocus?: boolean) => void;
 	setRails: (desktop: HTMLElement | undefined, mobile: HTMLElement | undefined) => void;
 };

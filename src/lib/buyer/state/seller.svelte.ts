@@ -5,6 +5,7 @@ import type { Id } from '../../../convex/_generated/dataModel';
 import { ReadAttempt, waitForRead } from '$lib/data/attempt';
 import { LiveQuery } from '$lib/data/state/live-query.svelte';
 import { hasClerkBrowserCookie } from '$lib/auth/clerk-cookies';
+import { afterPaint } from '$lib/document/runtime/scheduler';
 import type { BuyerPageContext } from '../startup';
 
 type Clerk = NonNullable<Window['Clerk']>;
@@ -120,7 +121,20 @@ export class BuyerSeller {
 		};
 		window.addEventListener('focus', detect);
 		document.addEventListener('visibilitychange', detect);
-		detect();
+		if (
+			this.initialClassification &&
+			this.phase === 'preview' &&
+			(hasAccountSession || window.Clerk || hasClerkBrowserCookie(document.cookie))
+		) {
+			// SSR already classified seller preview; let Page 1 paint before pulling ClerkJS.
+			void afterPaint(root.signal)
+				.then(() => {
+					if (!root.signal.aborted) detect();
+				})
+				.catch(() => {});
+		} else {
+			detect();
+		}
 		return () => {
 			root.abort();
 			this.unsubscribe?.();

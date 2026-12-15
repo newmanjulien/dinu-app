@@ -23,7 +23,6 @@
 	import { loadSavedContract } from '$lib/workspace/destination-code';
 	import { afterPaint } from '$lib/document/runtime/scheduler';
 	import { recordDocumentLoadingMilestone } from '$lib/document/runtime/render-perf';
-	import DocumentSkeleton from '$lib/document/components/skeletons/DocumentSkeleton.svelte';
 	import LoadingState from '$lib/ui/LoadingState.svelte';
 	import NewContract from './NewContract.svelte';
 	import WorkspaceRouteFrame from '../../workspace/components/chrome/WorkspaceRouteFrame.svelte';
@@ -461,7 +460,7 @@
 				<div class={creating ? 'invisible absolute inset-x-0 top-0' : ''} aria-hidden={creating}>
 					{#if !creating && !helpPresented && !creationHandoff}
 						<WorkspacePresentationReporter outcome="pending" />
-						<DocumentSkeleton reserveReviewGutter label="Loading contract" />
+						<div role="status" class="sr-only">Loading contract</div>
 					{:else if SavedContract}{#key data.id}
 							<SavedContract
 								id={data.id}
@@ -504,10 +503,10 @@
 								>
 							{/if}
 						</LoadingState>
-					{:else}<WorkspacePresentationReporter outcome="pending" /><DocumentSkeleton
-							reserveReviewGutter
-							label="Loading contract"
-						/>{/if}
+					{:else}<WorkspacePresentationReporter outcome="pending" /><div
+							role="status"
+							class="sr-only"
+						>Loading contract</div>{/if}
 				</div>
 			{/if}
 		</div>

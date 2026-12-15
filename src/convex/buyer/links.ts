@@ -495,29 +495,22 @@ export const currentState = query({
 	}
 });
 
-/** Opening state and captured source metadata; no prose chunks or unapplied rule bodies. */
-export const routeBootstrap = query({
-	args: tokenArgs,
+/** Combined opening metadata and immutable template content in one readOpening pass. */
+export const routeOpening = query({
+	args: { ...tokenArgs, hints: contentRequestHints },
 	returns: v.union(
 		v.object({ status: v.literal('unavailable') }),
-		v.object({ status: v.literal('current'), identity: buyerReadIdentity })
+		v.object({
+			status: v.literal('current'),
+			identity: buyerReadIdentity,
+			content: buyerContentWire
+		})
 	),
-	handler: async (ctx, { token }) => {
-		const opening = await readOpening(ctx, token);
-		return opening
-			? { status: 'current' as const, identity: opening.identity }
-			: { status: 'unavailable' as const };
-	}
-});
-
-/** Independently token-authorized content, reporting its actual current opening witness. */
-export const routeContent = query({
-	args: { ...tokenArgs, hints: contentRequestHints },
-	returns: v.union(v.null(), v.object({ identity: buyerReadIdentity, content: buyerContentWire })),
 	handler: async (ctx, { token, hints }) => {
 		const opening = await readOpening(ctx, token);
-		if (!opening) return null;
+		if (!opening) return { status: 'unavailable' as const };
 		const result = {
+			status: 'current' as const,
 			identity: opening.identity,
 			content: await readTemplateContent(opening.identity.templateVersionId, opening.reader, hints)
 		};

@@ -13,7 +13,7 @@
 		type SelectionDocument,
 		type BreakOccurrence
 	} from '$lib/document/selection/model';
-	import BlockFragment from './BlockFragment.svelte';
+	import { blockTagName, syncBlockElement } from '$lib/document/render-dom';
 	import { fragmentKey, type PaginatedPage } from '$lib/document/pagination/types';
 
 	let {
@@ -103,11 +103,14 @@
 			{@const placementGroups = breakGroupsByPlacement.get(placement)}
 			{#if placementGroups}{#each placementGroups.before as group (group.edge)}
 					{@render breakControls(group)}
-				{/each}{/if}<BlockFragment
-				{fragment}
-				collapsed={placement.prepared.flowRole === 'empty'}
-				{interactive}
-			/>{#if placementGroups}{#each placementGroups.after as group (group.edge)}
+				{/each}{/if}<svelte:element
+				this={blockTagName(fragment)}
+				use:syncBlockElement={{
+					fragment,
+					collapsed: placement.prepared.flowRole === 'empty',
+					interactive
+				}}
+			></svelte:element>{#if placementGroups}{#each placementGroups.after as group (group.edge)}
 					{@render breakControls(group)}
 				{/each}{/if}
 		{/each}

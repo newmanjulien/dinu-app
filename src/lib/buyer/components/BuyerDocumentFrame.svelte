@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import DocumentSkeleton from '$lib/document/components/skeletons/DocumentSkeleton.svelte';
 
 	let {
 		loading = false,
@@ -15,7 +14,7 @@
 
 <main aria-label="Contract document" style:--document-section-bottom-padding="80px">
 	{#if loading}
-		<DocumentSkeleton label={loadingLabel} />
+		<div role="status" class="sr-only">{loadingLabel}</div>
 	{:else}
 		{@render children?.()}
 	{/if}

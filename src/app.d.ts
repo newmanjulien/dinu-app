@@ -13,8 +13,8 @@ declare global {
 			workspaceLoading?: import('$lib/workspace/loading').WorkspaceLoadingFrame;
 			initialRouteData?: import('$lib/server/workspace/initial-route').InitialRouteData | null;
 			layoutHints?: import('$lib/workspace/layout-hint-cookie').LayoutHint | null;
-			buyerBootstrap?: Promise<import('$lib/buyer/startup').BuyerStartup | null> | null;
-			buyerContent?: Promise<import('$lib/buyer/startup').BuyerStartupContent | null> | null;
+			buyerOpening?: Promise<import('$lib/buyer/startup').BuyerOpening | null> | null;
+			buyerDiscussions?: Promise<import('$lib/discussions/validators').DiscussionList | null> | null;
 		}
 	}
 }

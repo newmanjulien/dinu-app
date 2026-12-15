@@ -37,7 +37,7 @@ export interface CompositionRequest {
 }
 
 type ArtifactValues = { runs: ResolvedRun[]; block: ResolvedBlock; blocks: ResolvedBlock[] };
-const familyKey = (family: keyof ArtifactValues, key: string) => JSON.stringify([family, key]);
+const familyKey = (family: keyof ArtifactValues, key: string) => `${family}:${key}`;
 
 /** Source-owned completed artifacts. The index owns only current, optional, or working
  * roots and their dependencies; cursors never keep an independent content cache.

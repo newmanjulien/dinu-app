@@ -260,9 +260,26 @@ export function selectionTextHit(page: PageGeometry, clientX: number, clientY: n
 		: null;
 }
 
+export interface ContainerLayout {
+	element: HTMLElement;
+	top: number;
+	lineHeight: number;
+	bands: Band[];
+	hasExcluded: boolean;
+	hasNonSelectable: boolean;
+	hasNestedContainers: boolean;
+}
+
+export interface PageLayout {
+	element: HTMLElement;
+	content: HTMLElement | null;
+	number: number;
+	containers: Map<HTMLElement, ContainerLayout>;
+}
+
 export interface MeasuredInterval {
-	page: PageGeometry;
-	container: TextContainer;
+	page: PageLayout;
+	container: ContainerLayout;
 	band: Band;
 	left: number;
 	right: number;
@@ -543,122 +560,366 @@ function textInterval(range: Range, node: Text): [number, number] | null {
 	}
 }
 
-/** Direct text endpoints use the index; element endpoints use ordered boundary searches. */
-function rangeTextEntries(page: PageGeometry, range: Range) {
-	const { textIndex, textPositions } = page;
-	if (!range.startContainer.isConnected || !range.endContainer.isConnected) return [];
-	const boundary = (afterEnd: boolean) => {
-		let low = 0,
-			high = textIndex.length;
-		while (low < high) {
-			const middle = (low + high) >>> 1;
-			const entry = textIndex[middle].entry;
-			const point = range.comparePoint(entry.node, afterEnd ? 0 : entry.length);
-			if (afterEnd ? point <= 0 : point < 0) low = middle + 1;
-			else high = middle;
+const EXCLUDED_CONTENT_SELECTOR =
+	'[aria-hidden="true"], [data-document-control], [data-selection-collapsed], [data-generated="empty-hit-target"]';
+const NON_SELECTABLE_SELECTOR = 'del, .select-none, [data-selection-line-anchor], [style*="user-select"]';
+const FILTER_PROBE_SELECTOR = `${EXCLUDED_CONTENT_SELECTOR}, ${NON_SELECTABLE_SELECTOR}, ${TEXT_CONTAINER_SELECTOR}`;
+
+export function createPageLayout(element: HTMLElement): PageLayout {
+	let content: HTMLElement | null = null;
+	for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+		if (child instanceof HTMLElement && child.classList.contains('document-page__content')) {
+			content = child;
+			break;
 		}
-		return low;
+	}
+	return {
+		element,
+		content: content ?? element.querySelector<HTMLElement>('.document-page__content'),
+		number: Number(element.dataset.pageNumber),
+		containers: new Map()
 	};
-	try {
-		const start = textPositions.get(range.startContainer as Text) ?? boundary(false);
-		const end = textPositions.get(range.endContainer as Text);
-		return textIndex.slice(start, end === undefined ? boundary(true) : end + 1);
-	} catch {
-		return [];
+}
+
+function getContainerLayout(
+	page: PageLayout,
+	container: HTMLElement,
+	space: { bounds: DOMRect; scale: number }
+): ContainerLayout {
+	let layout = page.containers.get(container);
+	if (layout) return layout;
+	const style = getComputedStyle(container);
+	const lineHeight = parseFloat(style.lineHeight);
+	const collapsedCell =
+		container.matches('td, th') &&
+		getComputedStyle(container.closest('table')!).borderCollapse === 'collapse';
+	const top =
+		(container.getBoundingClientRect().top - space.bounds.top) / space.scale +
+		parseFloat(style.borderTopWidth || '0') / (collapsedCell ? 2 : 1) +
+		parseFloat(style.paddingTop || '0');
+	const ancestorNonSelectable = !isElementSelectable(container, page.element);
+	const hasAnySpecial = Boolean(container.querySelector(FILTER_PROBE_SELECTOR));
+	layout = {
+		element: container,
+		top,
+		lineHeight,
+		bands: [],
+		hasExcluded: hasAnySpecial && Boolean(container.querySelector(EXCLUDED_CONTENT_SELECTOR)),
+		hasNonSelectable:
+			ancestorNonSelectable ||
+			(hasAnySpecial && Boolean(container.querySelector(NON_SELECTABLE_SELECTOR))),
+		hasNestedContainers: hasAnySpecial && Boolean(container.querySelector(TEXT_CONTAINER_SELECTOR))
+	};
+	page.containers.set(container, layout);
+	return layout;
+}
+
+function snapBand(container: ContainerLayout, y: number, height: number): Band {
+	const center = y + height / 2;
+	if (Number.isFinite(container.lineHeight) && container.lineHeight > 0) {
+		const bandY =
+			container.top +
+			Math.max(0, Math.round((center - container.top - container.lineHeight / 2) / container.lineHeight)) *
+				container.lineHeight;
+		for (const band of container.bands) {
+			if (Math.abs(band.y - bandY) < 0.01) return band;
+		}
+		const band: Band = {
+			y: bandY,
+			height: container.lineHeight,
+			center: bandY + container.lineHeight / 2
+		};
+		container.bands.push(band);
+		return band;
+	}
+	const existing = container.bands.find(
+		(band) => Math.abs(band.center - center) < Math.min(band.height, height) / 2
+	);
+	if (existing) {
+		const bottom = Math.max(existing.y + existing.height, y + height);
+		existing.y = Math.min(existing.y, y);
+		existing.height = bottom - existing.y;
+		existing.center = existing.y + existing.height / 2;
+		return existing;
+	}
+	const band: Band = { y, height, center };
+	container.bands.push(band);
+	return band;
+}
+
+function pushRangeRects(
+	page: PageLayout,
+	container: ContainerLayout,
+	range: Range,
+	space: { bounds: DOMRect; scale: number },
+	kind: HighlightKind,
+	contributions: MeasuredInterval[]
+) {
+	const { bounds, scale } = space;
+	for (const rect of range.getClientRects()) {
+		if (!rect.width || !rect.height) continue;
+		const y = (rect.top - bounds.top) / scale;
+		const height = rect.height / scale;
+		const band = snapBand(container, y, height);
+		contributions.push({
+			page,
+			container,
+			band,
+			left: (rect.left - bounds.left) / scale,
+			right: (rect.right - bounds.left) / scale,
+			kind
+		});
+	}
+}
+
+function isTextNodeExcluded(
+	parent: HTMLElement | null,
+	container: HTMLElement,
+	content: Element | null
+): boolean {
+	if (!parent) return true;
+	const anchor = parent.closest('[data-selection-line-anchor]');
+	if (anchor) return true;
+	const hidden = parent.closest('[aria-hidden="true"], [data-document-control]');
+	if (hidden && content?.contains(hidden)) return true;
+	if (
+		parent.closest(
+			'[data-selection-collapsed], [data-generated="empty-hit-target"]:not([data-selection-line-anchor])'
+		)
+	)
+		return true;
+	if (parent.closest(TEXT_CONTAINER_SELECTOR) !== container) return true;
+	return false;
+}
+
+function measureRangeInContainer(
+	page: PageLayout,
+	containerEl: HTMLElement,
+	range: Range,
+	space: { bounds: DOMRect; scale: number },
+	kind: HighlightKind,
+	scratchRange: Range,
+	measured: Map<ContainerLayout, MeasuredInterval[]>,
+	stats?: { nodes: number; measurements: number }
+) {
+	if (range.collapsed) return;
+	if (containerEl.closest('[data-selection-collapsed]')) return;
+	const container = getContainerLayout(page, containerEl, space);
+	let contributions = measured.get(container);
+	if (!contributions) measured.set(container, (contributions = []));
+	const content = page.content;
+
+	// Fast path: range inside a single text node.
+	if (range.startContainer === range.endContainer && range.startContainer.nodeType === Node.TEXT_NODE) {
+		const parent = range.startContainer.parentElement;
+		if (isTextNodeExcluded(parent, containerEl, content)) return;
+		if (kind === 'native-selection' && !isElementSelectable(parent, page.element)) return;
+		if (stats) {
+			stats.nodes++;
+			stats.measurements++;
+		}
+		pushRangeRects(page, container, range, space, kind, contributions);
+		return;
+	}
+
+	// Fast path: container has no excluded / nested / non-selectable descendants.
+	const needsFilter =
+		container.hasExcluded ||
+		container.hasNestedContainers ||
+		(kind === 'native-selection' && container.hasNonSelectable);
+	if (!needsFilter) {
+		if (stats) {
+			stats.nodes++;
+			stats.measurements++;
+		}
+		pushRangeRects(page, container, range, space, kind, contributions);
+		return;
+	}
+
+	// Filtered path: walk only intersecting eligible text nodes within this single container.
+	const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT);
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		const text = node as Text;
+		const interval = textInterval(range, text);
+		if (!interval) continue;
+		const parent = text.parentElement;
+		if (isTextNodeExcluded(parent, containerEl, content)) continue;
+		if (kind === 'native-selection' && !isElementSelectable(parent, page.element)) continue;
+		if (stats) {
+			stats.nodes++;
+			stats.measurements++;
+		}
+		scratchRange.setStart(text, interval[0]);
+		scratchRange.setEnd(text, interval[1]);
+		pushRangeRects(page, container, scratchRange, space, kind, contributions);
 	}
 }
 
 export function measureRanges(
-	pages: PageGeometry[],
+	pages: PageLayout[],
 	ranges: readonly Range[],
 	kind: HighlightKind
 ): MeasuredInterval[] {
 	const intervals: MeasuredInterval[] = [];
 	if (!ranges.length) return intervals;
 	const search = kind === 'search-match' || kind === 'search-active';
-	let measuredNodes = 0,
-		rangeMeasurements = 0;
+	const stats = search ? { nodes: 0, measurements: 0 } : undefined;
 	const memberships = ranges.map(rangePageInterval);
 	const scratchRange = document.createRange();
+	const innerScratchRange = document.createRange();
 	const includesPage = (interval: [number, number] | undefined, number: number) =>
 		interval !== undefined && number >= interval[0] && number <= interval[1];
+	const closestContainer = (node: Node) =>
+		(node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+			TEXT_CONTAINER_SELECTOR
+		) ?? null;
+
 	for (const page of pages) {
 		if (!memberships.some((interval) => includesPage(interval, page.number))) continue;
-		let space: ReturnType<typeof pageSpace> | undefined;
-		const measured = new Map<TextContainer, MeasuredInterval[]>();
+		const space = pageSpace(page.element);
+		if (!Number.isFinite(space.scale) || space.scale <= 0) continue;
+		const measured = new Map<ContainerLayout, MeasuredInterval[]>();
 		for (const [i, input] of ranges.entries()) {
 			if (!includesPage(memberships[i], page.number)) continue;
-			for (const { entry, container } of rangeTextEntries(page, input)) {
-				if (entry.presentation || (kind === 'native-selection' && !entry.selectable)) continue;
-				const interval = textInterval(input, entry.node);
-				if (!interval) continue;
-				if (search) measuredNodes++;
-				let contributions = measured.get(container);
-				if (!contributions) measured.set(container, (contributions = []));
-				if (interval[0] === 0 && interval[1] === entry.length) {
-					for (const rect of entry.rects)
-						contributions.push({
-							page,
-							container,
-							band: rect.band,
-							left: rect.left,
-							right: rect.right,
-							kind
-						});
+			if (!input.startContainer.isConnected || !input.endContainer.isConnected || input.collapsed)
+				continue;
+			const startInPage = page.element.contains(input.startContainer);
+			const endInPage = page.element.contains(input.endContainer);
+			const startContainer = startInPage ? closestContainer(input.startContainer) : null;
+			const endContainer = endInPage ? closestContainer(input.endContainer) : null;
+			if (startContainer && startContainer === endContainer) {
+				measureRangeInContainer(
+					page,
+					startContainer,
+					input,
+					space,
+					kind,
+					scratchRange,
+					measured,
+					stats
+				);
+				continue;
+			}
+			// Multi-container or cross-page range: intersect only containers on this page.
+			for (const containerEl of page.element.querySelectorAll<HTMLElement>(TEXT_CONTAINER_SELECTOR)) {
+				let intersects = false;
+				try {
+					intersects = input.intersectsNode(containerEl);
+				} catch {
 					continue;
 				}
-				const { bounds, scale } = (space ??= pageSpace(page.element));
-				scratchRange.setStart(entry.node, interval[0]);
-				scratchRange.setEnd(entry.node, interval[1]);
-				if (search) rangeMeasurements++;
-				for (const rect of scratchRange.getClientRects()) {
-					if (!rect.width || !rect.height) continue;
-					const center = (rect.top + rect.height / 2 - bounds.top) / scale;
-					const band = nearestBand(container.bands, center);
-					if (band)
-						contributions.push({
-							page,
-							container,
-							band,
-							left: (rect.left - bounds.left) / scale,
-							right: (rect.right - bounds.left) / scale,
-							kind
-						});
+				if (!intersects) continue;
+				scratchRange.selectNodeContents(containerEl);
+				try {
+					if (input.compareBoundaryPoints(Range.START_TO_START, scratchRange) > 0)
+						scratchRange.setStart(input.startContainer, input.startOffset);
+					if (input.compareBoundaryPoints(Range.END_TO_END, scratchRange) < 0)
+						scratchRange.setEnd(input.endContainer, input.endOffset);
+				} catch {
+					continue;
 				}
+				if (!scratchRange.collapsed)
+					measureRangeInContainer(
+						page,
+						containerEl,
+						scratchRange,
+						space,
+						kind,
+						innerScratchRange,
+						measured,
+						stats
+					);
 			}
 		}
-		const containers = [...measured.keys()].sort((a, b) =>
-			a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
-		);
+		const containers = [...measured.keys()];
+		if (containers.length > 1) {
+			containers.sort((a, b) =>
+				a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+			);
+		}
 		for (const container of containers) intervals.push(...mergeIntervals(measured.get(container)!));
 	}
-	if (search) {
-		countSearchWork('measuredNodes', measuredNodes);
-		countSearchWork('rangeMeasurements', rangeMeasurements);
+	if (stats) {
+		countSearchWork('measuredNodes', stats.nodes);
+		countSearchWork('rangeMeasurements', stats.measurements);
 	}
 	return intervals;
 }
 
-export function measureRevisions(pages: PageGeometry[]): MeasuredInterval[] {
-	return pages.flatMap((page) =>
-		page.containers.flatMap((container) => {
-			const intervals: MeasuredInterval[] = [];
-			for (const entry of container.texts) {
-				if (entry.presentation) continue;
-				if (entry.revision !== 'added' && entry.revision !== 'removed') continue;
-				for (const rect of entry.rects)
-					intervals.push({
-						page,
-						container,
-						band: rect.band,
-						left: rect.left,
-						right: rect.right,
-						kind: entry.revision === 'added' ? 'revision-added' : 'revision-removed'
-					});
+export function measureRevisions(pages: PageLayout[]): MeasuredInterval[] {
+	const result: MeasuredInterval[] = [];
+	const scratchRange = document.createRange();
+	for (const page of pages) {
+		const revisionNodes = page.element.querySelectorAll<HTMLElement>(
+			'[data-revision="added"], [data-revision="removed"]'
+		);
+		if (!revisionNodes.length) continue;
+		const space = pageSpace(page.element);
+		if (!Number.isFinite(space.scale) || space.scale <= 0) continue;
+		const content = page.content;
+		const measured = new Map<ContainerLayout, MeasuredInterval[]>();
+
+		// Coalesce adjacent same-revision siblings inside the same parent into one Range per run.
+		let runStart: HTMLElement | null = null;
+		let runEnd: HTMLElement | null = null;
+		let runRevision: 'added' | 'removed' | null = null;
+		let runContainerEl: HTMLElement | null = null;
+
+		const flush = () => {
+			if (!runStart || !runEnd || !runRevision || !runContainerEl) return;
+			const container = getContainerLayout(page, runContainerEl, space);
+			let contributions = measured.get(container);
+			if (!contributions) measured.set(container, (contributions = []));
+			scratchRange.setStartBefore(runStart);
+			scratchRange.setEndAfter(runEnd);
+			pushRangeRects(
+				page,
+				container,
+				scratchRange,
+				space,
+				runRevision === 'added' ? 'revision-added' : 'revision-removed',
+				contributions
+			);
+			runStart = null;
+			runEnd = null;
+			runRevision = null;
+			runContainerEl = null;
+		};
+
+		for (const node of revisionNodes) {
+			const revision = node.dataset.revision;
+			if (revision !== 'added' && revision !== 'removed') continue;
+			if (
+				node.hasAttribute('data-selection-line-anchor') ||
+				node.closest('[data-selection-collapsed], [data-generated="empty-hit-target"]:not([data-selection-line-anchor])')
+			)
+				continue;
+			const hidden = node.closest('[aria-hidden="true"], [data-document-control]');
+			if (hidden && content?.contains(hidden)) continue;
+			const containerEl = node.closest<HTMLElement>(TEXT_CONTAINER_SELECTOR);
+			if (!containerEl || !page.element.contains(containerEl)) continue;
+
+			if (
+				runEnd &&
+				runRevision === revision &&
+				runContainerEl === containerEl &&
+				runEnd.parentElement === node.parentElement &&
+				runEnd.nextSibling === node
+			) {
+				runEnd = node;
+			} else {
+				flush();
+				runStart = node;
+				runEnd = node;
+				runRevision = revision;
+				runContainerEl = containerEl;
 			}
-			return mergeIntervals(intervals);
-		})
-	);
+		}
+		flush();
+
+		for (const intervals of measured.values()) result.push(...mergeIntervals(intervals));
+	}
+	return result;
 }
 
 function mergeIntervals(intervals: MeasuredInterval[]): MeasuredInterval[] {
@@ -687,7 +948,7 @@ export function resolveOverlaps(
 	intervals: MeasuredInterval[],
 	hoveredAnnotationId: string | null = null
 ): HighlightRect[] {
-	const pages = new Map<PageGeometry, MeasuredInterval[]>();
+	const pages = new Map<PageLayout, MeasuredInterval[]>();
 	for (const interval of intervals) {
 		const page = pages.get(interval.page);
 		if (page) page.push(interval);

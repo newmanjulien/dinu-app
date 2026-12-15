@@ -1,5 +1,6 @@
 import {
 	buildLineMaps,
+	createPageLayout,
 	selectionTextHit,
 	rangePageNumbers,
 	selectedLineBounds,
@@ -12,6 +13,7 @@ import {
 	resolveOverlaps,
 	resolveRectOverlaps,
 	type PageGeometry,
+	type PageLayout,
 	type HighlightKind,
 	type MeasuredInterval,
 	type HighlightRect,
@@ -37,11 +39,35 @@ export function getDocumentHighlights(
 }
 
 type PageRecord = {
-	geometry: PageGeometry;
+	geometry: PageLayout;
+	lineMap?: PageGeometry;
 	revisions: MeasuredInterval[];
 	groups: Map<string, Map<Range, MeasuredInterval[]>>;
 };
-type ObservedContent = { number: number; width: number; height: number };
+type ObservedContent = { number: number; width: number | undefined; height: number | undefined };
+function collectPageElements(stage: HTMLElement): Map<number, HTMLElement> {
+	const result = new Map<number, HTMLElement>();
+	const stack = stage.querySelector<HTMLElement>('.page-stack') ?? stage;
+	for (let child = stack.firstElementChild; child; child = child.nextElementSibling) {
+		if (child instanceof HTMLElement && child.classList.contains('document-page')) {
+			result.set(Number(child.dataset.pageNumber), child);
+		}
+	}
+	if (!result.size) {
+		for (const element of stage.querySelectorAll<HTMLElement>('.document-page')) {
+			result.set(Number(element.dataset.pageNumber), element);
+		}
+	}
+	return result;
+}
+function pageContentElement(page: HTMLElement): HTMLElement | null {
+	for (let child = page.firstElementChild; child; child = child.nextElementSibling) {
+		if (child instanceof HTMLElement && child.classList.contains('document-page__content')) {
+			return child;
+		}
+	}
+	return page.querySelector<HTMLElement>('.document-page__content');
+}
 function contentDimensions(element: Element) {
 	const style = getComputedStyle(element);
 	const borderBox = style.boxSizing === 'border-box';
@@ -68,7 +94,7 @@ type RangeEndpoints = Pick<Range, 'startContainer' | 'startOffset' | 'endContain
 type RangeRecord = RangeEndpoints & {
 	pages: ReadonlySet<number>;
 	membership: ReadonlySet<number>;
-	railAnchor?: { geometry: PageGeometry; rect: DOMRect | null };
+	railAnchor?: { geometry: PageLayout; rect: DOMRect | null };
 };
 function rangeEndpoints(range: Range): RangeEndpoints {
 	return {
@@ -142,34 +168,34 @@ export class DocumentHighlightController {
 	#retainedHighlightPages = new Set<number>();
 	#listeners = new Set<(pages: PageHighlights) => void>();
 	#hoveredAnnotationId: string | null = null;
-	#geometryListeners = new Set<(change: GeometryChange) => void>();
+	#geometryListeners = new Set<(change: GeometryChange, pages?: ReadonlySet<number>) => void>();
 	#annotationRebindListeners = new Set<(pages: ReadonlySet<number>) => void>();
 	#layoutEpoch: string | undefined;
 	/** Synchronous measurement always drains dirty pages from the latest committed DOM. */
 	#geometryDirty = new Set<number>();
 	#pageElements = new Map<number, HTMLElement>();
+	#pageContents = new Map<number, HTMLElement>();
+	#pageBoundaryKeys = new Map<number, string[]>();
 	#visiblePages = new Set<number>();
 	#eagerPages = new Set<number>();
 	#eagerPageListeners = new Set<(pages: ReadonlySet<number>) => void>();
 	#visibilityDirty = true;
 	#projectionDirty = false;
-	#geometryMeasured = false;
+	#measuredPages = new Set<number>();
 	#paintDirty = new Set<number>();
 	#selectionDirty = true;
 	#nativeRanges: Range[] = [];
 	#selectionProjection: readonly Range[] | null = null;
 	#frame: number | undefined;
 	#destroyed = false;
-	#measurementBatchSize: number;
 	#events = new AbortController();
 	#resize: ResizeObserver;
 	#intersection: IntersectionObserver;
 	#mutations: MutationObserver;
 	#observed = new Map<Element, ObservedContent>();
 
-	constructor(stage: HTMLElement, { measurementBatchSize = Infinity } = {}) {
+	constructor(stage: HTMLElement) {
 		this.#stage = stage;
-		this.#measurementBatchSize = measurementBatchSize;
 		controllers.set(stage, this);
 		const options = { signal: this.#events.signal };
 		document.addEventListener('selectionchange', this.#selectionChanged, options);
@@ -187,6 +213,11 @@ export class DocumentHighlightController {
 				const { width, height } = size
 					? { width: size.inlineSize, height: size.blockSize }
 					: contentDimensions(entry.target);
+				if (previous.width === undefined || previous.height === undefined) {
+					previous.width = width;
+					previous.height = height;
+					continue;
+				}
 				if (Math.abs(previous.width - width) > 0.01 || Math.abs(previous.height - height) > 0.01) {
 					previous.width = width;
 					previous.height = height;
@@ -670,9 +701,9 @@ export class DocumentHighlightController {
 		const number = Number(pageElement.dataset.pageNumber);
 		this.#ensureGeometry(new Set([number]));
 		const page = this.#pages.get(number);
-		return page?.geometry.element === pageElement && !this.#geometryDirty.has(number)
-			? selectionTextHit(page.geometry, x, y)
-			: null;
+		if (page?.geometry.element !== pageElement || this.#geometryDirty.has(number)) return null;
+		const lineMap = (page.lineMap ??= buildLineMaps(this.#stage, new Set([number]))[0]);
+		return lineMap ? selectionTextHit(lineMap, x, y) : null;
 	}
 	hitTest(
 		pageElement: HTMLElement,
@@ -727,7 +758,7 @@ export class DocumentHighlightController {
 		this.#hoveredAnnotationId = annotationId;
 		this.#schedule();
 	}
-	subscribeGeometry(listener: (change: GeometryChange) => void) {
+	subscribeGeometry(listener: (change: GeometryChange, pages?: ReadonlySet<number>) => void) {
 		this.#geometryListeners.add(listener);
 		return () => {
 			this.#geometryListeners.delete(listener);
@@ -747,9 +778,9 @@ export class DocumentHighlightController {
 			this.#eagerPageListeners.delete(listener);
 		};
 	}
-	#notifyGeometry(change: GeometryChange) {
+	#notifyGeometry(change: GeometryChange, pages?: ReadonlySet<number>) {
 		countOverlayWork('geometryNotifications');
-		for (const listener of this.#geometryListeners) listener(change);
+		for (const listener of this.#geometryListeners) listener(change, pages);
 	}
 	/** Project text geometry; gutter controls keep a fixed screen size as the page scales. */
 	projectionChanged = () => {
@@ -837,14 +868,20 @@ export class DocumentHighlightController {
 			});
 		return selectedLineBounds(intervals);
 	}
-	contentCommitted(layoutEpoch: string, changedPages: readonly number[]) {
+	contentCommitted(
+		layoutEpoch: string,
+		changedPages: readonly number[],
+		options?: { boundaries?: 'all' | 'changed' | 'none' }
+	) {
 		if (this.#destroyed) return;
 		const previousEpoch = this.#layoutEpoch;
 		this.#layoutEpoch = layoutEpoch;
 		// Group ownership can move across an unchanged page's edge on a new model.
 		// Text geometry still reuses exact prepared pages; structural targets rebind lazily.
 		this.#structuralBoundaries.clear();
-		this.#observeContent();
+		const boundaries =
+			options?.boundaries ?? (previousEpoch !== layoutEpoch ? 'all' : 'changed');
+		this.#observeContent(changedPages, boundaries);
 		if (previousEpoch === layoutEpoch)
 			for (const number of changedPages)
 				if (
@@ -870,28 +907,58 @@ export class DocumentHighlightController {
 			this.#paintDirty.add(number);
 			changed = true;
 		}
-		this.#refreshPageRanges(new Set(pages));
+		this.#refreshPageRanges(invalidated);
 		if (!changed) {
 			this.#schedule();
 			return;
 		}
 		this.#selectionDirty = true;
-		this.#notifyGeometry('invalidate');
+		this.#notifyGeometry('invalidate', invalidated);
 		this.#schedule();
 	}
-	#observeContent() {
-		const elements = new Map(
-			Array.from(
-				this.#stage.querySelectorAll<HTMLElement>('.document-page'),
-				(element) => [Number(element.dataset.pageNumber), element] as const
-			)
-		);
+	#scanPageBoundaries(number: number, page: HTMLElement) {
+		for (const key of this.#pageBoundaryKeys.get(number) ?? []) this.#boundaryElements.delete(key);
+		const keys: string[] = [];
+		for (const element of page.querySelectorAll<HTMLElement>('[data-structural-boundary]')) {
+			const key = element.dataset.structuralBoundary;
+			if (!key) continue;
+			this.#boundaryElements.set(key, element);
+			keys.push(key);
+		}
+		if (keys.length) this.#pageBoundaryKeys.set(number, keys);
+		else this.#pageBoundaryKeys.delete(number);
+	}
+	#observeContent(
+		changedPages: readonly number[] = [],
+		boundaries: 'all' | 'changed' | 'none' = 'changed'
+	) {
+		const elements = collectPageElements(this.#stage);
 		const removedPages = new Set<number>();
+		const addedPages = new Set<number>();
+		const mutationOptions: MutationObserverInit = {
+			subtree: true,
+			childList: true,
+			characterData: true,
+			attributes: true,
+			attributeOldValue: true,
+			attributeFilter: ['aria-hidden', 'class', 'data-revision']
+		};
 		for (const [number, element] of this.#pageElements) {
 			if (elements.get(number) === element) continue;
 			removedPages.add(number);
 			this.#selectionDirty = true;
 			this.#intersection.unobserve(element);
+			this.#resize.unobserve(element);
+			this.#observed.delete(element);
+			const content = this.#pageContents.get(number);
+			if (content) {
+				this.#resize.unobserve(content);
+				this.#observed.delete(content);
+				this.#pageContents.delete(number);
+			}
+			for (const key of this.#pageBoundaryKeys.get(number) ?? [])
+				this.#boundaryElements.delete(key);
+			this.#pageBoundaryKeys.delete(number);
 			this.#visiblePages.delete(number);
 			this.#pages.delete(number);
 			this.#retainedHighlightPages.delete(number);
@@ -900,53 +967,47 @@ export class DocumentHighlightController {
 		}
 		for (const [number, element] of elements) {
 			if (this.#pageElements.get(number) === element) continue;
+			addedPages.add(number);
 			this.#selectionDirty = true;
 			this.#intersection.observe(element);
 			this.#geometryDirty.add(number);
+			this.#observed.set(element, { number, width: undefined, height: undefined });
+			this.#resize.observe(element, { box: 'border-box' });
+			const content = pageContentElement(element);
+			if (content) {
+				this.#pageContents.set(number, content);
+				this.#observed.set(content, { number, width: undefined, height: undefined });
+				this.#resize.observe(content, { box: 'border-box' });
+			}
 		}
 		this.#pageElements = elements;
-		this.#boundaryElements = new Map(
-			Array.from(
-				this.#stage.querySelectorAll<HTMLElement>('[data-structural-boundary]'),
-				(element) => [element.dataset.structuralBoundary!, element]
-			)
-		);
+		// MutationObserver cannot unobserve one target. Reconnect only when pages disappear.
+		if (removedPages.size) {
+			this.#mutations.disconnect();
+			for (const content of this.#pageContents.values())
+				this.#mutations.observe(content, mutationOptions);
+		} else {
+			for (const number of addedPages) {
+				const content = this.#pageContents.get(number);
+				if (content) this.#mutations.observe(content, mutationOptions);
+			}
+		}
+		if (boundaries === 'all') {
+			for (const [number, element] of this.#pageElements) this.#scanPageBoundaries(number, element);
+		} else if (boundaries === 'changed') {
+			const boundaryPages = new Set(addedPages);
+			for (const number of changedPages) boundaryPages.add(number);
+			for (const number of boundaryPages) {
+				const element = this.#pageElements.get(number);
+				if (element) this.#scanPageBoundaries(number, element);
+			}
+		}
 		for (const [key, target] of this.#structuralBoundaries)
 			if (removedPages.has(target.page) || !this.#pageElements.has(target.page))
 				this.#structuralBoundaries.delete(key);
 		this.#refreshPageRanges(removedPages);
 		this.#refreshStructuralBoundaryGroups();
 		this.#visibilityDirty = true;
-		const contents = new Set(
-			this.#stage.querySelectorAll('.document-page, .document-page__content')
-		);
-		const removed = [...this.#observed.keys()].filter((content) => !contents.has(content));
-		for (const content of removed) {
-			this.#resize.unobserve(content);
-			this.#observed.delete(content);
-		}
-		// MutationObserver cannot unobserve one target. Reconnect only when pages disappear.
-		if (removed.length) this.#mutations.disconnect();
-		for (const content of contents) {
-			const added = !this.#observed.has(content);
-			if (added) {
-				const page = content.closest<HTMLElement>('.document-page')!;
-				this.#observed.set(content, {
-					number: Number(page.dataset.pageNumber),
-					...contentDimensions(content)
-				});
-				this.#resize.observe(content, { box: 'border-box' });
-			}
-			if ((added || removed.length) && content.matches('.document-page__content'))
-				this.#mutations.observe(content, {
-					subtree: true,
-					childList: true,
-					characterData: true,
-					attributes: true,
-					attributeOldValue: true,
-					attributeFilter: ['aria-hidden', 'class', 'data-revision']
-				});
-		}
 	}
 	#updateEagerPages() {
 		const eager = new Set(this.#visiblePages);
@@ -1007,68 +1068,47 @@ export class DocumentHighlightController {
 			for (const number of group.pages) targets.add(number);
 		return targets;
 	}
-	#nextMeasurementTarget(targets: ReadonlySet<number>) {
-		// Keep the page being read ahead of its neighbors when an opening is still appending.
-		for (const number of this.#pageElements.keys())
-			if (this.#visiblePages.has(number) && targets.has(number) && this.#geometryDirty.has(number))
-				return number;
-		for (const number of targets) if (this.#geometryDirty.has(number)) return number;
-		return undefined;
+	#hasPendingMeasurements(targets: ReadonlySet<number>) {
+		for (const number of targets) if (this.#geometryDirty.has(number)) return true;
+		return false;
 	}
-	#measurementBatch(targets: ReadonlySet<number>) {
-		if (this.#measurementBatchSize === Infinity) return targets;
-		const batch = new Set<number>();
-		const add = (number: number) => {
-			if (targets.has(number) && this.#geometryDirty.has(number)) batch.add(number);
-		};
-		for (const number of this.#pageElements.keys()) {
-			if (this.#visiblePages.has(number)) add(number);
-			if (batch.size >= this.#measurementBatchSize) return batch;
-		}
-		for (const number of targets) {
-			add(number);
-			if (batch.size >= this.#measurementBatchSize) break;
-		}
-		return batch;
-	}
-	setSnapshotComplete(complete: boolean) {
-		// Retained, complete documents keep their immediate all-page measurement.
-		const size = complete ? (this.#measurementBatchSize === Infinity ? Infinity : 3) : 1;
-		if (this.#measurementBatchSize === size) return;
-		this.#measurementBatchSize = size;
-		this.#schedule();
-	}
-
 	#ensureGeometry(targets: ReadonlySet<number>) {
 		const pending = new Set([...targets].filter((number) => this.#geometryDirty.has(number)));
 		if (!pending.size) return;
-		// A synchronous hit/navigation request drains the same page queue as the frame.
-		const updated = buildLineMaps(this.#stage, pending);
-		countOverlayWork('measuredPages', updated.length);
-		countOverlayWork(
-			'measuredNodes',
-			updated.reduce((count, page) => count + page.textIndex.length, 0)
-		);
-		for (const number of pending) this.#geometryDirty.delete(number);
-		for (const number of pending) this.#retainedHighlightPages.delete(number);
-		for (const geometry of updated) {
-			this.#pages.set(geometry.number, {
+		const updated: PageLayout[] = [];
+		for (const number of pending) {
+			this.#geometryDirty.delete(number);
+			this.#retainedHighlightPages.delete(number);
+			const element = this.#pageElements.get(number);
+			if (!element) continue;
+			const geometry = createPageLayout(element);
+			updated.push(geometry);
+			this.#pages.set(number, {
 				geometry,
 				revisions: measureRevisions([geometry]),
 				groups: new Map()
 			});
-			this.#paintDirty.add(geometry.number);
+			this.#paintDirty.add(number);
 		}
+		countOverlayWork('measuredPages', updated.length);
 		this.#refreshStructuralBoundaryGroups();
 		// ResizeObserver may deliver the commit's dimension change after this frame.
 		// Cache the dimensions used by this measurement so that delivery cannot queue it again.
-		for (const [element, observed] of this.#observed) {
-			if (!pending.has(observed.number)) continue;
-			Object.assign(observed, contentDimensions(element));
+		for (const number of pending) {
+			const page = this.#pageElements.get(number);
+			if (page) {
+				const observed = this.#observed.get(page);
+				if (observed) Object.assign(observed, contentDimensions(page));
+			}
+			const content = this.#pageContents.get(number);
+			if (content) {
+				const observed = this.#observed.get(content);
+				if (observed) Object.assign(observed, contentDimensions(content));
+			}
 		}
 		const measuredPages = new Set(updated.map((geometry) => geometry.number));
 		this.#refreshPageRanges(measuredPages, true);
-		this.#geometryMeasured = updated.length > 0 || this.#geometryMeasured;
+		for (const number of measuredPages) this.#measuredPages.add(number);
 		if (updated.length) this.#selectionDirty = true;
 		this.#schedule();
 	}
@@ -1078,7 +1118,7 @@ export class DocumentHighlightController {
 			this.#frame !== undefined ||
 			(!this.#visibilityDirty &&
 				!this.#projectionDirty &&
-				!this.#geometryMeasured &&
+				!this.#measuredPages.size &&
 				![...this.#measurementTargets()].some((number) => this.#geometryDirty.has(number)) &&
 				!this.#selectionDirty &&
 				!this.#paintDirty.size)
@@ -1100,15 +1140,16 @@ export class DocumentHighlightController {
 							)
 						: [];
 			const targets = this.#measurementTargets();
-			this.#ensureGeometry(this.#measurementBatch(targets));
+			this.#ensureGeometry(targets);
 			if (this.#selectionDirty) {
 				this.#measureSelection(ranges);
 			}
 			const projectionChanged = this.#projectionDirty;
 			if (projectionChanged) this.#projectionDirty = false;
-			if (this.#geometryMeasured) {
-				this.#geometryMeasured = false;
-				this.#notifyGeometry('measure');
+			if (this.#measuredPages.size) {
+				const measured = new Set(this.#measuredPages);
+				this.#measuredPages.clear();
+				this.#notifyGeometry('measure', measured);
 			} else if (projectionChanged) this.#notifyGeometry('project');
 			this.#frame = undefined;
 			if (this.#paintDirty.size) {
@@ -1152,9 +1193,8 @@ export class DocumentHighlightController {
 					for (const listener of this.#listeners) listener(publication);
 				}
 			}
-			if (this.#nextMeasurementTarget(this.#measurementTargets()) === undefined)
+			if (!this.#hasPendingMeasurements(this.#measurementTargets()))
 				this.#stage.setAttribute('data-highlights-ready', '');
-			if (this.#measurementBatchSize !== Infinity) this.#schedule();
 		});
 	};
 	destroy() {
@@ -1173,11 +1213,14 @@ export class DocumentHighlightController {
 		this.#boundaryGroups.clear();
 		this.#structuralBoundaries.clear();
 		this.#boundaryElements.clear();
+		this.#pageBoundaryKeys.clear();
+		this.#pageContents.clear();
 		this.#pageGroups.clear();
 		this.#pages.clear();
 		this.#retainedHighlightPages.clear();
 		this.#pageElements.clear();
 		this.#geometryDirty.clear();
+		this.#measuredPages.clear();
 		this.#eagerPages.clear();
 		this.#visiblePages.clear();
 		this.#paintDirty.clear();
