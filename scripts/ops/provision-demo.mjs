@@ -352,6 +352,7 @@ if (cli.dryRun) {
 	console.log(`  Rep Instruction: 1 (auto-attached to # Title)`);
 	console.log(`  Buyer Guidance:  ${buyerGuidanceCount}`);
 	console.log(`  Rep Comments:    ${payload.comments.length}`);
+	for (const comment of payload.comments) console.log(`    "${comment.text}"`);
 	process.exit(0);
 }
 

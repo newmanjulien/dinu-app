@@ -49,7 +49,7 @@ Inside `/tmp/provision-demo-<slug>/`:
   - **Multi-section notes** (e.g. `§§7.2 and 8.1(b)`): split into separate `###` entries—one per section—using the same explanation text.
   - **Out-of-document notes** (e.g. `DPA §3.2` when only ToS is provided): omit and list them in your final summary.
 
-Do **not** create `rep-instructions.md` or `comments.md` — the CLI handles both the default rep instruction and the preset rep comment automatically.
+Do **not** create `rep-instructions.md` or `comments.md` — the CLI handles both the default rep instruction and the preset rep comment automatically. The preset comment's "We found N places" count is computed by the CLI from the number of `###` entries in `buyer-guidance.md`; never hand-edit it.
 
 ## Step 4: Dry-run and self-fix
 

@@ -13,8 +13,13 @@ import { parseContractMarkdown, stripInlineMarkdown } from './contract-markdown.
 export const DEFAULT_REP_INSTRUCTION_SUMMARY =
 	'Standard contract template. Review key terms with the buyer before sharing.';
 
-export const DEFAULT_REP_COMMENT_TEXT =
-	"Hi! I've highlighted a few key sections with notes to make your review faster. Feel free to leave a comment directly on any passage if you have questions.";
+/**
+ * Default rep welcome comment. The count is the number of green-highlighted buyer guidance triggers.
+ * @param {number} count
+ */
+export function defaultRepCommentText(count) {
+	return `Hi! We found ${count} ${count === 1 ? 'place' : 'places'} where a short explanation would avoid legal pushback. Scroll down and click on the text that's highlighted in green.`;
+}
 
 /**
  * Normalize a character for forgiving quote matching (smart quotes, dashes, whitespace).
@@ -149,9 +154,7 @@ function resolveQuote(corpus, blocks, note, sourceFile) {
 
 	if (matches.length === 0) {
 		const preview = note.quote.length > 100 ? `${note.quote.slice(0, 100)}...` : note.quote;
-		throw new Error(
-			`${sourceFile} [${note.label}]: quote not found in contract.md: "${preview}"`
-		);
+		throw new Error(`${sourceFile} [${note.label}]: quote not found in contract.md: "${preview}"`);
 	}
 
 	let matchIndex;
@@ -302,7 +305,7 @@ export function buildProvisionPayload(bundle) {
 							},
 							quote: titleAtom.text
 						},
-						text: DEFAULT_REP_COMMENT_TEXT
+						text: defaultRepCommentText(bundle.buyerGuidance.length)
 					}
 				];
 

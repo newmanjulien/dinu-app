@@ -21,7 +21,7 @@ Do **not** create a `rep-instructions.md` file or `comments.md` unless you speci
 - Sets the rep name to **Julien Newman**.
 - Sets the contract title to **Demo**.
 - Attaches a fixed default rep instruction to the contract's `# Title` heading.
-- Posts a preset welcome comment from the rep on the buyer-visible contract.
+- Posts a preset welcome comment from the rep on the buyer-visible contract ("We found N places…", where N is computed from the number of buyer guidance entries).
 
 ### 1. `account.md` (Required)
 
