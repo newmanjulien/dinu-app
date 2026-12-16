@@ -24,18 +24,19 @@ export type HelpContent = {
 export const helpContent = {
 	'buyer-link-buyer': {
 		title: 'How to review this contract',
-		intro: 'Dinu helps you read this contract and understand its key terms.',
+		intro:
+			"Clay sent you this contract. It has annotations to make certain clauses more clear, you can also exchange comments with Clay's team",
 		steps: [
 			{
 				title: 'Understand a clause',
 				highlight: { text: 'Green clauses have explanations.', kind: 'explanation' },
 				description:
-					'Green clauses have explanations. Select one to read a plain English explanation.'
+					'Green clauses have annotations. Select one to understand the business logic behind the clause.'
 			},
 			{
 				title: 'Ask questions',
 				highlight: { text: 'Add a comment', kind: 'comment' },
-				description: 'Add a comment to ask questions about the contract.'
+				description: 'Add a comment to a clause if you have questions.'
 			},
 			{
 				title: 'Get answers',
