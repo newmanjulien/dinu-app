@@ -22,7 +22,7 @@ export const DEFAULT_REP_INSTRUCTION_SUMMARY =
 export function defaultRepWelcomeMessages(count) {
 	return [
 		`Hi! We found ${count} ${count === 1 ? 'place' : 'places'} where a short explanation would avoid legal pushback. Scroll down and click on the text that's highlighted in green.`,
-		"And just so you don't get confused, you're viewing this in the Dinu product. This is the interface folks use to send contracts to their buyers with Dinu."
+		"And you're viewing this inside Dinu. This is how folks send contracts to their buyers with Dinu."
 	];
 }
 
