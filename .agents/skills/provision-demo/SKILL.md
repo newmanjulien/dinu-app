@@ -31,7 +31,7 @@ From the contract, infer `companyName` (e.g. the vendor in the contract).
 
 In one concise message, confirm your inferred `companyName` and ask for the **target environment** (`prod` = `--prod`, reads `.env.prod.local`; `dev` reads `.env.local`) if the user didn't say.
 
-Do **not** ask for a rep email (the CLI generates `<companyname>@dinu.co`, adding `2`, `3`, … if taken), rep name (always `Julien Newman`), contract title (always `Demo`), rep instructions (auto-attached), or a rep comment (a preset rep comment is posted automatically).
+Do **not** ask for a rep email (the CLI generates `<companyname>@dinu.co`, adding `2`, `3`, … if taken), rep name (always `Julien Newman`), contract title (always `Demo`), rep instructions (auto-attached), or a rep comment (a preset two-message welcome thread is posted automatically).
 
 If any buyer guidance notes reference external documents not present in the contract (e.g. DPA sections when only a ToS was provided), mention right away that you will skip those unless they want to provide the missing document or URL.
 
@@ -47,7 +47,7 @@ Inside `/tmp/provision-demo-<slug>/`:
   - **Multi-section notes** (e.g. `§§7.2 and 8.1(b)`): split into separate `###` entries—one per section—using the same explanation text.
   - **Out-of-document notes** (e.g. `DPA §3.2` when only ToS is provided): omit and list them in your final summary.
 
-Do **not** create `rep-instructions.md` or `comments.md` — the CLI handles both the default rep instruction and the preset rep comment automatically. The preset comment's "We found N places" count is computed by the CLI from the number of `###` entries in `buyer-guidance.md`; never hand-edit it.
+Do **not** create `rep-instructions.md` or `comments.md` — the CLI handles both the default rep instruction and the preset welcome thread automatically. The welcome message's "We found N places" count is computed by the CLI from the number of `###` entries in `buyer-guidance.md`; never hand-edit it.
 
 ## Step 4: Dry-run and self-fix
 
@@ -56,7 +56,7 @@ Run:
 npm run ops:provision-demo -- /tmp/provision-demo-<slug> --dry-run
 ```
 
-If any quote is not found, ambiguous, overlapping, or fails playbook/comment validation, fix the `.md` file in `/tmp/provision-demo-<slug>/` yourself and re-run `--dry-run` until it prints `DRY RUN OK`.
+If any quote is not found, ambiguous, overlapping, or fails playbook/welcome-thread validation, fix the `.md` file in `/tmp/provision-demo-<slug>/` yourself and re-run `--dry-run` until it prints `DRY RUN OK`.
 
 ## Step 5: Provision live and return the buyer link
 

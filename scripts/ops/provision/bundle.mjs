@@ -24,7 +24,6 @@ import path from 'node:path';
  *   account: AccountSpec;
  *   contractMarkdown: string;
  *   buyerGuidance: AnnotatedNote[];
- *   comments: AnnotatedNote[];
  * }} ProvisionBundle
  */
 
@@ -119,7 +118,7 @@ export function parseAccountMarkdown(markdown) {
 }
 
 /**
- * Parse buyer-guidance.md or comments.md sections.
+ * Parse buyer-guidance.md sections.
  * Each section starts with `##` or `###`, contains a `> quote` block, optional `Occurrence: N`, and body text.
  * @param {string} markdown
  * @param {string} filename
@@ -221,11 +220,10 @@ export function parseAnnotatedNotesMarkdown(markdown, filename) {
  */
 export async function loadProvisionBundle(dirPath) {
 	const dir = path.resolve(dirPath);
-	const [accountRaw, contractRaw, guidanceRaw, commentsRaw] = await Promise.all([
+	const [accountRaw, contractRaw, guidanceRaw] = await Promise.all([
 		readOptionalFile(path.join(dir, 'account.md')),
 		readOptionalFile(path.join(dir, 'contract.md')),
-		readOptionalFile(path.join(dir, 'buyer-guidance.md')),
-		readOptionalFile(path.join(dir, 'comments.md'))
+		readOptionalFile(path.join(dir, 'buyer-guidance.md'))
 	]);
 
 	if (accountRaw === null) {
@@ -240,7 +238,6 @@ export async function loadProvisionBundle(dirPath) {
 		account: parseAccountMarkdown(accountRaw),
 		contractMarkdown: contractRaw,
 		buyerGuidance:
-			guidanceRaw === null ? [] : parseAnnotatedNotesMarkdown(guidanceRaw, 'buyer-guidance.md'),
-		comments: commentsRaw === null ? [] : parseAnnotatedNotesMarkdown(commentsRaw, 'comments.md')
+			guidanceRaw === null ? [] : parseAnnotatedNotesMarkdown(guidanceRaw, 'buyer-guidance.md')
 	};
 }

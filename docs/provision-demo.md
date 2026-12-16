@@ -1,6 +1,6 @@
 # Provisioning a Demo Account & Buyer Link from Markdown
 
-`npm run ops:provision-demo` creates a brand-new passwordless Clerk account, uploads a contract from Markdown, attaches buyer guidance and an automatic default rep instruction, creates a contract, posts rep comments on the buyer-visible contract, and returns the live buyer link.
+`npm run ops:provision-demo` creates a brand-new passwordless Clerk account, uploads a contract from Markdown, attaches buyer guidance and an automatic default rep instruction, creates a contract, posts a rep welcome thread on the buyer-visible contract, and returns the live buyer link.
 
 This document is written for **AI agents** (and operators) preparing input bundles and running the CLI.
 
@@ -8,7 +8,7 @@ This document is written for **AI agents** (and operators) preparing input bundl
 
 ## Bundle Folder Format
 
-Create a folder containing 2–3 Markdown files (`buyer-guidance.md` is optional; `comments.md` is optional and defaults to a preset welcome comment from Julien Newman):
+Create a folder containing 2–3 Markdown files (`buyer-guidance.md` is optional):
 
 ```text
 <bundle-dir>/
@@ -17,11 +17,11 @@ Create a folder containing 2–3 Markdown files (`buyer-guidance.md` is optional
 └── buyer-guidance.md   # Optional
 ```
 
-Do **not** create a `rep-instructions.md` file or `comments.md` unless you specifically want to override the preset comment. The CLI automatically:
+Do **not** create a `rep-instructions.md` or `comments.md` file; neither is read. The CLI automatically:
 - Sets the rep name to **Julien Newman**.
 - Sets the contract title to **Demo**.
 - Attaches a fixed default rep instruction to the contract's `# Title` heading.
-- Posts a preset welcome comment from the rep on the buyer-visible contract ("We found N places…", where N is computed from the number of buyer guidance entries).
+- Posts a preset two-message welcome thread from the rep on the contract's `# Title` ("We found N places…", where N is computed from the number of buyer guidance entries, followed by a reply explaining the buyer is viewing the Dinu product).
 
 ### 1. `account.md` (Required)
 
@@ -68,19 +68,6 @@ We need to maintain the sensitive data restrictions because Clay isn't built or 
 We need to protect against Clay's technology and Marketplace Data being used to build competing data businesses.
 ```
 
-### 4. `comments.md` (Optional)
-
-Same section structure as `buyer-guidance.md` — each section creates a rep-authored comment thread anchored to the quoted passage on the buyer-visible contract:
-
-```markdown
-# Rep comments
-
-### Opening note on AI features
-> Inputs, including the prompts, settings, and configurations Customer uses to direct Agent Actions, are Customer's instructions to Clay.
-
-Happy to walk through how Agent Actions and permissions work in your workspace on our call!
-```
-
 ---
 
 ## Rules for Adapting Raw Buyer Guidance Notes
@@ -95,7 +82,6 @@ When the user hands you raw legal/buyer notes (for example, sections headed `###
 2. **Never overlap two `buyer-guidance.md` quotes (and never quote the `# Title` line).**
    - Playbook triggers cannot overlap.
    - If two raw notes refer to the same section (e.g., `§2.2 — Sensitive data` and `§2.2(e) — Competing products`), anchor each to its own distinct clause or sentence inside that section.
-   - *(Rep comments in `comments.md` are independent of playbook triggers and may overlap buyer guidance spans.)*
 
 3. **Handle multi-section references (`§§7.2 and 8.1(b)`).**
    - A single buyer guidance item has one contiguous text range.

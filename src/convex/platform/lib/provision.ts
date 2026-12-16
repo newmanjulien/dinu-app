@@ -35,12 +35,10 @@ export const provisionDemoArgs = {
 	items: v.array(templateItem),
 	contractTitle: v.string(),
 	buyerToken: v.string(),
-	comments: v.array(
-		v.object({
-			anchor: discussionAnchor,
-			text: v.string()
-		})
-	)
+	welcomeThread: v.object({
+		anchor: discussionAnchor,
+		messages: v.array(v.string())
+	})
 };
 
 export const provisionDemoResult = v.object({
@@ -59,7 +57,7 @@ type ProvisionDemoInput = {
 	items: Infer<typeof provisionDemoArgs.items>;
 	contractTitle: string;
 	buyerToken: string;
-	comments: Infer<typeof provisionDemoArgs.comments>;
+	welcomeThread: Infer<typeof provisionDemoArgs.welcomeThread>;
 };
 
 export async function provisionDemoAccount(
@@ -82,6 +80,9 @@ export async function provisionDemoAccount(
 		throw apiError('VALIDATION', 'Enter a contract title of 200 characters or fewer.');
 	if (!isBuyerCode(args.buyerToken))
 		throw apiError('VALIDATION', 'Invalid buyer link token.');
+	const [welcomeMessage, ...welcomeReplies] = args.welcomeThread.messages;
+	if (welcomeMessage === undefined)
+		throw apiError('VALIDATION', 'The welcome thread needs at least one message.');
 
 	validatePlaybook(args.blocks, args.items);
 
@@ -223,26 +224,28 @@ export async function provisionDemoAccount(
 	});
 	await markDirectoryBuyerLinkPublished(ctx, contract.root._id, args.buyerToken, profileId);
 
-	// 4. Post rep comments on the buyer-visible contract.
-	if (args.comments.length > 0) {
-		const link = (await ctx.db.get('buyerLinks', buyerLinkId))!;
-		const actor = sellerDiscussionActor(contract.root, access);
-		const context = {
-			root: contract.root,
-			link,
-			view: currentView
-		};
-		for (const [index, comment] of args.comments.entries()) {
-			await writeDiscussion(ctx, context, actor, {
-				operationId: `provision-comment-${index + 1}`,
-				command: {
-					kind: 'create',
-					anchor: comment.anchor,
-					contentRevision: 1,
-					text: comment.text
-				}
-			});
+	// 4. Post the rep welcome thread (first message + replies) on the buyer-visible contract.
+	const link = (await ctx.db.get('buyerLinks', buyerLinkId))!;
+	const actor = sellerDiscussionActor(contract.root, access);
+	const context = {
+		root: contract.root,
+		link,
+		view: currentView
+	};
+	const { threadId } = await writeDiscussion(ctx, context, actor, {
+		operationId: 'provision-welcome-1',
+		command: {
+			kind: 'create',
+			anchor: args.welcomeThread.anchor,
+			contentRevision: 1,
+			text: welcomeMessage
 		}
+	});
+	for (const [index, text] of welcomeReplies.entries()) {
+		await writeDiscussion(ctx, context, actor, {
+			operationId: `provision-welcome-${index + 2}`,
+			command: { kind: 'reply', threadId, text }
+		});
 	}
 
 	return {

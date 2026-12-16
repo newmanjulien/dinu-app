@@ -407,7 +407,7 @@ export const readSeed = internalQuery({
 		(await activeSeed(ctx, await requireCompany(ctx, companyId))).projection
 });
 
-/** Atomically provision a new demo account, template, playbook, contract, buyer link, and rep comments. */
+/** Atomically provision a new demo account, template, playbook, contract, buyer link, and rep welcome thread. */
 export const provisionDemo = internalMutation({
 	args: provisionDemoArgs,
 	returns: provisionDemoResult,

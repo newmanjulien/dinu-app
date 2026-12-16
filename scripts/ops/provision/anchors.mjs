@@ -14,11 +14,16 @@ export const DEFAULT_REP_INSTRUCTION_SUMMARY =
 	'Standard contract template. Review key terms with the buyer before sharing.';
 
 /**
- * Default rep welcome comment. The count is the number of green-highlighted buyer guidance triggers.
+ * Default rep welcome thread: the first message plus its replies, in order.
+ * The count is the number of green-highlighted buyer guidance triggers.
  * @param {number} count
+ * @returns {string[]}
  */
-export function defaultRepCommentText(count) {
-	return `Hi! We found ${count} ${count === 1 ? 'place' : 'places'} where a short explanation would avoid legal pushback. Scroll down and click on the text that's highlighted in green.`;
+export function defaultRepWelcomeMessages(count) {
+	return [
+		`Hi! We found ${count} ${count === 1 ? 'place' : 'places'} where a short explanation would avoid legal pushback. Scroll down and click on the text that's highlighted in green.`,
+		"And just so you don't get confused, you're viewing this in the Dinu product. This is the interface folks use to send contracts to their buyers with Dinu."
+	];
 }
 
 /**
@@ -276,43 +281,23 @@ export function buildProvisionPayload(bundle) {
 		});
 	}
 
-	/** @type {{ label: string; anchor: DiscussionAnchor; text: string }[]} */
-	const comments =
-		bundle.comments.length > 0
-			? bundle.comments.map((note) => {
-					const resolved = resolveQuote(corpus, blocks, note, 'comments.md');
-					return {
-						label: note.label,
-						anchor: {
-							start: { kind: 'source', point: resolved.range.start },
-							end: { kind: 'source', point: resolved.range.end },
-							quote: resolved.exactQuote
-						},
-						text: note.body
-					};
-				})
-			: [
-					{
-						label: 'Default rep welcome comment (# Title)',
-						anchor: {
-							start: {
-								kind: 'source',
-								point: { sourceKey: titleAtom.sourceKey, offset: 0 }
-							},
-							end: {
-								kind: 'source',
-								point: { sourceKey: titleAtom.sourceKey, offset: titleAtom.text.length }
-							},
-							quote: titleAtom.text
-						},
-						text: defaultRepCommentText(bundle.buyerGuidance.length)
-					}
-				];
+	/** @type {{ anchor: DiscussionAnchor; messages: string[] }} */
+	const welcomeThread = {
+		anchor: {
+			start: { kind: 'source', point: { sourceKey: titleAtom.sourceKey, offset: 0 } },
+			end: {
+				kind: 'source',
+				point: { sourceKey: titleAtom.sourceKey, offset: titleAtom.text.length }
+			},
+			quote: titleAtom.text
+		},
+		messages: defaultRepWelcomeMessages(bundle.buyerGuidance.length)
+	};
 
 	return {
 		account: bundle.account,
 		blocks,
 		items,
-		comments
+		welcomeThread
 	};
 }

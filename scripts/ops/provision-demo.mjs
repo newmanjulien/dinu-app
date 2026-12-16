@@ -67,7 +67,7 @@ function generateBuyerToken() {
 }
 
 /**
- * Validate blocks, playbook items, and comment anchors locally using the app's canonical engines.
+ * Validate blocks, playbook items, and the welcome thread locally using the app's canonical engines.
  * @param {ReturnType<typeof buildProvisionPayload>} payload
  */
 async function validatePayloadLocally(payload) {
@@ -98,32 +98,26 @@ async function validatePayloadLocally(payload) {
 		]);
 		validatePlaybook(payload.blocks, payload.items);
 
-		if (payload.comments.length > 0) {
-			const engine = new DocumentCompositionEngine(payload.blocks);
-			const resolved = [
-				...engine.compose({
-					items: [],
-					activeConcessions: {},
-					view: 'effective'
-				})
-			];
-			for (const comment of payload.comments) {
-				if (!validDiscussionAnchor(comment.anchor)) {
-					throw new Error(
-						`comments.md [${comment.label}]: invalid comment anchor (quote must be non-empty and <= 20,000 characters).`
-					);
-				}
-				if (!validDiscussionText(comment.text)) {
-					throw new Error(
-						`comments.md [${comment.label}]: comment text must be non-empty and <= 20,000 characters.`
-					);
-				}
-				if (!anchorPassage(resolved, comment.anchor, true)) {
-					throw new Error(
-						`comments.md [${comment.label}]: quote cannot be anchored as a discussion passage (avoid quotes spanning tables or non-text boundaries).`
-					);
-				}
+		const { anchor, messages } = payload.welcomeThread;
+		if (messages.length === 0) throw new Error('Welcome thread needs at least one message.');
+		if (!validDiscussionAnchor(anchor)) {
+			throw new Error('Welcome thread anchor is invalid (# Title must be non-empty).');
+		}
+		for (const text of messages) {
+			if (!validDiscussionText(text)) {
+				throw new Error('Welcome thread message must be non-empty and <= 20,000 characters.');
 			}
+		}
+		const engine = new DocumentCompositionEngine(payload.blocks);
+		const resolved = [
+			...engine.compose({
+				items: [],
+				activeConcessions: {},
+				view: 'effective'
+			})
+		];
+		if (!anchorPassage(resolved, anchor, true)) {
+			throw new Error('Welcome thread cannot be anchored to the # Title passage.');
 		}
 	} finally {
 		await server.close();
@@ -369,8 +363,8 @@ if (cli.dryRun) {
 	console.log(`  Contract Blocks: ${payload.blocks.length}`);
 	console.log(`  Rep Instruction: 1 (auto-attached to # Title)`);
 	console.log(`  Buyer Guidance:  ${buyerGuidanceCount}`);
-	console.log(`  Rep Comments:    ${payload.comments.length}`);
-	for (const comment of payload.comments) console.log(`    "${comment.text}"`);
+	console.log(`  Welcome Thread:  ${payload.welcomeThread.messages.length} messages (on # Title)`);
+	for (const text of payload.welcomeThread.messages) console.log(`    "${text}"`);
 	process.exit(0);
 }
 
@@ -402,7 +396,7 @@ async function provisionWithEmail(email, clerkUser) {
 					items: payload.items,
 					contractTitle: payload.account.contractTitle,
 					buyerToken: generateBuyerToken(),
-					comments: payload.comments.map(({ anchor, text }) => ({ anchor, text }))
+					welcomeThread: payload.welcomeThread
 				});
 			} catch (error) {
 				const isCollision = error instanceof Error && error.message.includes(BUYER_TOKEN_COLLISION);
