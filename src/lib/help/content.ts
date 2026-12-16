@@ -25,11 +25,11 @@ export const helpContent = {
 	'buyer-link-buyer': {
 		title: 'How to review this contract',
 		intro:
-			"Clay sent you this contract. It has annotations to make certain clauses more clear, you can also exchange comments with Clay's team",
+			"Clay sent you this contract. It has annotations and you can also exchange comments with Clay's team",
 		steps: [
 			{
 				title: 'Understand a clause',
-				highlight: { text: 'Green clauses have explanations.', kind: 'explanation' },
+				highlight: { text: 'Green clauses have annotations.', kind: 'explanation' },
 				description:
 					'Green clauses have annotations. Select one to understand the business logic behind the clause.'
 			},
@@ -40,7 +40,7 @@ export const helpContent = {
 			},
 			{
 				title: 'Get answers',
-				description: 'The rep who sent you the contract will see your comments and answer.'
+				description: 'Julien at Clay will see your comments and answer.'
 			}
 		]
 	},
