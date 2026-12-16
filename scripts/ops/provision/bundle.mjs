@@ -5,7 +5,6 @@ import path from 'node:path';
  * @typedef {{
  *   companyName: string;
  *   repName: string;
- *   repEmail: string;
  *   contractTitle: string;
  * }} AccountSpec
  */
@@ -53,6 +52,24 @@ function unquoteYamlValue(raw) {
 
 export const DEFAULT_REP_NAME = 'Julien Newman';
 export const DEFAULT_CONTRACT_TITLE = 'Demo';
+export const DEMO_EMAIL_DOMAIN = 'dinu.co';
+
+/**
+ * Generated rep email for a demo company: `<companyname>@dinu.co`, then `<companyname>2@dinu.co`, ...
+ * @param {string} companyName
+ * @param {number} [attempt] 1-based; attempts after the first append the number.
+ */
+export function demoRepEmail(companyName, attempt = 1) {
+	const localPart = companyName
+		.normalize('NFKD')
+		.toLowerCase()
+		.replace(/[^a-z0-9]/gu, '');
+	if (!localPart)
+		throw new Error(
+			`account.md companyName "${companyName}" has no letters or digits to build a rep email from.`
+		);
+	return `${localPart}${attempt > 1 ? attempt : ''}@${DEMO_EMAIL_DOMAIN}`;
+}
 
 /**
  * Parse account.md frontmatter or key: value lines.
@@ -60,7 +77,10 @@ export const DEFAULT_CONTRACT_TITLE = 'Demo';
  * @returns {AccountSpec}
  */
 export function parseAccountMarkdown(markdown) {
-	const normalized = markdown.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').trim();
+	const normalized = markdown
+		.replace(/^\uFEFF/u, '')
+		.replace(/\r\n?/gu, '\n')
+		.trim();
 	const frontmatterMatch = normalized.match(/^---\n([\s\S]*?)\n---(?:\n[\s\S]*)?$/u);
 	const body = frontmatterMatch ? frontmatterMatch[1] : normalized;
 	/** @type {Record<string, string>} */
@@ -76,7 +96,6 @@ export function parseAccountMarkdown(markdown) {
 
 	const companyName = (fields.companyname ?? fields.company ?? '').trim();
 	const repName = (fields.repname ?? fields.name ?? DEFAULT_REP_NAME).trim();
-	const repEmail = (fields.repemail ?? fields.email ?? '').trim().toLowerCase();
 	const contractTitle = (
 		fields.contracttitle ??
 		fields.contract ??
@@ -88,15 +107,15 @@ export function parseAccountMarkdown(markdown) {
 	if (companyName.length > 120)
 		throw new Error('account.md companyName must be 120 characters or fewer.');
 	if (!repName) throw new Error('account.md repName cannot be empty.');
-	if (repName.length > 32)
-		throw new Error('account.md repName must be 32 characters or fewer.');
-	if (!repEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(repEmail))
-		throw new Error(`account.md has an invalid repEmail: "${repEmail}"`);
+	if (repName.length > 32) throw new Error('account.md repName must be 32 characters or fewer.');
+	if (fields.repemail !== undefined || fields.email !== undefined)
+		throw new Error('account.md must not set repEmail; it is generated as <companyname>@dinu.co.');
+	demoRepEmail(companyName);
 	if (!contractTitle) throw new Error('account.md contractTitle cannot be empty.');
 	if (contractTitle.length > 200)
 		throw new Error('account.md contractTitle must be 200 characters or fewer.');
 
-	return { companyName, repName, repEmail, contractTitle };
+	return { companyName, repName, contractTitle };
 }
 
 /**
@@ -107,7 +126,10 @@ export function parseAccountMarkdown(markdown) {
  * @returns {AnnotatedNote[]}
  */
 export function parseAnnotatedNotesMarkdown(markdown, filename) {
-	const lines = markdown.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').split('\n');
+	const lines = markdown
+		.replace(/^\uFEFF/u, '')
+		.replace(/\r\n?/gu, '\n')
+		.split('\n');
 	/** @type {{ label: string; lines: string[] }[]} */
 	const sections = [];
 	/** @type {{ label: string; lines: string[] } | null} */
@@ -218,10 +240,7 @@ export async function loadProvisionBundle(dirPath) {
 		account: parseAccountMarkdown(accountRaw),
 		contractMarkdown: contractRaw,
 		buyerGuidance:
-			guidanceRaw === null
-				? []
-				: parseAnnotatedNotesMarkdown(guidanceRaw, 'buyer-guidance.md'),
-		comments:
-			commentsRaw === null ? [] : parseAnnotatedNotesMarkdown(commentsRaw, 'comments.md')
+			guidanceRaw === null ? [] : parseAnnotatedNotesMarkdown(guidanceRaw, 'buyer-guidance.md'),
+		comments: commentsRaw === null ? [] : parseAnnotatedNotesMarkdown(commentsRaw, 'comments.md')
 	};
 }

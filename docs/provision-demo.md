@@ -25,20 +25,19 @@ Do **not** create a `rep-instructions.md` file or `comments.md` unless you speci
 
 ### 1. `account.md` (Required)
 
-YAML frontmatter with two required fields (`repName` defaults to `Julien Newman`, `contractTitle` defaults to `Demo`):
+YAML frontmatter with one required field (`repName` defaults to `Julien Newman`, `contractTitle` defaults to `Demo`):
 
 ```markdown
 ---
 companyName: Clay Labs
-repEmail: julien+clay-demo@example.com
 ---
 ```
 
 Constraints:
-- `companyName`: non-empty, max 120 characters.
+- `companyName`: non-empty, max 120 characters, with at least one letter or digit.
 - `repName` (optional, defaults to `Julien Newman`): max 32 characters.
-- `repEmail`: valid email address that does **not** already exist in Clerk or Convex.
 - `contractTitle` (optional, defaults to `Demo`): max 200 characters.
+- Do **not** set `repEmail`: the CLI generates it as `<companyname>@dinu.co` (lowercase letters and digits only, e.g. `Clay Labs` → `claylabs@dinu.co`). If that address already exists in Clerk or Convex, it tries `claylabs2@dinu.co`, `claylabs3@dinu.co`, … and prints the one it used.
 
 ### 2. `contract.md` (Required)
 

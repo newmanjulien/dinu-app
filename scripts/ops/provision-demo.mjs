@@ -2,12 +2,14 @@ import { randomBytes } from 'node:crypto';
 import { convexToJson, jsonToConvex } from 'convex/values';
 import { createServer } from 'vite';
 import { configuredEnvFrom } from './convex-env.mjs';
-import { loadProvisionBundle } from './provision/bundle.mjs';
+import { demoRepEmail, loadProvisionBundle } from './provision/bundle.mjs';
 import { buildProvisionPayload } from './provision/anchors.mjs';
 
 const BUYER_CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const BUYER_CODE_LENGTH = 13;
 const BUYER_TOKEN_COLLISION = 'Buyer link code collision.';
+const EMAIL_PROFILE_CONFLICT = 'A profile already exists for email';
+const MAX_EMAIL_ATTEMPTS = 20;
 
 /** @param {string[]} argv */
 function parseCliArgs(argv) {
@@ -75,21 +77,25 @@ async function validatePayloadLocally(payload) {
 		logLevel: 'error'
 	});
 	try {
-		const [{ validatePlaybook }, { DocumentCompositionEngine }, { anchorPassage, validDiscussionAnchor }, { validDiscussionText }] =
-			await Promise.all([
-				/** @type {Promise<typeof import('../../src/lib/playbook/audit.ts')>} */ (
-					server.ssrLoadModule('/src/lib/playbook/audit.ts')
-				),
-				/** @type {Promise<typeof import('../../src/lib/document/compose/compose.ts')>} */ (
-					server.ssrLoadModule('/src/lib/document/compose/compose.ts')
-				),
-				/** @type {Promise<typeof import('../../src/lib/discussions/anchors.ts')>} */ (
-					server.ssrLoadModule('/src/lib/discussions/anchors.ts')
-				),
-				/** @type {Promise<typeof import('../../src/lib/discussions/limits.ts')>} */ (
-					server.ssrLoadModule('/src/lib/discussions/limits.ts')
-				)
-			]);
+		const [
+			{ validatePlaybook },
+			{ DocumentCompositionEngine },
+			{ anchorPassage, validDiscussionAnchor },
+			{ validDiscussionText }
+		] = await Promise.all([
+			/** @type {Promise<typeof import('../../src/lib/playbook/audit.ts')>} */ (
+				server.ssrLoadModule('/src/lib/playbook/audit.ts')
+			),
+			/** @type {Promise<typeof import('../../src/lib/document/compose/compose.ts')>} */ (
+				server.ssrLoadModule('/src/lib/document/compose/compose.ts')
+			),
+			/** @type {Promise<typeof import('../../src/lib/discussions/anchors.ts')>} */ (
+				server.ssrLoadModule('/src/lib/discussions/anchors.ts')
+			),
+			/** @type {Promise<typeof import('../../src/lib/discussions/limits.ts')>} */ (
+				server.ssrLoadModule('/src/lib/discussions/limits.ts')
+			)
+		]);
 		validatePlaybook(payload.blocks, payload.items);
 
 		if (payload.comments.length > 0) {
@@ -151,7 +157,8 @@ async function resolveRuntimeConfig({ prod, originOverride }) {
 		);
 	}
 	const [, kind, name] = match;
-	const url = env.PUBLIC_CONVEX_URL ?? (kind === 'local' ? undefined : `https://${name}.convex.cloud`);
+	const url =
+		env.PUBLIC_CONVEX_URL ?? (kind === 'local' ? undefined : `https://${name}.convex.cloud`);
 	if (!url) {
 		throw new Error(`Configure PUBLIC_CONVEX_URL in ${envFile} or the shell environment.`);
 	}
@@ -176,9 +183,7 @@ async function resolveRuntimeConfig({ prod, originOverride }) {
 		target.pathname !== '/' ||
 		(kind === 'local'
 			? !isLocal || !['http:', 'https:'].includes(target.protocol)
-			: target.protocol !== 'https:' ||
-				target.port ||
-				target.hostname !== `${name}.convex.cloud`)
+			: target.protocol !== 'https:' || target.port || target.hostname !== `${name}.convex.cloud`)
 	) {
 		throw new Error('PUBLIC_CONVEX_URL does not match CONVEX_DEPLOYMENT. No operation was run.');
 	}
@@ -232,7 +237,7 @@ async function resolveRuntimeConfig({ prod, originOverride }) {
 /**
  * Create a passwordless Clerk user via Clerk Backend API.
  * @param {{ clerkSecretKey: string; email: string; name: string }} params
- * @returns {Promise<{ id: string }>}
+ * @returns {Promise<{ id: string } | null>} null when the email is already taken in Clerk.
  */
 async function createClerkUser({ clerkSecretKey, email, name }) {
 	const parts = name.trim().split(/\s+/u).filter(Boolean);
@@ -256,9 +261,20 @@ async function createClerkUser({ clerkSecretKey, email, name }) {
 
 	const body = /** @type {unknown} */ (await response.json().catch(() => null));
 	if (!response.ok) {
-		const detail =
+		const errors =
 			body && typeof body === 'object' && 'errors' in body && Array.isArray(body.errors)
 				? body.errors
+				: [];
+		if (
+			errors.some(
+				(err) =>
+					err && typeof err === 'object' && 'code' in err && err.code === 'form_identifier_exists'
+			)
+		)
+			return null;
+		const detail =
+			errors.length > 0
+				? errors
 						.map((err) =>
 							err && typeof err === 'object' && 'long_message' in err
 								? String(err.long_message)
@@ -346,7 +362,9 @@ const buyerGuidanceCount = payload.items.filter((item) => item.audience === 'buy
 if (cli.dryRun) {
 	console.log('DRY RUN OK — local parsing, quote matching, and playbook validation passed.');
 	console.log(`  Company:         ${payload.account.companyName}`);
-	console.log(`  Rep:             ${payload.account.repName} <${payload.account.repEmail}>`);
+	console.log(
+		`  Rep:             ${payload.account.repName} <${demoRepEmail(payload.account.companyName)}> (or the next free <name>N@ address)`
+	);
 	console.log(`  Contract Title:  ${payload.account.contractTitle}`);
 	console.log(`  Contract Blocks: ${payload.blocks.length}`);
 	console.log(`  Rep Instruction: 1 (auto-attached to # Title)`);
@@ -358,49 +376,66 @@ if (cli.dryRun) {
 
 const config = await resolveRuntimeConfig({ prod: cli.prod, originOverride: cli.originOverride });
 console.log(
-	`Provisioning demo account on ${config.deployment} (${config.appOrigin}) for ${payload.account.companyName} <${payload.account.repEmail}>...`
+	`Provisioning demo account on ${config.deployment} (${config.appOrigin}) for ${payload.account.companyName}...`
 );
 
-const clerkUser = await createClerkUser({
-	clerkSecretKey: config.clerkSecretKey,
-	email: payload.account.repEmail,
-	name: payload.account.repName
-});
-
-/** @type {import('./operator-types').ProvisionDemoResult} */
-let provisioned;
-try {
-	let attempt = 0;
-	while (true) {
-		attempt += 1;
-		const buyerToken = generateBuyerToken();
-		try {
-			provisioned = await callProvisionDemo(config, {
-				account: {
-					issuer: config.clerkIssuer,
-					clerkId: clerkUser.id,
-					email: payload.account.repEmail,
-					name: payload.account.repName,
-					companyName: payload.account.companyName
-				},
-				blocks: payload.blocks,
-				items: payload.items,
-				contractTitle: payload.account.contractTitle,
-				buyerToken,
-				comments: payload.comments.map(({ anchor, text }) => ({ anchor, text }))
-			});
-			break;
-		} catch (error) {
-			const isCollision =
-				error instanceof Error && error.message.includes(BUYER_TOKEN_COLLISION);
-			if (isCollision && attempt < 3) continue;
-			throw error;
+/**
+ * Provision with one generated email, retrying buyer-token collisions.
+ * Rolls back the Clerk user on failure. Returns null when the email is already used in Convex.
+ * @param {string} email
+ * @param {{ id: string }} clerkUser
+ * @returns {Promise<import('./operator-types').ProvisionDemoResult | null>}
+ */
+async function provisionWithEmail(email, clerkUser) {
+	try {
+		for (let attempt = 1; ; attempt += 1) {
+			try {
+				return await callProvisionDemo(config, {
+					account: {
+						issuer: config.clerkIssuer,
+						clerkId: clerkUser.id,
+						email,
+						name: payload.account.repName,
+						companyName: payload.account.companyName
+					},
+					blocks: payload.blocks,
+					items: payload.items,
+					contractTitle: payload.account.contractTitle,
+					buyerToken: generateBuyerToken(),
+					comments: payload.comments.map(({ anchor, text }) => ({ anchor, text }))
+				});
+			} catch (error) {
+				const isCollision = error instanceof Error && error.message.includes(BUYER_TOKEN_COLLISION);
+				if (isCollision && attempt < 3) continue;
+				throw error;
+			}
 		}
+	} catch (error) {
+		await deleteClerkUser({ clerkSecretKey: config.clerkSecretKey, userId: clerkUser.id });
+		if (error instanceof Error && error.message.includes(EMAIL_PROFILE_CONFLICT)) return null;
+		throw error;
 	}
-} catch (error) {
-	await deleteClerkUser({ clerkSecretKey: config.clerkSecretKey, userId: clerkUser.id });
-	throw error;
 }
+
+/** @type {{ email: string; clerkUser: { id: string }; provisioned: import('./operator-types').ProvisionDemoResult } | null} */
+let result = null;
+for (let attempt = 1; attempt <= MAX_EMAIL_ATTEMPTS && !result; attempt += 1) {
+	const email = demoRepEmail(payload.account.companyName, attempt);
+	const clerkUser = await createClerkUser({
+		clerkSecretKey: config.clerkSecretKey,
+		email,
+		name: payload.account.repName
+	});
+	if (!clerkUser) continue;
+	const provisioned = await provisionWithEmail(email, clerkUser);
+	if (provisioned) result = { email, clerkUser, provisioned };
+}
+if (!result) {
+	throw new Error(
+		`No free rep email found after ${MAX_EMAIL_ATTEMPTS} attempts (${demoRepEmail(payload.account.companyName)} through ${demoRepEmail(payload.account.companyName, MAX_EMAIL_ATTEMPTS)}).`
+	);
+}
+const { email, clerkUser, provisioned } = result;
 
 const buyerUrl = `${config.appOrigin}/${provisioned.buyerToken}`;
 console.log('');
@@ -409,4 +444,4 @@ console.log(`  Buyer Link:    ${buyerUrl}`);
 console.log(`  Clerk User ID: ${clerkUser.id}`);
 console.log(`  Company ID:    ${provisioned.companyId}`);
 console.log(`  Contract ID:   ${provisioned.contractId}`);
-console.log(`  Rep Email:     ${payload.account.repEmail}`);
+console.log(`  Rep Email:     ${email}`);
