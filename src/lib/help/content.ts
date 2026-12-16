@@ -25,7 +25,7 @@ export const helpContent = {
 	'buyer-link-buyer': {
 		title: 'How to review this contract',
 		intro:
-			"Clay sent you this contract. It has annotations and you can also exchange comments with Clay's team",
+			'Julien at Clay sent you this contract. It has annotations and you can exchange comments with Julien',
 		steps: [
 			{
 				title: 'Understand a clause',
