@@ -18,6 +18,7 @@
 	import DiscussionThread from './DiscussionThread.svelte';
 	import MessageComposer from './MessageComposer.svelte';
 	import { composerBoundary } from '../focus-composer';
+	import ChatCircleIcon from 'phosphor-svelte/lib/ChatCircleIcon';
 	import SelectionToolbar from '$lib/document/components/tools/SelectionToolbar.svelte';
 	import BoxDismissal from '$lib/playbook/components/BoxDismissal.svelte';
 	import { setInteractionOwner, type CloseReason } from '$lib/ui/interactions';
@@ -538,6 +539,7 @@
 		<SelectionToolbar
 			anchor={toolbar.reference}
 			label="Add comment"
+			icon={ChatCircleIcon}
 			onSelect={begin}
 			onClose={dismissToolbar}
 		/>

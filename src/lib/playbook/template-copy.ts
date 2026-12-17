@@ -1,3 +1,5 @@
+import LightbulbIcon from 'phosphor-svelte/lib/LightbulbIcon';
+import NotePencilIcon from 'phosphor-svelte/lib/NotePencilIcon';
 import type { TemplateAudience } from './model';
 
 /** Complete messages keep audience terminology and grammar consistent across the shared editor. */
@@ -7,6 +9,7 @@ const copy = {
 		editingHelpLabel: 'About rep instructions',
 		editingHelp: 'These are the instructions your reps use when they negotiate a contract',
 		addAction: 'Add instructions',
+		addIcon: NotePencilIcon,
 		editorLabel: 'Instructions editor',
 		optionsLabel: 'Instructions options',
 		deleteAction: 'Delete instructions',
@@ -46,6 +49,7 @@ const copy = {
 		editingHelpLabel: 'About buyer explanations',
 		editingHelp: 'When your reps send a link to buyers, these explanations will be included',
 		addAction: 'Add explanation',
+		addIcon: LightbulbIcon,
 		editorLabel: 'Explanation editor',
 		optionsLabel: 'Explanation options',
 		deleteAction: 'Delete explanation',

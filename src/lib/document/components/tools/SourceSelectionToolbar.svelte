@@ -131,6 +131,7 @@
 		bind:element={toolbarElement}
 		{anchor}
 		label={controller.copy.addAction}
+		icon={controller.copy.addIcon}
 		onSelect={confirm}
 		onClose={dismiss}
 	/>

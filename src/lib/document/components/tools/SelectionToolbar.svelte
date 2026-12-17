@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Component } from 'svelte';
+	import type { IconComponentProps } from 'phosphor-svelte';
 	import { loadComponent } from '$lib/data/state/component-loader.svelte';
 	import PendingInteraction from '$lib/ui/PendingInteraction.svelte';
 	import type { FloatingVirtualAnchor } from '$lib/ui/floating';
@@ -7,12 +9,14 @@
 	let {
 		anchor,
 		label,
+		icon,
 		onSelect,
 		onClose,
 		element = $bindable()
 	}: {
 		anchor: FloatingVirtualAnchor;
 		label: string;
+		icon: Component<IconComponentProps>;
 		onSelect: () => void;
 		onClose: (reason: CloseReason) => void;
 		element?: HTMLDivElement | null;
@@ -26,7 +30,7 @@
 </script>
 
 {#if Surface}
-	<Surface bind:element {anchor} {label} {onSelect} {onClose} />
+	<Surface bind:element {anchor} {label} {icon} {onSelect} {onClose} />
 {:else}
 	<PendingInteraction
 		bind:element

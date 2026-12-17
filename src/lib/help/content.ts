@@ -35,8 +35,9 @@ export const helpContent = {
 			},
 			{
 				title: 'Ask questions',
-				highlight: { text: 'Add a comment', kind: 'comment' },
-				description: 'Add a comment to a clause if you have questions.'
+				highlight: { text: 'Add comments by highlighting a clause', kind: 'comment' },
+				description:
+					'Add comments by highlighting a clause so you can easily ask questions or flag concerns.'
 			},
 			{
 				title: 'Get answers',

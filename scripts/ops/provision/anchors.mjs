@@ -21,8 +21,8 @@ export const DEFAULT_REP_INSTRUCTION_SUMMARY =
  */
 export function defaultRepWelcomeMessages(count) {
 	return [
-		`Hi! We found ${count} ${count === 1 ? 'place' : 'places'} where a short explanation would avoid legal pushback. Scroll down and click on the text that's highlighted in green.`,
-		"And you're viewing this inside Dinu. This is how folks send contracts to their buyers with Dinu."
+		`Hi! We found ${count} ${count === 1 ? 'clause' : 'clauses'} where a short explanation would avoid legal pushback. Scroll down and click on the text that's highlighted in green.`,
+		"And by the way, you're viewing this inside Dinu. This interface is normally used by sales reps to send contracts to buyers."
 	];
 }
 
